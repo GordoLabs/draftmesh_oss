@@ -219,6 +219,20 @@ function firstRunRoutes(auth: "signed-in" | "local" | "signed-out", post: () => 
   return [
     http.get("*/v1/workspaces", () => workspacesResponse([])),
     http.post("*/v1/workspaces", post),
+    // The create dialog focuses its form, which reads the datastore list: only the built-in.
+    http.get(
+      "*/v1/instance/datastores",
+      () =>
+        new Response(
+          JSON.stringify({
+            datastores: [
+              { id: "default", name: "Default", kind: "file", durable: true, label: "file:data", builtin: true, createdAt: null },
+            ],
+            manageable: true,
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        )
+    ),
     http.get("*/v1/auth/me", () =>
       auth === "local"
         ? new Response(JSON.stringify({ code: "not_found" }), {

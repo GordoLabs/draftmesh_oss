@@ -2,13 +2,13 @@
 
 ## Workspaces
 
-A workspace is a set of documents saved in one **store**. The server's configuration file, `draftmesh.config.yml`, names the workspaces and the store each one uses; a workspace created later goes in the configured default store. Changing stores is done in that file, by whoever runs the server.
+A workspace is a set of documents saved in one **store**. The server's configuration file, `draftmesh.config.yml`, can name workspaces and the store each one uses; a workspace created later goes in the configured default store, or in a **datastore** an owner added in **Settings** → **Storage**. When the server has more than one datastore, **New workspace** offers a **Store in** choice. A workspace keeps the store it was created in.
 
 Click the workspace name in the header to open the workspace switcher, and click a workspace to open it. You see every workspace on the server; your role decides what you can do in it (see **People, roles and policy**).
 
 ## Where documents are saved
 
-Each store is named by a URL in `draftmesh.config.yml`:
+Each store is named by a URL, in `draftmesh.config.yml` or by an owner adding a datastore in **Settings** → **Storage**:
 
 | Store | URL | Where documents are saved |
 | --- | --- | --- |
@@ -18,7 +18,9 @@ Each store is named by a URL in `draftmesh.config.yml`:
 | Postgres | `postgres://…` | Rows in a Postgres database. |
 | Temporary (memory) | `temp:` | Temporary storage that is not kept when the server restarts. |
 
-**Settings** → **Storage** lists each workspace with its store, its location and whether it is saved. The location never shows a password or other credential.
+**Settings** → **Storage** lists the datastores, then each workspace with its store, its location and whether it is saved. The location never shows a password or other credential.
+
+An owner adds a datastore there: give it a name, pick the kind and fill in its fields. No restart is needed. S3 credentials and GitHub tokens come from the server's environment; a Postgres connection string typed there is stored on the server and never shown again. Removing a datastore leaves the workspaces already created in it working. Whoever runs the server can turn this off with `server.manageDatastores: false` (or `DRAFTMESH_MANAGE_DATASTORES=false`); the list is then read-only.
 
 ## Temporary workspaces
 

@@ -26,7 +26,7 @@ const DEFAULT_FILE = "draftmesh.config.yml";
 const MAX_WORKSPACE_NAME = 120;
 
 const TOP_KEYS = ["server", "auth", "meta", "defaultStore", "workspaces", "maxDocumentBytes"];
-const SERVER_KEYS = ["bind", "port", "publicOrigin", "webDist", "trustedProxy"];
+const SERVER_KEYS = ["bind", "port", "publicOrigin", "webDist", "trustedProxy", "manageDatastores"];
 const AUTH_KEYS = ["provider", "oidc", "workos"];
 const META_KEYS = ["url"];
 const WORKSPACE_KEYS = ["store"];
@@ -188,8 +188,11 @@ function slotOf(store: string): string {
   return `${head}${sep}${SLOT}${s.slice(end)}`;
 }
 
-/** §11: the store for created workspaces and config workspaces without a `store`. */
-function defaultStoreFor(store: string, baseDir: string): string {
+/**
+ * §11: the store for created workspaces and config workspaces without a `store`. Also applied to a
+ * named datastore's store (Settings → Storage) when a workspace is created on it.
+ */
+export function defaultStoreFor(store: string, baseDir: string): string {
   const url = parseStoreUrl(store, baseDir);
   if (isMultiWorkspaceStore(url) || store.includes("{id}")) return store;
   return slotOf(store);
@@ -333,6 +336,15 @@ export async function loadOssConfig(opts: { cwd: string; env: NodeJS.ProcessEnv;
         ? false
         : parseBooleanSetting(server.trustedProxy, "server.trustedProxy");
 
+  // server.manageDatastores: may an owner add and remove named datastores in Settings → Storage.
+  const manageDatastoresEnv = envValue(env, "DRAFTMESH_MANAGE_DATASTORES");
+  const manageDatastores =
+    manageDatastoresEnv !== undefined
+      ? parseBooleanSetting(manageDatastoresEnv, "DRAFTMESH_MANAGE_DATASTORES (server.manageDatastores)")
+      : server.manageDatastores === undefined || server.manageDatastores === null
+        ? true
+        : parseBooleanSetting(server.manageDatastores, "server.manageDatastores");
+
   // auth.provider
   const providerEnv = envValue(env, "DRAFTMESH_AUTH_PROVIDER");
   const providerRaw = providerEnv ?? stringAt(auth.provider, "auth.provider");
@@ -437,7 +449,7 @@ export async function loadOssConfig(opts: { cwd: string; env: NodeJS.ProcessEnv;
   }
 
   return {
-    server: { bind, port, publicOrigin, webDist, trustedProxy },
+    server: { bind, port, publicOrigin, webDist, trustedProxy, manageDatastores },
     auth: { provider, ...providerConfig },
     meta: { url: metaUrl },
     baseDir,

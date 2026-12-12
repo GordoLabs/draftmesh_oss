@@ -80,6 +80,7 @@ server:
 | `server.publicOrigin` | `DRAFTMESH_PUBLIC_ORIGIN` | none | The address people use to reach the server, as a bare origin such as `https://docs.example.com` (no path, query or fragment). With none, it is `http://<bind>:<port>` once the server is listening. Links the server prints, sign-in cookies and the Host allowlist follow it. |
 | `server.webDist` | (none) | none | A folder holding a built web UI (`index.html`). With none, the UI bundled with the package is served; without a UI only the API is served. |
 | `server.trustedProxy` | `DRAFTMESH_TRUSTED_PROXY` | `false` | Set `true` only behind a proxy that sets or appends to `X-Forwarded-For`: the sign-in rate limits (builtin password sign-in, the oidc and workos flows, `/cli/token`) then key on the client address that header names instead of the proxy's. The bundled `docker-compose.yml` sets it for Caddy. |
+| `server.manageDatastores` | `DRAFTMESH_MANAGE_DATASTORES` | `true` | Lets an owner add and remove datastores in Settings → Storage (see [Datastores added in Settings](#datastores-added-in-settings)). Set `false` to turn that off: datastores already added stay listed and can still be picked for new workspaces. |
 
 ### `auth`
 
@@ -163,6 +164,25 @@ A store URL says where a workspace's documents live.
   | PDF export | `npm i -g pdfkit` |
 
   Without the package, the feature that needs it fails with an error that names the package.
+
+## Datastores added in Settings
+
+Besides `defaultStore`, an owner can add named datastores while the server runs, in Settings →
+Storage: a name and a [store URL](#store-urls). Creating a workspace can then pick one; no restart is
+needed. A workspace created on a datastore gets its store by the same rule as `defaultStore`: its own
+hidden folder under the datastore, or the store as written when it holds many workspaces. Removing a datastore leaves the workspaces already created on it working.
+
+The list is kept in the meta database, store URLs included, so a password inside a `postgres://` URL
+is stored there; use `postgres:` to keep it in `DRAFTMESH_POSTGRES_URL` instead. S3 credentials and
+GitHub tokens still come from the server's environment. Store URLs are never shown back: Settings
+shows only each datastore's kind and a short label.
+
+A datastore added in Settings is typed by an owner, not by whoever runs the server, so it is narrower
+than a store in the config file: it cannot use the `{id}` template, and a GitHub datastore cannot set
+`apiUrl` or `tokenEnv` (it uses github.com and `DRAFTMESH_GITHUB_TOKEN`, else `GITHUB_TOKEN`). A `postgres://` URL typed there must carry its own password, so the
+server never offers its `PGPASSWORD` to a host an owner names. It can
+still point the server at any folder it can reach, any S3 `endpoint` and any Postgres host. To keep
+storage to what the config file names, set `server.manageDatastores` to `false`.
 
 ## Sign-in
 

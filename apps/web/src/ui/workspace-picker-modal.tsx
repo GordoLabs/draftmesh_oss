@@ -19,7 +19,10 @@
 //   is a contract — `shell-test-utils.ts`'s openWorkspacePicker() resolves it
 //   and 61 test files go through that helper.
 // - A "New workspace" form (ADR-018), shown when `cloudCreateVisible`. It
-//   offers the four choosable kinds — project, skill, dashboard, prototype.
+//   offers the four choosable kinds — project, skill, dashboard, prototype —
+//   and, when the server has more than the built-in datastore, a "Store in"
+//   select. The datastore list is fetched on the form's first focus (create
+//   mode focuses it at once), never when the switcher merely opens.
 //
 // Copy rules match the rest of the workspace surfaces: daemon envelope
 // messages render VERBATIM, never masked or re-derived.
@@ -35,6 +38,7 @@ import {
 } from "react";
 import { isTextDocPath, type WorkspaceKind } from "@draftmesh/contracts";
 import type { CloudWorkspaceCreator } from "../workspaces/cloud-workspace-create";
+import type { DatastoreJson } from "../settings/datastores-api";
 import type { ListFailure } from "../workspaces/list-failure";
 import type { WorkspacesStore } from "../workspaces/workspaces-store";
 import { useWorkspaces } from "../workspaces/use-workspaces";
@@ -64,6 +68,26 @@ function failureMessage(failure: ListFailure): string {
   if (failure.kind === "envelope") return failure.envelope.message;
   if (failure.kind === "malformed-response") return "DraftMesh returned an unexpected response.";
   return "Can’t reach DraftMesh right now.";
+}
+
+/**
+ * A create refusal. `bad_request` carries its reason in `detail` (an unknown
+ * datastore says "That datastore no longer exists; pick another."), so that
+ * sentence wins over the code's generic message; anything else is verbatim.
+ */
+function createFailureMessage(failure: ListFailure): string {
+  if (failure.kind === "envelope" && failure.envelope.code === "bad_request") {
+    const detail = failure.envelope.detail;
+    if (typeof detail === "string" && detail !== "") return detail;
+  }
+  return failureMessage(failure);
+}
+
+/** The datastore picked when nothing else is: the built-in one. */
+const DEFAULT_DATASTORE = "default";
+
+function defaultDatastoreOf(list: readonly DatastoreJson[] | null): string {
+  return list?.find((d) => d.builtin)?.id ?? DEFAULT_DATASTORE;
 }
 
 /**
@@ -203,8 +227,39 @@ function CreateCloudWorkspaceSection(props: {
   onCreated: (ws: string) => void;
   /** Issue #531: the whole dialog is this form — drop the divider above it. */
   standalone?: boolean;
+  /**
+   * The server's named datastores (Settings → Storage); null when the list
+   * can't be read. Called on the form's first focus. Absent: no "Store in".
+   */
+  listDatastores?: () => Promise<DatastoreJson[] | null>;
 }): JSX.Element {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const { listDatastores } = props;
+  // Lazy: the first focus inside the form asks for the list; a bump re-asks.
+  const [datastoresWanted, setDatastoresWanted] = useState(0);
+  const [datastores, setDatastores] = useState<DatastoreJson[] | null>(null);
+  const [datastore, setDatastore] = useState<string>(DEFAULT_DATASTORE);
+
+  useEffect(() => {
+    if (datastoresWanted === 0 || listDatastores === undefined) return;
+    let live = true;
+    void listDatastores()
+      .catch(() => null)
+      .then((list) => {
+        if (!live) return;
+        // A failed re-read keeps the list and the pick already shown: dropping them would hide the
+        // select and send a retried create to the default store without saying so.
+        if (list === null) return;
+        setDatastores(list);
+        // A pick the fresh list no longer holds falls back to the built-in.
+        setDatastore((current) => (list.some((d) => d.id === current) ? current : defaultDatastoreOf(list)));
+      });
+    return () => {
+      live = false;
+    };
+  }, [datastoresWanted, listDatastores]);
+
+  const showDatastores = datastores !== null && datastores.length > 1;
 
   const [name, setName] = useState("");
   // Whether the user has typed in the name field. The folder picker only
@@ -239,14 +294,18 @@ function CreateCloudWorkspaceSection(props: {
 
     // Issue #257: the create body carries the kind directly — no follow-up
     // PATCH to fail halfway.
-    const options = kind === null ? {} : { kind };
+    const options: { kind?: WorkspaceKind; datastore?: string } = kind === null ? {} : { kind };
+    const chosenDatastore = showDatastores && datastore !== defaultDatastoreOf(datastores) ? datastore : null;
+    if (chosenDatastore !== null) options.datastore = chosenDatastore;
     // A browser cannot select a future local filesystem destination. Cloud
     // creation therefore never sends originPath; local folders are added from
     // the local app where the filesystem actually exists (#596).
     const created = await props.creator.create(trimmedName, undefined, options);
     if (!created.ok) {
       setPending(false);
-      setCreateError(failureMessage(created.failure));
+      setCreateError(createFailureMessage(created.failure));
+      // The chosen datastore may have been removed meanwhile: re-read the list.
+      if (chosenDatastore !== null) setDatastoresWanted((n) => n + 1);
       return;
     }
 
@@ -311,7 +370,12 @@ function CreateCloudWorkspaceSection(props: {
         }`;
 
   return (
-    <div className={props.standalone === true ? "px-1 pt-3" : "mt-3 border-t border-zinc-200 px-1 pt-3"}>
+    <div
+      className={props.standalone === true ? "px-1 pt-3" : "mt-3 border-t border-zinc-200 px-1 pt-3"}
+      onFocusCapture={() => {
+        if (datastoresWanted === 0 && listDatastores !== undefined) setDatastoresWanted(1);
+      }}
+    >
       <p className="dm-section-label">
         New workspace
       </p>
@@ -346,6 +410,24 @@ function CreateCloudWorkspaceSection(props: {
             </div>
           </details>
         </div>
+
+        {showDatastores && datastores !== null ? (
+          <label className="flex items-center gap-2 text-[12px] text-zinc-700">
+            <span className="shrink-0 font-medium">Store in</span>
+            <select
+              value={datastore}
+              disabled={pending}
+              onChange={(e) => setDatastore(e.target.value)}
+              className="min-w-0 flex-1 rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-[12px] text-zinc-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 disabled:opacity-60"
+            >
+              {datastores.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
 
         <div className="flex items-center gap-2">
           {/* Hidden real input — the styled button is the affordance. `hidden`
@@ -448,6 +530,11 @@ export interface WorkspacePickerModalProps {
   onSelectWs: (ws: string) => void;
   /** False while the caller's identity is unresolved or signed out: no create form. */
   cloudCreateVisible?: boolean;
+  /**
+   * The server's named datastores for the create form's "Store in" select;
+   * null when unreadable. Called lazily, on the form's first focus.
+   */
+  listDatastores?: () => Promise<DatastoreJson[] | null>;
   onClose: () => void;
   /**
    * #406 Phase 2: how many things in the CURRENTLY OPEN workspace are waiting
@@ -608,6 +695,7 @@ export function WorkspacePickerModal(props: WorkspacePickerModalProps): JSX.Elem
             void handleCloudCreated(ws);
           }}
           standalone={standalone}
+          {...(props.listDatastores !== undefined ? { listDatastores: props.listDatastores } : {})}
         />
       </div>
     );

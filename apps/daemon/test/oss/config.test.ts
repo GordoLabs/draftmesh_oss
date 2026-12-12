@@ -2,7 +2,7 @@ import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { defaultWorkspaceName, isLoopbackHost, loadOssConfig } from "../../src/oss/config.js";
+import { defaultStoreFor, defaultWorkspaceName, isLoopbackHost, loadOssConfig } from "../../src/oss/config.js";
 import { ConfigError } from "../../src/oss/types.js";
 
 let cwd: string;
@@ -33,7 +33,7 @@ describe("loadOssConfig defaults", () => {
   it("boots with no env and no file", async () => {
     const cfg = await loadOssConfig({ cwd, env: {} });
     expect(cfg).toEqual({
-      server: { bind: "127.0.0.1", port: 4400, publicOrigin: null, webDist: null, trustedProxy: false },
+      server: { bind: "127.0.0.1", port: 4400, publicOrigin: null, webDist: null, trustedProxy: false, manageDatastores: true },
       auth: { provider: "none" },
       meta: { url: "sqlite:./.draftmesh/meta.db" },
       baseDir: cwd,
@@ -180,7 +180,7 @@ describe("loadOssConfig file", () => {
     const cfg = await loadOssConfig({ cwd, env: {}, configPath: "conf/draftmesh.yml" });
     const dir = path.join(cwd, "conf");
     expect(cfg).toEqual({
-      server: { bind: "127.0.0.1", port: 4555, publicOrigin: "https://docs.example.com", webDist: path.join(dir, "web"), trustedProxy: false },
+      server: { bind: "127.0.0.1", port: 4555, publicOrigin: "https://docs.example.com", webDist: path.join(dir, "web"), trustedProxy: false, manageDatastores: true },
       auth: { provider: "builtin" },
       meta: { url: "sqlite:./data/meta.db" },
       baseDir: dir,
@@ -225,7 +225,7 @@ describe("loadOssConfig file", () => {
         DRAFTMESH_WORKSPACE_NOT_CONFIGURED_STORE: "not-a-store-url",
       },
     });
-    expect(cfg.server).toEqual({ bind: "0.0.0.0", port: 4600, publicOrigin: "https://env.example.com", webDist: null, trustedProxy: false });
+    expect(cfg.server).toEqual({ bind: "0.0.0.0", port: 4600, publicOrigin: "https://env.example.com", webDist: null, trustedProxy: false, manageDatastores: true });
     expect(cfg.auth.provider).toBe("builtin");
     expect(cfg.meta.url).toBe("sqlite:/var/lib/dm/meta.db");
     expect(cfg.workspaces).toEqual([
@@ -255,6 +255,44 @@ describe("server.trustedProxy", () => {
     expect((await refusal({ yaml: "server: { trustedProxy: maybe }\n" })).message).toContain("server.trustedProxy");
     expect((await refusal({ yaml: "server: { trustedProxy: 3 }\n" })).message).toContain("server.trustedProxy");
     expect((await refusal({ env: { DRAFTMESH_TRUSTED_PROXY: "sometimes" } })).message).toContain("DRAFTMESH_TRUSTED_PROXY");
+  });
+});
+
+describe("server.manageDatastores", () => {
+  it("defaults to true", async () => {
+    expect((await loadOssConfig({ cwd, env: {} })).server.manageDatastores).toBe(true);
+  });
+
+  it("reads the file value", async () => {
+    await writeConfig("server: { manageDatastores: false }\n");
+    expect((await loadOssConfig({ cwd, env: {} })).server.manageDatastores).toBe(false);
+  });
+
+  it("DRAFTMESH_MANAGE_DATASTORES beats the file", async () => {
+    await writeConfig("server: { manageDatastores: false }\n");
+    expect((await loadOssConfig({ cwd, env: { DRAFTMESH_MANAGE_DATASTORES: "true" } })).server.manageDatastores).toBe(true);
+    await writeConfig("server: { manageDatastores: true }\n");
+    expect((await loadOssConfig({ cwd, env: { DRAFTMESH_MANAGE_DATASTORES: "0" } })).server.manageDatastores).toBe(false);
+  });
+
+  it("an empty DRAFTMESH_MANAGE_DATASTORES counts as unset", async () => {
+    await writeConfig("server: { manageDatastores: false }\n");
+    expect((await loadOssConfig({ cwd, env: { DRAFTMESH_MANAGE_DATASTORES: "" } })).server.manageDatastores).toBe(false);
+  });
+
+  it("refuses a value that is not a boolean", async () => {
+    expect((await refusal({ yaml: "server: { manageDatastores: maybe }\n" })).message).toContain("server.manageDatastores");
+    expect((await refusal({ env: { DRAFTMESH_MANAGE_DATASTORES: "sometimes" } })).message).toContain("DRAFTMESH_MANAGE_DATASTORES");
+  });
+});
+
+describe("defaultStoreFor (exported for named datastores)", () => {
+  it("keeps a multi-workspace or templated store, and gives any other its per-workspace slot", () => {
+    expect(defaultStoreFor("temp:", cwd)).toBe("temp:");
+    expect(defaultStoreFor("postgres:", cwd)).toBe("postgres:");
+    expect(defaultStoreFor("file:./x/{id}", cwd)).toBe("file:./x/{id}");
+    expect(defaultStoreFor("file:./notes", cwd)).toBe("file:./notes/.draftmesh/workspaces/{id}");
+    expect(defaultStoreFor("s3://bucket/p?region=eu-west-1", cwd)).toBe("s3://bucket/p/.draftmesh/workspaces/{id}?region=eu-west-1");
   });
 });
 

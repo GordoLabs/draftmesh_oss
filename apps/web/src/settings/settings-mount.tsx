@@ -41,7 +41,7 @@ export function SettingsMount(props: SettingsMountProps): JSX.Element {
         <PolicySection request={request} caller={caller} workspaces={workspaces} initialWs={selectedWs} />
       ),
     },
-    { id: "storage", label: "Storage", render: () => <StorageSection request={request} workspaces={workspaces} /> },
+    { id: "storage", label: "Storage", render: () => <StorageSection request={request} caller={caller} workspaces={workspaces} /> },
   ];
   return (
     <SettingsPanel

@@ -65,6 +65,9 @@ export interface OssConfig {
      *  private hops skipped; IPv6 as the /64) instead of the socket peer. The header from any other peer,
      *  and always when false, is ignored. */
     trustedProxy: boolean;
+    /** Default true. False: an owner may not add or remove named datastores (Settings → Storage);
+     *  ones already added stay listed and usable for new workspaces. */
+    manageDatastores: boolean;
   };
   auth: {
     provider: AuthProviderKind;               // default "none"

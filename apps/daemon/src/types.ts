@@ -66,6 +66,11 @@ export interface CreateWorkspaceInput {
    * a refused link leaves no stray workspace behind.
    */
   partOf?: string[];
+  /**
+   * Named datastores (OSS host): the id of the datastore the workspace is stored on. Absent or
+   * "default" = the server's default store. A lookup key only; hosts without datastores ignore it.
+   */
+  datastore?: string;
 }
 
 export type WorkspaceCreator = (

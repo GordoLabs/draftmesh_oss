@@ -530,3 +530,100 @@ describe("the switcher on an OSS server", () => {
     expect(refusing.create).toHaveBeenCalledWith("Plans", undefined, { kind: "project" });
   });
 });
+
+// ---------------------------------------------------------------------------
+// "Store in": the create form's datastore select (Settings → Storage).
+// ---------------------------------------------------------------------------
+
+describe("the create form's Store in select", () => {
+  const DS_DEFAULT = { id: "default", name: "Default", kind: "file" as const, durable: true, label: "file:data", builtin: true, createdAt: null };
+  const DS_TEAM = { id: "ds1", name: "Team bucket", kind: "s3" as const, durable: true, label: "s3://team", builtin: false, createdAt: 10 };
+  const creator: CloudWorkspaceCreator = {
+    create: vi.fn(async () => ({ ok: false as const, failure: { kind: "unreachable" as const } })),
+    uploadDoc: vi.fn(async () => ({ ok: false as const, failure: { kind: "unreachable" as const } })),
+  };
+
+  async function renderModal(
+    listDatastores: () => Promise<Array<typeof DS_DEFAULT | typeof DS_TEAM> | null>,
+    mode: "switch" | "create" = "switch"
+  ) {
+    const store = createWorkspacesStore({ request: async () => workspacesResponse([WS_A]) });
+    await store.load();
+    render(
+      <WorkspacePickerModal
+        workspacesStore={store}
+        selectedWs={null}
+        cloudCreator={creator}
+        onSelectWs={() => undefined}
+        onClose={() => undefined}
+        cloudCreateVisible
+        listDatastores={listDatastores}
+        mode={mode}
+      />
+    );
+  }
+
+  it("switch mode: not fetched when the switcher opens; on focus, shown with two entries", async () => {
+    const list = vi.fn(async () => [DS_DEFAULT, DS_TEAM]);
+    await renderModal(list);
+    expect(list).not.toHaveBeenCalled();
+    await act(async () => {
+      screen.getByRole("textbox", { name: "Workspace name" }).focus();
+    });
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole("combobox", { name: "Store in" })).toBeTruthy();
+  });
+
+  it.each([
+    ["one entry", [DS_DEFAULT]],
+    ["an unreadable list", null],
+  ])("hidden with %s", async (_label, value) => {
+    const list = vi.fn(async () => value);
+    await renderModal(list);
+    await act(async () => {
+      screen.getByRole("textbox", { name: "Workspace name" }).focus();
+    });
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("combobox", { name: "Store in" })).toBeNull();
+  });
+
+  it("create mode: the dialog's own focus fetches the list", async () => {
+    const list = vi.fn(async () => [DS_DEFAULT, DS_TEAM]);
+    await renderModal(list, "create");
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
+    expect(await screen.findByRole("combobox", { name: "Store in" })).toBeTruthy();
+  });
+
+  it("a failed create whose list re-read also fails keeps the pick: the retry still targets it", async () => {
+    vi.mocked(creator.create).mockClear();
+    // First read: Default + Team. The re-read after the failed create cannot be read (null).
+    const list = vi.fn<() => Promise<Array<typeof DS_DEFAULT | typeof DS_TEAM> | null>>()
+      .mockResolvedValueOnce([DS_DEFAULT, DS_TEAM])
+      .mockResolvedValue(null);
+    await renderModal(list);
+    const nameField = screen.getByRole("textbox", { name: "Workspace name" });
+    await act(async () => {
+      nameField.focus();
+    });
+    const select = await screen.findByRole("combobox", { name: "Store in" });
+    fireEvent.change(select, { target: { value: DS_TEAM.id } });
+    fireEvent.change(nameField, { target: { value: "Plans" } });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    });
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Create" })).toBeTruthy());
+
+    const shown = screen.getByRole("combobox", { name: "Store in" }) as HTMLSelectElement;
+    expect(shown.value).toBe(DS_TEAM.id);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    });
+    await waitFor(() => expect(creator.create).toHaveBeenCalledTimes(2));
+    const calls = vi.mocked(creator.create).mock.calls;
+    expect(calls[0]?.[2]).toMatchObject({ datastore: DS_TEAM.id });
+    expect(calls[1]?.[2]).toMatchObject({ datastore: DS_TEAM.id });
+    expect(screen.getByRole("combobox", { name: "Store in" })).toBeTruthy();
+  });
+});

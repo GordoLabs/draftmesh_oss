@@ -1,18 +1,25 @@
-// Settings → Storage (read-only): which store keeps each workspace, where
-// (the server's masked label), and whether what is saved there survives a
-// restart. A temporary (memory) workspace carries the "not saved" notice with
-// the zip export one click away. There are no edit controls: stores are set in
-// the server's config file and take effect on restart.
+// Settings → Storage: the named datastores a new workspace can be created in,
+// then which store keeps each workspace, where (the server's masked label),
+// and whether what is saved there survives a restart. A temporary (memory)
+// workspace carries the "not saved" notice with the zip export one click away.
+//
+// An owner adds and removes datastores here, unless the server's operator has
+// turned that off (`manageable: false`); everyone else reads the list. A store
+// URL goes up once, on add, and is never shown back: rows carry only the
+// server's masked label. Workspace stores themselves are never edited here.
 
 import { useState, type JSX } from "react";
 import type { WorkspaceSummary } from "@draftmesh/contracts";
 import type { DaemonRequest } from "../connection/connection-store";
+import type { InstanceCaller } from "./instance-caller";
+import { DatastoresBlock } from "./datastores-block";
 import { storageFactOf, type StoreKind } from "../workspaces/storage-fact";
 import { canExportWorkspace, downloadWorkspaceExport, EXPORT_WORKSPACE_LABEL } from "../workspaces/workspace-export";
 import { workspaceDisplayName } from "../workspaces/workspace-label";
 
 export interface StorageSectionProps {
   request: DaemonRequest;
+  caller: InstanceCaller;
   workspaces: readonly WorkspaceSummary[];
 }
 
@@ -82,6 +89,8 @@ export function StorageSection(props: StorageSectionProps): JSX.Element {
         </h2>
         <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-400">Where each workspace&apos;s documents are saved.</p>
       </div>
+      <DatastoresBlock request={props.request} caller={props.caller} />
+      <h3 className="text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">Workspaces</h3>
       <div className="overflow-x-auto">
         <table className="w-full text-left text-sm">
           <thead>
@@ -118,8 +127,9 @@ export function StorageSection(props: StorageSectionProps): JSX.Element {
         </table>
       </div>
       <p className="text-xs text-zinc-500 dark:text-zinc-400">
-        Stores are set in <code>draftmesh.config.yml</code> (<code>defaultStore</code>, or{" "}
-        <code>workspaces.&lt;name&gt;.store</code>) and take effect when the server restarts.
+        An owner can add a datastore here and pick it when creating a workspace. Stores can also be set in{" "}
+        <code>draftmesh.config.yml</code> (<code>defaultStore</code>, or <code>workspaces.&lt;name&gt;.store</code>), which
+        take effect when the server restarts.
       </p>
     </section>
   );

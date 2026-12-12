@@ -47,6 +47,11 @@ export type UploadDocResult = { ok: true; versionId: string } | { ok: false; fai
  */
 export interface CreateWorkspaceOptions {
   kind?: WorkspaceKind;
+  /**
+   * A named datastore's id (Settings → Storage). Sent as `datastore` only when
+   * set and not the built-in "default": absent is the server's default store.
+   */
+  datastore?: string;
 }
 
 export interface CloudWorkspaceCreator {
@@ -132,10 +137,13 @@ export function createCloudWorkspaceCreator(
       name: string;
       originPath?: string;
       kind?: WorkspaceKind;
+      datastore?: string;
     } = { name };
     if (originPath !== undefined) payload.originPath = originPath;
     // Issue #257: absent, never null — an omitted kind is "never chosen".
     if (options?.kind !== undefined) payload.kind = options.kind;
+    const datastore = options?.datastore;
+    if (datastore !== undefined && datastore !== "" && datastore !== "default") payload.datastore = datastore;
 
     let sent: Awaited<ReturnType<typeof send>>;
     try {

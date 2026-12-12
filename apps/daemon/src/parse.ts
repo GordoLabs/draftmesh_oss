@@ -199,7 +199,10 @@ export function tryParseRegisterWorkspaceBody(
  */
 const ORIGIN_PATH_MAX_LENGTH = 1024;
 
-const CREATE_WORKSPACE_BODY_KEYS = new Set(["name", "originPath", "kind", "partOf"]);
+const CREATE_WORKSPACE_BODY_KEYS = new Set(["name", "originPath", "kind", "partOf", "datastore"]);
+
+/** The longest datastore id a create body may name (minted ids are far shorter). */
+const CREATE_DATASTORE_ID_MAX = 64;
 
 /**
  * Issue #257 D1/D5: how many `partOf` parents one create body may name. The
@@ -240,6 +243,9 @@ export function tryParseCreateWorkspaceBody(
   /** Issue #257 D5: workspace ids the new one is `part_of`. Ownership of each
    * is the cloud store's to enforce (D4) — this only checks the shape. */
   partOf?: string[];
+  /** Named datastores: the id of the datastore the new workspace is stored on. Only ever a lookup
+   * key — the host resolves it (absent or "default" = the server's default store). */
+  datastore?: string;
 }> {
   if (!isPlainObject(raw)) {
     return { ok: false, error: "body must be a non-null plain object" };
@@ -306,7 +312,7 @@ export function tryParseCreateWorkspaceBody(
   // Absent is the norm and is not the same as empty — an omitted `partOf`
   // asks for no links at all, and the route forwards neither field when the
   // body did not carry it, so a pre-#257 body is handled byte-identically.
-  const out: { name: string; originPath?: string; kind?: { value: unknown }; partOf?: string[] } = {
+  const out: { name: string; originPath?: string; kind?: { value: unknown }; partOf?: string[]; datastore?: string } = {
     name: trimmed,
   };
   if (originPath !== undefined) out.originPath = originPath;
@@ -328,6 +334,14 @@ export function tryParseCreateWorkspaceBody(
       ids.push(entry);
     }
     out.partOf = ids;
+  }
+
+  const rawDatastore = raw["datastore"];
+  if (rawDatastore !== undefined) {
+    if (typeof rawDatastore !== "string" || rawDatastore === "" || rawDatastore.length > CREATE_DATASTORE_ID_MAX) {
+      return { ok: false, error: `"datastore" must be a non-empty string of at most ${CREATE_DATASTORE_ID_MAX} characters` };
+    }
+    out.datastore = rawDatastore;
   }
 
   return { ok: true, value: out };
