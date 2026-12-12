@@ -25,7 +25,7 @@ Click your avatar at the top right to open the account menu, then choose **Setti
 - **Policy**: each workspace's policy file, `draftmesh.policy.yml`.
 - **Storage**: where each workspace's documents are saved.
 
-Owners can change members, agents and policy there. Storage is shown for reference; whoever runs the server sets it in `draftmesh.config.yml`. Everyone else sees what applies to them.
+Owners can change members, agents and policy there. Owners can also add datastores in **Storage**, for new workspaces to be created in; whoever runs the server can set stores in `draftmesh.config.yml` too. Everyone else sees what applies to them.
 
 ## Connecting an agent
 

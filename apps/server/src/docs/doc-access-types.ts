@@ -38,7 +38,16 @@ export type ResolvedCaller =
   | { kind: "agent"; agent: AgentRecord; principal: PolicyPrincipal };
 
 /** Structurally identical to apps/daemon/src/types.ts CreateWorkspaceInput (minus originPath). */
-export interface OssCreateWorkspaceInput { name: string; kind?: WorkspaceKind; partOf?: string[] }
+export interface OssCreateWorkspaceInput {
+  name: string;
+  kind?: WorkspaceKind;
+  partOf?: string[];
+  /** A named datastore's id (Settings → Storage). Absent or "default" = `defaultStore`. */
+  datastore?: string;
+}
+
+/** The refusal when a create names a datastore that is not (or no longer) in the catalog. */
+export const DATASTORE_GONE = "That datastore no longer exists; pick another.";
 
 export interface OssCommit {
   versionId: string; paths: string[]; createdPaths: string[]; deletedPaths: string[];
@@ -54,6 +63,12 @@ export interface OssDocAccessOptions {
   /** Phase 3: the row's non-secret storage fact. null or a throw = the row carries no `storage`. */
   storageFact?(storeUrl: string): WorkspaceStorageFact | null;
   defaultStore: string;
+  /**
+   * Named datastores: the store a workspace created on datastore `id` gets, ALREADY derived (a
+   * per-workspace slot, or the store as is when it holds many workspaces); null = unknown id.
+   * Asked only after the create_workspace check, and never with "default". Absent = no datastores.
+   */
+  resolveDatastoreStore?(id: string): Promise<string | null>;
   maxDocumentBytes: number;
   policy: PolicyEvaluator;
   onCommit?(workspaceId: string, commit: OssCommit): void;

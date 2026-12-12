@@ -259,6 +259,140 @@ describe("cloud host: create a workspace by name", () => {
 });
 
 // ---------------------------------------------------------------------------
+// 1b: "Store in" — the named datastores (Settings → Storage)
+// ---------------------------------------------------------------------------
+
+const DS_DEFAULT = { id: "default", name: "Default", kind: "file", durable: true, label: "file:data", builtin: true, createdAt: null };
+const DS_TEAM = { id: "ds1", name: "Team bucket", kind: "s3", durable: true, label: "s3://team", builtin: false, createdAt: 10 };
+
+function datastoresRoute(resolver: () => Response): RouteMap {
+  return [http.get("*/v1/instance/datastores", resolver)];
+}
+
+const datastoresJson = (datastores: unknown[]) => () =>
+  new Response(JSON.stringify({ datastores, manageable: true }), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+
+function datastoreGets(fetchFn: ReturnType<typeof vi.fn<typeof fetch>>): number {
+  return recordedCalls(fetchFn).filter((c) => c.method === "GET" && c.path === "/v1/instance/datastores").length;
+}
+
+/** Open the picker, focus the name field (the list's lazy trigger), and type. */
+async function openFocusAndTypeName(name: string): Promise<void> {
+  await openPickerDialog();
+  const field = await screen.findByRole("textbox", { name: "Workspace name" });
+  await act(async () => {
+    field.focus();
+  });
+  await act(async () => {
+    fireEvent.change(field, { target: { value: name } });
+  });
+}
+
+describe("cloud host: create in a named datastore", () => {
+  async function setup(resolver: () => Response) {
+    const fetchFn = mswFetch(
+      ...cloudRoutes([
+        ...datastoresRoute(resolver),
+        http.get(`*/v1/workspaces/${NEW_WS}/docs`, () => docsPageResponse([], null)),
+        http.get("*/v1/workspaces", () => workspacesResponse([NEW_SUMMARY])),
+        http.post("*/v1/workspaces", createdResponse),
+      ])
+    );
+    stubGlobalFetch(fetchFn);
+    await renderAndSettle(storeWith(fetchFn as unknown as typeof fetch));
+    return fetchFn;
+  }
+
+  it("does not fetch the list until the form is used, then offers Store in and sends the chosen id", async () => {
+    const fetchFn = await setup(datastoresJson([DS_DEFAULT, DS_TEAM]));
+    await openPickerDialog();
+    expect(datastoreGets(fetchFn)).toBe(0);
+
+    await openFocusAndTypeName("notes");
+    const select = (await screen.findByRole("combobox", { name: "Store in" })) as HTMLSelectElement;
+    expect(select.value).toBe("default");
+    expect([...select.options].map((o) => o.textContent)).toEqual(["Default", "Team bucket"]);
+    await act(async () => {
+      fireEvent.change(select, { target: { value: "ds1" } });
+    });
+    await clickCreate();
+
+    await waitFor(() => expect(createPost(fetchFn)).toBeDefined());
+    expect(JSON.parse(String(createPost(fetchFn)!.body))).toEqual({ name: "notes", kind: "project", datastore: "ds1" });
+  });
+
+  it("leaves datastore out when the built-in default stays picked", async () => {
+    const fetchFn = await setup(datastoresJson([DS_DEFAULT, DS_TEAM]));
+    await openFocusAndTypeName("notes");
+    await screen.findByRole("combobox", { name: "Store in" });
+    await clickCreate();
+    await waitFor(() => expect(createPost(fetchFn)).toBeDefined());
+    expect(JSON.parse(String(createPost(fetchFn)!.body))).toEqual({ name: "notes", kind: "project" });
+  });
+
+  it("shows no Store in with only the built-in datastore", async () => {
+    const fetchFn = await setup(datastoresJson([DS_DEFAULT]));
+    await openFocusAndTypeName("notes");
+    await waitFor(() => expect(datastoreGets(fetchFn)).toBe(1));
+    expect(screen.queryByRole("combobox", { name: "Store in" })).toBeNull();
+  });
+
+  it("a failed list hides Store in and creation still works", async () => {
+    const fetchFn = await setup(
+      () => new Response(JSON.stringify({ oops: true }), { status: 500, headers: { "Content-Type": "application/json" } })
+    );
+    await openFocusAndTypeName("notes");
+    await waitFor(() => expect(datastoreGets(fetchFn)).toBe(1));
+    expect(screen.queryByRole("combobox", { name: "Store in" })).toBeNull();
+    await clickCreate();
+    await waitFor(() => expect(createPost(fetchFn)).toBeDefined());
+    expect(JSON.parse(String(createPost(fetchFn)!.body))).toEqual({ name: "notes", kind: "project" });
+  });
+
+  it("a removed datastore: shows the server's detail and re-reads the list", async () => {
+    let gets = 0;
+    const fetchFn = mswFetch(
+      ...cloudRoutes([
+        http.get("*/v1/instance/datastores", () => {
+          gets++;
+          return datastoresJson(gets === 1 ? [DS_DEFAULT, DS_TEAM] : [DS_DEFAULT])();
+        }),
+        http.get("*/v1/workspaces", () => workspacesResponse([NEW_SUMMARY])),
+        http.post(
+          "*/v1/workspaces",
+          () =>
+            new Response(
+              JSON.stringify({
+                code: "bad_request",
+                action: "fix_request",
+                message: "The request was not valid.",
+                retryable: false,
+                detail: "That datastore no longer exists; pick another.",
+              }),
+              { status: 400, headers: { "Content-Type": "application/json" } }
+            )
+        ),
+      ])
+    );
+    stubGlobalFetch(fetchFn);
+    await renderAndSettle(storeWith(fetchFn as unknown as typeof fetch));
+    await openFocusAndTypeName("notes");
+    const select = await screen.findByRole("combobox", { name: "Store in" });
+    await act(async () => {
+      fireEvent.change(select, { target: { value: "ds1" } });
+    });
+    await clickCreate();
+    await waitFor(() => expect(screen.getByText("That datastore no longer exists; pick another.")).toBeTruthy());
+    await waitFor(() => expect(gets).toBe(2));
+    // The fresh list has only the built-in: the select is gone.
+    await waitFor(() => expect(screen.queryByRole("combobox", { name: "Store in" })).toBeNull());
+  });
+});
+
+// ---------------------------------------------------------------------------
 // 2: seeding from a picked folder
 // ---------------------------------------------------------------------------
 

@@ -77,6 +77,7 @@ import { PolicyParseError } from "@draftmesh/engine/policy/rules";
 import { agentWritePrincipal, isOssAgentId, memberPrincipal } from "../oss/identity.js";
 import { createBackendDocStore } from "./backend-doc-store.js";
 import {
+  DATASTORE_GONE,
   DOC_OP_ACTION,
   POLICY_FILE_OWNER_ONLY,
   type OssCreateWorkspaceInput,
@@ -88,6 +89,9 @@ import {
 import { deniedVerdict, refusalFor } from "./marker-gates.js";
 import { ossWorkspaceSummary, validateWorkspaceName } from "./oss-workspace-rows.js";
 import { decorateStoreWithPolicy } from "./policy-doc-store.js";
+
+/** The built-in datastore's id: a create naming it gets `defaultStore`, as one naming none does. */
+const DEFAULT_DATASTORE = "default";
 
 /** The commit author for writes that carry no per-call principal (rollback, rename). */
 const FALLBACK_COMMIT_AUTHOR = { name: "DraftMesh", email: "system@draftmesh.local" } as const;
@@ -453,11 +457,23 @@ export function createOssDocAccess(opts: OssDocAccessOptions): OssDocAccess {
     const name = validateWorkspaceName(rawName);
     if (!name.ok) return fail({ code: "bad_request", detail: name.detail });
 
+    // Named datastores: the id is only a lookup key; the store comes from the catalog, never the caller.
+    let store = opts.defaultStore;
+    const datastore: unknown = (input as { datastore?: unknown }).datastore;
+    if (datastore !== undefined && datastore !== DEFAULT_DATASTORE) {
+      if (typeof datastore !== "string" || opts.resolveDatastoreStore === undefined) {
+        return fail({ code: "bad_request", detail: DATASTORE_GONE });
+      }
+      const resolved = await opts.resolveDatastoreStore(datastore);
+      if (resolved === null) return fail({ code: "bad_request", detail: DATASTORE_GONE });
+      store = resolved;
+    }
+
     let row: WorkspaceRecord;
     try {
       row = await meta.workspaces.create({
         name: name.name,
-        store: opts.defaultStore,
+        store,
         source: "created",
         createdBy: principal.id,
       });

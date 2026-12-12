@@ -71,6 +71,7 @@ import {
   type DocumentLiveState,
 } from "../connection/document-event-subscription-store";
 import { createCloudWorkspaceCreator } from "../workspaces/cloud-workspace-create";
+import { listDatastores, type DatastoreJson } from "../settings/datastores-api";
 import { createIdentityStore, type CurrentPrincipal } from "../workspaces/identity-store";
 import { useIdentity } from "../workspaces/use-identity";
 import { createCloudAuthStore } from "../workspaces/cloud-auth-store";
@@ -1766,6 +1767,14 @@ export function ProtectedShell(props: {
   // picker's cloud-only "New workspace" form calls it.
   const [cloudWorkspaceCreator] = useState(() =>
     createCloudWorkspaceCreator({ request: props.request })
+  );
+  // The create form's "Store in" list (Settings → Storage datastores). Inert
+  // until the form is first focused; null when the list can't be read.
+  const [listDatastoresForCreate] = useState(
+    () => async (): Promise<DatastoreJson[] | null> => {
+      const r = await listDatastores(props.request);
+      return r.ok ? r.value.datastores : null;
+    }
   );
   // Epic #406: the palette's "Waiting on you" lane. Constructed here (it is
   // inert until open() is called) and swept ONLY when the palette opens — the
@@ -4656,6 +4665,7 @@ export function ProtectedShell(props: {
           selectedWs={selectedWs}
           mode={wsPickerMode}
           cloudCreator={cloudWorkspaceCreator}
+          listDatastores={listDatastoresForCreate}
           // Issue #257: writes a new workspace's kind scaffold (SKILL.md,
           // index.html + data.json) through the ordinary create wire.
           docCreator={docCreator}

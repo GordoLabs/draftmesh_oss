@@ -10,7 +10,7 @@ Everyone who uses this server, person or agent, has a **role**. The role decides
 | **Editor** | Read, comment, suggest, edit, accept or reject suggestions, answer questions, approve, rename, delete, restore and roll back documents, and import or export workspaces. |
 | **Commenter** | Read documents and add comments, questions and replies. A commenter can't suggest, edit or approve, and can't export. |
 
-Some actions only owners can do; no other role, and no agent, can be given them: managing members, managing agents and tokens, editing the policy file, and changing storage and sign-in settings. These are set in **Settings** (and, for storage and sign-in, in `draftmesh.config.yml`).
+Some actions only owners can do; no other role, and no agent, can be given them: managing members, managing agents and tokens, editing the policy file, and changing storage and sign-in settings. These are set in **Settings** (and, for sign-in and workspace stores, in `draftmesh.config.yml`; an owner can add a datastore in **Settings** → **Storage**).
 
 **Settings** → **Members** lists everyone on the server with their role. An owner can change a member's role there. Nobody can change their own role, and the server always keeps at least one active owner.
 

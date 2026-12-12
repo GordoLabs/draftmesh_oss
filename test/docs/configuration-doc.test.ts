@@ -138,6 +138,7 @@ const SAMPLES: Record<string, { value: unknown; context?: Record<string, unknown
   "server.publicOrigin": { value: "http://localhost:4567" },
   "server.webDist": { value: "./web" },
   "server.trustedProxy": { value: true },
+  "server.manageDatastores": { value: false },
   "auth.provider": { value: "builtin" },
   "auth.oidc.issuer": { value: "https://id.example.com", context: { auth: { provider: "oidc", oidc: OIDC_BASE } } },
   "auth.oidc.clientId": { value: "another-client", context: { auth: { provider: "oidc", oidc: OIDC_BASE } } },
@@ -242,6 +243,7 @@ describe("docs/configuration.md", () => {
       "server.publicOrigin": defaults.server.publicOrigin,
       "server.webDist": defaults.server.webDist,
       "server.trustedProxy": defaults.server.trustedProxy,
+      "server.manageDatastores": defaults.server.manageDatastores,
       "meta.url": defaults.meta.url,
       maxDocumentBytes: defaults.maxDocumentBytes,
       // defaultStore: the implicit workspace's store is the stated default as written.

@@ -1,5 +1,7 @@
 // Phase 2 (instance-admin unit): the owner-gated `/v1/instance/*` JSON routes (p2-interfaces §10):
 // members, invites, agents and personal API tokens. The Settings UI over them is Phase 5.
+// Named datastores (Settings → Storage): GET for any member; POST/DELETE owner-only
+// (manage_storage) and behind the operator switch server.manageDatastores.
 //
 // The front (§9) has already authenticated the caller, applied the Host allowlist, the Origin rule
 // for cookie callers and the internal-bearer requirement; nothing here re-implements those.
@@ -12,6 +14,8 @@
 //  - Records are serialized field by field: no passwordHash, no tokenHash, ever. A raw secret appears
 //    only in the single 201 that minted it (POST agents / POST tokens / the invite url).
 //  - Every mutation appends an activity row naming the calling member; no row carries a secret.
+//  - A datastore's store URL never leaves the server: not in a response, an error detail (beyond
+//    the already-masked StoreUrlError message), a log line or an activity row.
 
 import type * as http from "node:http";
 import {
@@ -33,8 +37,18 @@ import type { AuthProviderKind } from "@draftmesh/server/auth/provider";
 import type { OssCaller } from "@draftmesh/server/oss/identity";
 import type { SyncErrorCode } from "@draftmesh/contracts";
 import { errorEnvelope, tryDecodeSegment } from "../routes/respond.js";
+import {
+  DEFAULT_DATASTORE_ID,
+  isDatastoreCatalogError,
+  normalizeDatastoreName,
+  settingsStoreRefusal,
+  unquotedStoreUrlError,
+  type DatastoreCatalog,
+  type DatastoreRecord,
+} from "./datastores.js";
 import { isAgentRole, isInstanceAdminError, isInviteRole, normalizeAgentName } from "./instance-admin.js";
-import type { InstanceAdmin, OssInstanceRoutes } from "./types.js";
+import { parseStoreUrl } from "./store-url.js";
+import type { InstanceAdmin, OssInstanceRoutes, StoreRegistry, WorkspaceStorageFact } from "./types.js";
 
 export const MAX_INSTANCE_BODY_BYTES = 16 * 1024;
 
@@ -42,10 +56,24 @@ export const SELF_CHANGE_REFUSAL = "You cannot change your own role or disable y
 export const LAST_OWNER_REFUSAL =
   "That change would leave this server without an active owner: it is the last owner.";
 
+export const DATASTORES_DISABLED_REFUSAL =
+  "Adding and removing datastores is turned off on this server by its operator (server.manageDatastores).";
+
+export interface InstanceDatastoreOptions {
+  catalog: DatastoreCatalog;
+  registry: Pick<StoreRegistry, "storageFact" | "assertAvailable" | "prepare">;
+  /** config.defaultStore: the built-in "default" datastore. */
+  defaultStore: string;
+  /** server.manageDatastores: false refuses POST/DELETE (GET still lists). */
+  manageable: boolean;
+}
+
 export interface InstanceRoutesOptions {
   admin: InstanceAdmin;
   meta: MetaStore;
   providerKind: AuthProviderKind;
+  /** Absent: /v1/instance/datastores is not served (404). */
+  datastores?: InstanceDatastoreOptions;
   now?: () => number;
 }
 
@@ -112,6 +140,38 @@ function tokenJson(t: TokenRecord): JsonObject {
     lastUsedAt: t.lastUsedAt,
     revokedAt: t.revokedAt,
   };
+}
+
+const STORE_KINDS: ReadonlySet<string> = new Set(["temp", "file", "s3", "github", "postgres"]);
+
+/** The non-secret fact for a stored store; never throws (an unparseable value lists as unavailable). */
+function safeFact(registry: InstanceDatastoreOptions["registry"], store: string): WorkspaceStorageFact {
+  try {
+    return registry.storageFact(store);
+  } catch {
+    const scheme = /^\s*([a-z0-9]+)/i.exec(store)?.[1]?.toLowerCase().replace(/^postgresql$/, "postgres") ?? "";
+    const kind = (STORE_KINDS.has(scheme) ? scheme : "file") as WorkspaceStorageFact["kind"];
+    return { kind, durable: false, label: "unavailable store" };
+  }
+}
+
+function datastoreJson(
+  d: { id: string; name: string; createdAt: number | null; builtin: boolean },
+  fact: WorkspaceStorageFact,
+): JsonObject {
+  return {
+    id: d.id,
+    name: d.name,
+    kind: fact.kind,
+    durable: fact.durable,
+    label: fact.label,
+    builtin: d.builtin,
+    createdAt: d.createdAt,
+  };
+}
+
+function addedDatastoreJson(registry: InstanceDatastoreOptions["registry"], r: DatastoreRecord): JsonObject {
+  return datastoreJson({ id: r.id, name: r.name, createdAt: r.createdAt, builtin: false }, safeFact(registry, r.store));
 }
 
 // ---------------------------------------------------------------------------
@@ -227,9 +287,9 @@ function badRequest(res: http.ServerResponse, detail: string): void {
 // Routing
 // ---------------------------------------------------------------------------
 
-const ROUTE_RE = /^\/v1\/instance\/(members|invites|agents|tokens)(?:\/([^/]+))?$/;
+const ROUTE_RE = /^\/v1\/instance\/(members|invites|agents|tokens|datastores)(?:\/([^/]+))?$/;
 
-type Resource = "members" | "invites" | "agents" | "tokens";
+type Resource = "members" | "invites" | "agents" | "tokens" | "datastores";
 
 export function createInstanceRoutes(opts: InstanceRoutesOptions): OssInstanceRoutes {
   const { admin, meta } = opts;
@@ -508,6 +568,123 @@ export function createInstanceRoutes(opts: InstanceRoutesOptions): OssInstanceRo
     send(res, 200, { ok: true });
   }
 
+  // ---- datastores ----
+
+  async function listDatastores(ds: InstanceDatastoreOptions): Promise<JsonObject> {
+    const builtin = datastoreJson(
+      { id: DEFAULT_DATASTORE_ID, name: "Default", createdAt: null, builtin: true },
+      safeFact(ds.registry, ds.defaultStore),
+    );
+    const added = (await ds.catalog.list()).map((r) => addedDatastoreJson(ds.registry, r));
+    return { datastores: [builtin, ...added], manageable: ds.manageable };
+  }
+
+  /** Owner (manage_storage) and the operator switch, in that order. Answers and returns false on refusal. */
+  function mayManageDatastores(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    caller: MemberCaller,
+    ds: InstanceDatastoreOptions,
+  ): boolean {
+    if (!may(caller, "manage_storage")) {
+      capabilityTooLow(req, res);
+      return false;
+    }
+    if (!ds.manageable) {
+      refuse(req, res, "feature_unavailable", { status: 409, detail: DATASTORES_DISABLED_REFUSAL });
+      return false;
+    }
+    return true;
+  }
+
+  async function createDatastore(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    caller: MemberCaller,
+    ds: InstanceDatastoreOptions,
+  ): Promise<void> {
+    if (!mayManageDatastores(req, res, caller, ds)) return;
+    const body = await readJsonObject(req, res, ["name", "store"]);
+    if (body === null) return;
+    // Order: name → name clash → store URL (parse; the masked StoreUrlError message is the detail) →
+    // its adapter package → persist. The catalog re-checks the name and the clash atomically.
+    let name: string;
+    try {
+      name = normalizeDatastoreName(body["name"]);
+    } catch (err) {
+      if (isDatastoreCatalogError(err)) {
+        badRequest(res, err.message);
+        return;
+      }
+      throw err;
+    }
+    const rawStore = body["store"];
+    if (typeof rawStore !== "string" || rawStore.trim() === "") {
+      badRequest(res, "store must be a non-empty store URL.");
+      return;
+    }
+    const store = rawStore.trim();
+    if ((await ds.catalog.list()).some((r) => r.name.toLowerCase() === name.toLowerCase())) {
+      sendError(res, "already_exists", { detail: "A datastore already has that name." });
+      return;
+    }
+    const codeOf = (err: unknown): unknown => (err as { code?: unknown } | null)?.code;
+    try {
+      ds.registry.assertAvailable(store, name);
+      // Owner-typed, not operator-written: no option that sends the server's secrets where the caller says.
+      const refusal = settingsStoreRefusal(parseStoreUrl(store, "/"));
+      if (refusal !== null) {
+        badRequest(res, refusal);
+        return;
+      }
+      await ds.registry.prepare(store, name);
+    } catch (err) {
+      if (codeOf(err) === "store_url_invalid" && err instanceof Error) {
+        // Never the quoted input: a pasted keyword DSN or JDBC URL is not masked.
+        badRequest(res, unquotedStoreUrlError(err.message));
+        return;
+      }
+      if (codeOf(err) === "store_unavailable" && err instanceof Error) {
+        sendError(res, "feature_unavailable", { status: 409, detail: err.message });
+        return;
+      }
+      // Anything else is not known to be masked: never echo or log its message.
+      console.error("[draftmesh] /v1/instance/datastores: the store check failed unexpectedly.");
+      sendError(res, "server_error");
+      return;
+    }
+    const record = await ds.catalog.create({ name, store, createdBy: caller.member.id });
+    const json = addedDatastoreJson(ds.registry, record);
+    await audit(caller, "datastore.created", { datastoreId: record.id, name: record.name, kind: json["kind"] });
+    send(res, 201, { datastore: json });
+  }
+
+  async function removeDatastore(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    caller: MemberCaller,
+    ds: InstanceDatastoreOptions,
+    id: string,
+  ): Promise<void> {
+    if (!mayManageDatastores(req, res, caller, ds)) return;
+    req.resume();
+    if (id === DEFAULT_DATASTORE_ID) {
+      badRequest(res, "The built-in default datastore cannot be removed.");
+      return;
+    }
+    const removed = await ds.catalog.remove(id);
+    if (removed === null) {
+      sendError(res, "not_found");
+      return;
+    }
+    await audit(caller, "datastore.removed", {
+      datastoreId: removed.id,
+      name: removed.name,
+      kind: safeFact(ds.registry, removed.store).kind,
+    });
+    send(res, 200, { ok: true });
+  }
+
   // ---- dispatch ----
 
   async function dispatch(
@@ -581,6 +758,24 @@ export function createInstanceRoutes(opts: InstanceRoutesOptions): OssInstanceRo
           return true;
         }
         return false;
+      case "datastores": {
+        const ds = opts.datastores;
+        if (ds === undefined) return false;
+        if (id === null && method === "GET") {
+          req.resume();
+          send(res, 200, await listDatastores(ds));
+          return true;
+        }
+        if (id === null && method === "POST") {
+          await createDatastore(req, res, caller, ds);
+          return true;
+        }
+        if (id !== null && method === "DELETE") {
+          await removeDatastore(req, res, caller, ds, id);
+          return true;
+        }
+        return false;
+      }
     }
   }
 
@@ -621,6 +816,22 @@ export function createInstanceRoutes(opts: InstanceRoutesOptions): OssInstanceRo
             break;
           default:
             sendError(res, "bad_request", { detail: err.message });
+        }
+        return true;
+      }
+      if (isDatastoreCatalogError(err)) {
+        switch (err.code) {
+          case "name_taken":
+            sendError(res, "already_exists", { detail: err.message });
+            break;
+          case "name_invalid":
+          case "too_many":
+            sendError(res, "bad_request", { detail: err.message });
+            break;
+          default:
+            // corrupt / busy: fixed messages that never quote the stored value.
+            console.error("[draftmesh] /v1/instance/datastores failed:", err.message);
+            sendError(res, "server_error");
         }
         return true;
       }

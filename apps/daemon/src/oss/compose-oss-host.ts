@@ -43,7 +43,8 @@ import { defaultDiagnosticLogDir } from "../obs/diagnostics-surface.js";
 import type { CreateWorkspaceInput } from "../types.js";
 import { createInMemoryWorkspaceFactsStore } from "../workspaces/facts-store.js";
 import { createCliAuthorize, type CliAuthorizeHandle } from "./cli-authorize.js";
-import { isLoopbackHost } from "./config.js";
+import { defaultStoreFor, isLoopbackHost } from "./config.js";
+import { createDatastoreCatalog } from "./datastores.js";
 import { createOssFront } from "./front-listener.js";
 import { createInstanceAdmin } from "./instance-admin.js";
 import { createInstanceRoutes } from "./instance-routes.js";
@@ -239,6 +240,21 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
     const events = createEventHub();
     hub = events;
     const onCommit = (ws: string, commit: OssCommit): void => broadcastCommit(ws, commit);
+    // Named datastores (Settings → Storage), kept in the MetaStore's kv. A workspace created on one
+    // gets its store derived exactly as config derives defaultStore from the implicit store.
+    const datastores = createDatastoreCatalog({ meta: metaStore, log });
+    const resolveDatastoreStore = async (id: string): Promise<string | null> => {
+      const ds = await datastores.get(id);
+      if (ds === null) return null;
+      try {
+        return defaultStoreFor(ds.store, config.baseDir);
+      } catch {
+        // Validated when it was added; a stored value that no longer parses is treated as gone
+        // (never echoed: it may hold a credential).
+        log(`Datastore "${ds.name}" (${ds.id}) has a store URL this server cannot read; it was skipped.`);
+        return null;
+      }
+    };
     const docAccess = createOssDocAccess({
       meta: metaStore,
       installId,
@@ -246,6 +262,7 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
       describeStore: (s) => registry.describe(s),
       storageFact: (s) => registry.storageFact(s),
       defaultStore: config.defaultStore,
+      resolveDatastoreStore,
       maxDocumentBytes: config.maxDocumentBytes,
       policy,
       onCommit,
@@ -334,7 +351,17 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
         sessionSockets.closeMember(memberId);
       },
     });
-    const instanceRoutes = createInstanceRoutes({ admin, meta: metaStore, providerKind });
+    const instanceRoutes = createInstanceRoutes({
+      admin,
+      meta: metaStore,
+      providerKind,
+      datastores: {
+        catalog: datastores,
+        registry,
+        defaultStore: config.defaultStore,
+        manageable: config.server.manageDatastores,
+      },
+    });
     const mcp = createOssMcpDoor({ access: docAccess, installId, publicOrigin, policy });
     const internalToken = mintToken();
     // Browser-approval `draftmesh login`, under every provider (none: the local owner approves).
@@ -387,8 +414,12 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
       ctxIn: DocAccessContext,
       input: CreateWorkspaceInput,
     ): Promise<DocResult<WorkspaceSummary>> => {
-      // Only the name reaches doc-access: originPath is a retired device-sync hint.
-      const created = await docAccess.createWorkspace(ctxIn, { name: input.name });
+      // Only the name (and the datastore id, a lookup key) reach doc-access: originPath is a retired
+      // device-sync hint.
+      const created = await docAccess.createWorkspace(ctxIn, {
+        name: input.name,
+        ...(input.datastore !== undefined ? { datastore: input.datastore } : {}),
+      });
       if (!created.ok) return created;
       let row = created.value;
       // The workspace exists now: a facts refusal is logged and the created row still answered,

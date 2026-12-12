@@ -212,6 +212,7 @@ function workspacesRoute(ctx: RouteCtx): void {
       // neither field, so the creator sees exactly what it saw before.
       if (createKind.kind !== undefined) createInput.kind = createKind.kind;
       if (parsed.value.partOf !== undefined) createInput.partOf = parsed.value.partOf;
+      if (parsed.value.datastore !== undefined) createInput.datastore = parsed.value.datastore;
       respondDocResult(deps.createWorkspace(callerCtx, createInput), respond);
     });
     return;
