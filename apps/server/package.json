@@ -1,0 +1,25 @@
+{
+  "name": "@draftmesh/server",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./*": {
+      "types": "./src/*.ts",
+      "default": "./src/*.ts"
+    }
+  },
+  "dependencies": {
+    "@aws-sdk/client-kms": "3.1172.0",
+    "@draftmesh/contracts": "workspace:*",
+    "@draftmesh/engine": "workspace:*",
+    "@draftmesh/platform": "workspace:*",
+    "drizzle-orm": "^0.45.2",
+    "ulid": "^3.0.2"
+  }
+}

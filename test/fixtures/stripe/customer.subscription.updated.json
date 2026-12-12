@@ -1,0 +1,28 @@
+{
+  "id": "evt_test_subscription_updated_0001",
+  "object": "event",
+  "api_version": "2024-06-20",
+  "created": 1757980820,
+  "livemode": false,
+  "type": "customer.subscription.updated",
+  "data": {
+    "object": {
+      "id": "sub_test_0001",
+      "object": "subscription",
+      "customer": "cus_test_0001",
+      "status": "active",
+      "items": {
+        "object": "list",
+        "data": [
+          {
+            "id": "si_test_0001",
+            "object": "subscription_item",
+            "quantity": 20,
+            "price": { "id": "price_test_team_0001", "object": "price", "active": true }
+          }
+        ]
+      }
+    }
+  },
+  "previous_attributes": { "items": { "data": [{ "quantity": 10 }] } }
+}

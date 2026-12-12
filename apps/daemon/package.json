@@ -1,0 +1,50 @@
+{
+  "name": "@draftmesh/daemon",
+  "version": "0.3.26",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "tsx src/oss/main.ts",
+    "build": "node build.mjs"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    },
+    "./*": {
+      "types": "./src/*.ts",
+      "default": "./src/*.ts"
+    }
+  },
+  "dependencies": {
+    "@draftmesh/contracts": "workspace:*",
+    "@draftmesh/engine": "workspace:*",
+    "@draftmesh/mcp": "workspace:*",
+    "@draftmesh/platform": "workspace:*",
+    "@draftmesh/server": "workspace:*",
+    "@draftmesh/store-fs": "workspace:*",
+    "@draftmesh/store-github": "workspace:*",
+    "@draftmesh/store-kit": "workspace:*",
+    "@draftmesh/store-memory": "workspace:*",
+    "@draftmesh/store-postgres": "workspace:*",
+    "@draftmesh/store-s3": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/core": "^3.1.1",
+    "@opentelemetry/exporter-logs-otlp-http": "^0.301.2",
+    "@opentelemetry/exporter-metrics-otlp-http": "^0.301.2",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.301.2",
+    "@opentelemetry/resources": "^3.1.1",
+    "@opentelemetry/sdk-logs": "^3.1.1",
+    "@opentelemetry/sdk-metrics": "^3.1.1",
+    "@opentelemetry/sdk-trace": "^3.1.1",
+    "@opentelemetry/semantic-conventions": "^1.45.0",
+    "esbuild": "0.28.2",
+    "node-diff3": "^4.0.0",
+    "ulid": "^3.0.2",
+    "undici": "^8.12.4",
+    "yaml": "2.9.1"
+  }
+}

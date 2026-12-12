@@ -1,0 +1,71 @@
+{
+  "name": "draftmesh-oss",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.2",
+  "engines": {
+    "node": ">=24.11.0"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "dev:web": "bash scripts/dev-web.sh",
+    "typecheck": "tsc --noEmit && tsc -p apps/web/tsconfig.json",
+    "build": "pnpm -r build",
+    "build:package": "pnpm --filter @draftmesh/web build && pnpm --filter @draftmesh/daemon build",
+    "smoke:package": "node scripts/npm-package-smoke.mjs",
+    "test:docker": "vitest run .docker.test"
+  },
+  "dependencies": {
+    "@draftmesh/contracts": "workspace:*",
+    "@draftmesh/daemon": "workspace:*",
+    "@draftmesh/engine": "workspace:*",
+    "@draftmesh/mcp": "workspace:*",
+    "@draftmesh/platform": "workspace:*",
+    "@draftmesh/server": "workspace:*",
+    "@draftmesh/store-fs": "workspace:*",
+    "@draftmesh/store-github": "workspace:*",
+    "@draftmesh/store-kit": "workspace:*",
+    "@draftmesh/store-memory": "workspace:*",
+    "@draftmesh/store-postgres": "workspace:*",
+    "@draftmesh/store-s3": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@workos-inc/node": "^7.82.0",
+    "cookie": "^2.0.2",
+    "drizzle-orm": "^0.45.2",
+    "jose": "^6.2.18",
+    "pg": "^8.16.0",
+    "ulid": "^3.0.2"
+  },
+  "devDependencies": {
+    "@testcontainers/postgresql": "^12.2.1",
+    "@types/node": "^24.11.0",
+    "@types/pg": "^8.23.1",
+    "@types/semver": "^7.8.0",
+    "fflate": "^0.8.3",
+    "jsdom": "^26.1.0",
+    "jszip": "^3.10.2",
+    "msw": "3.0.7",
+    "semver": "7.8.6",
+    "testcontainers": "^12.2.1",
+    "tsx": "^4.23.15",
+    "typescript": "^5.8.3",
+    "vite": "^8.3.8",
+    "vitest": "^5.1.1",
+    "yaml": "2.9.1"
+  },
+  "pnpm": {
+    "overrides": {
+      "iron-session>cookie": "^0.7.2",
+      "proxy-addr": "^2.0.8",
+      "fast-uri": "^3.1.7",
+      "hono": "^4.13.7",
+      "qs": "^6.16.0",
+      "sharp": "^0.35.5",
+      "adm-zip": "^0.6.1",
+      "body-parser": "^2.4.0"
+    }
+  }
+}

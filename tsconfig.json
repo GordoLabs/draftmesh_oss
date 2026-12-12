@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist"
+  },
+  "include": [
+    "test",
+    "packages/*/src",
+    "packages/*/test",
+    "packages/stores/*/src",
+    "packages/stores/*/test",
+    "apps/*/src",
+    "apps/*/test"
+  ],
+  // apps/web is a browser SPA (JSX + DOM + bundler resolution) and has its own
+  // tsconfig; the root `typecheck` script chains `tsc -p apps/web`.
+  "exclude": ["apps/web"]
+}

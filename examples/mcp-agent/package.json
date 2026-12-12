@@ -1,0 +1,17 @@
+{
+  "name": "draftmesh-example-mcp-agent",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sample DraftMesh agent: connects over MCP with an agent token and comments on every TODO line of a document.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24.11.0"
+  },
+  "scripts": {
+    "start": "node agent.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  }
+}

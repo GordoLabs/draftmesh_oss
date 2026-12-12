@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DraftMesh</title>
+    <!-- Installable from the manifest alone — deliberately NO service worker.
+         An offline cache would serve stale bundles past a daemon restart and
+         hold responses the host's token gate expects to re-authorize. -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <!-- favicon.svg is the kit's 32x32 artwork: the symbol is drawn heavier so
+         it survives a browser tab. icon.svg (1024x1024) stays the manifest's
+         "any" icon, where there is room for the full geometry. -->
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#172632" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

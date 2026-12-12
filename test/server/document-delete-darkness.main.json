@@ -1,0 +1,1296 @@
+[
+  {
+    "step": "history memory/t/e.md as admin",
+    "queries": 19,
+    "result": {
+      "ok": true,
+      "value": {
+        "items": [
+          {
+            "versionId": "<id1>",
+            "createdAt": "<time>",
+            "when": "<when>",
+            "whatChanged": "Deleted memory/t/e.md",
+            "principal": "Ada Admin",
+            "principalKind": "user",
+            "principalId": "<id2>",
+            "attribution": "account",
+            "textChange": true,
+            "versionOrdinal": 3,
+            "kind": "deleted"
+          },
+          {
+            "versionId": "<id3>",
+            "createdAt": "<time>",
+            "when": "<when>",
+            "whatChanged": "Edited memory/t/e.md",
+            "principal": "user_<id2>",
+            "principalKind": "user",
+            "principalId": "<id2>",
+            "attribution": "account",
+            "plainEdit": true,
+            "textChange": true,
+            "versionOrdinal": 2
+          },
+          {
+            "versionId": "<id4>",
+            "createdAt": "<time>",
+            "when": "<when>",
+            "whatChanged": "Saved version",
+            "principal": "user_<id2>",
+            "principalKind": "user",
+            "principalId": "<id2>",
+            "attribution": "account",
+            "textChange": true,
+            "versionOrdinal": 1
+          }
+        ],
+        "hasMore": false,
+        "nextCursor": null,
+        "deleted": {
+          "versionId": "<id1>",
+          "at": "<time>",
+          "by": {
+            "name": "Ada Admin",
+            "principalKind": "user"
+          },
+          "lastVersionId": "<id3>"
+        }
+      }
+    }
+  },
+  {
+    "step": "read memory/t/e.md as admin",
+    "queries": 7,
+    "result": {
+      "ok": true,
+      "value": {
+        "ids": [
+          "<id1>",
+          "<id3>",
+          "<id4>"
+        ],
+        "complete": true
+      }
+    }
+  },
+  {
+    "step": "read_version memory/t/e.md as admin",
+    "queries": 1,
+    "result": {
+      "ok": true,
+      "value": {
+        "encoding": "text",
+        "content": "# Entry one\n"
+      }
+    }
+  },
+  {
+    "step": "history memory/t/e.md as member",
+    "queries": 18,
+    "result": {
+      "ok": true,
+      "value": {
+        "items": [
+          {
+            "versionId": "<id1>",
+            "createdAt": "<time>",
+            "when": "<when>",
+            "whatChanged": "Deleted memory/t/e.md",
+            "principal": "Ada Admin",
+            "principalKind": "user",
+            "principalId": "<id2>",
+            "attribution": "account",
+            "textChange": true,
+            "versionOrdinal": 3,
+            "kind": "deleted"
+          },
+          {
+            "versionId": "<id3>",
+            "createdAt": "<time>",
+            "when": "<when>",
+            "whatChanged": "Edited memory/t/e.md",
+            "principal": "user_<id2>",
+            "principalKind": "user",
+            "principalId": "<id2>",
+            "attribution": "account",
+            "plainEdit": true,
+            "textChange": true,
+            "versionOrdinal": 2
+          },
+          {
+            "versionId": "<id4>",
+            "createdAt": "<time>",
+            "when": "<when>",
+            "whatChanged": "Saved version",
+            "principal": "user_<id2>",
+            "principalKind": "user",
+            "principalId": "<id2>",
+            "attribution": "account",
+            "textChange": true,
+            "versionOrdinal": 1
+          }
+        ],
+        "hasMore": false,
+        "nextCursor": null,
+        "deleted": {
+          "versionId": "<id1>",
+          "at": "<time>",
+          "by": {
+            "name": "Ada Admin",
+            "principalKind": "user"
+          },
+          "lastVersionId": "<id3>"
+        }
+      }
+    }
+  },
+  {
+    "step": "read memory/t/e.md as member",
+    "queries": 9,
+    "result": {
+      "ok": true,
+      "value": {
+        "ids": [
+          "<id1>",
+          "<id3>",
+          "<id4>"
+        ],
+        "complete": true
+      }
+    }
+  },
+  {
+    "step": "read_version memory/t/e.md as member",
+    "queries": 3,
+    "result": {
+      "ok": true,
+      "value": {
+        "encoding": "text",
+        "content": "# Entry one\n"
+      }
+    }
+  },
+  {
+    "step": "history memory/t/e.md as admin",
+    "queries": 21,
+    "result": {
+      "ok": true,
+      "value": {
+        "items": [
+          {
+            "versionId": "<id5>",
+            "createdAt": "<time>",
+            "when": "<when>",
+            "whatChanged": "Added memory/t/e.md",
+            "principal": "user_<id2>",
+            "principalKind": "user",
+            "principalId": "<id2>",
+            "attribution": "account",
+            "textChange": true,
+            "versionOrdinal": 4
+          },
+          {
+            "versionId": "<id1>",
+            "createdAt": "<time>",
+            "when": "<when>",
+            "whatChanged": "Deleted memory/t/e.md",
+            "principal": "Ada Admin",
+            "principalKind": "user",
+            "principalId": "<id2>",
+            "attribution": "account",
+            "textChange": true,
+            "versionOrdinal": 3,
+            "kind": "deleted"
+          },
+          {
+            "versionId": "<id3>",
+            "createdAt": "<time>",
+            "when": "<when>",
+            "whatChanged": "Edited memory/t/e.md",
+            "principal": "user_<id2>",
+            "principalKind": "user",
+            "principalId": "<id2>",
+            "attribution": "account",
+            "plainEdit": true,
+            "textChange": true,
+            "versionOrdinal": 2
+          },
+          {
+            "versionId": "<id4>",
+            "createdAt": "<time>",
+            "when": "<when>",
+            "whatChanged": "Saved version",
+            "principal": "user_<id2>",
+            "principalKind": "user",
+            "principalId": "<id2>",
+            "attribution": "account",
+            "textChange": true,
+            "versionOrdinal": 1
+          }
+        ],
+        "hasMore": false,
+        "nextCursor": null
+      }
+    }
+  },
+  {
+    "step": "read_version memory/t/e.md as admin",
+    "queries": 1,
+    "result": {
+      "ok": true,
+      "value": {
+        "encoding": "text",
+        "content": "# Entry one\n"
+      }
+    }
+  },
+  {
+    "step": "history memory/t/e.md as member",
+    "queries": 21,
+    "result": {
+      "ok": true,
+      "value": {
+        "items": [
+          {
+            "versionId": "<id5>",
+            "createdAt": "<time>",
+            "when": "<when>",
+            "whatChanged": "Added memory/t/e.md",
+            "principal": "user_<id2>",
+            "principalKind": "user",
+            "principalId": "<id2>",
+            "attribution": "account",
+            "textChange": true,
+            "versionOrdinal": 4
+          },
+          {
+            "versionId": "<id1>",
+            "createdAt": "<time>",
+            "when": "<when>",
+            "whatChanged": "Deleted memory/t/e.md",
+            "principal": "Ada Admin",
+            "principalKind": "user",
+            "principalId": "<id2>",
+            "attribution": "account",
+            "textChange": true,
+            "versionOrdinal": 3,
+            "kind": "deleted"
+          },
+          {
+            "versionId": "<id3>",
+            "createdAt": "<time>",
+            "when": "<when>",
+            "whatChanged": "Edited memory/t/e.md",
+            "principal": "user_<id2>",
+            "principalKind": "user",
+            "principalId": "<id2>",
+            "attribution": "account",
+            "plainEdit": true,
+            "textChange": true,
+            "versionOrdinal": 2
+          },
+          {
+            "versionId": "<id4>",
+            "createdAt": "<time>",
+            "when": "<when>",
+            "whatChanged": "Saved version",
+            "principal": "user_<id2>",
+            "principalKind": "user",
+            "principalId": "<id2>",
+            "attribution": "account",
+            "textChange": true,
+            "versionOrdinal": 1
+          }
+        ],
+        "hasMore": false,
+        "nextCursor": null
+      }
+    }
+  },
+  {
+    "step": "read_version memory/t/e.md as member",
+    "queries": 3,
+    "result": {
+      "ok": true,
+      "value": {
+        "encoding": "text",
+        "content": "# Entry one\n"
+      }
+    }
+  },
+  {
+    "step": "rollback memory/t/e.md as admin",
+    "queries": 9,
+    "result": {
+      "ok": true,
+      "value": {
+        "kind": "restored",
+        "version": {
+          "versionId": "<id6>",
+          "changedPaths": [
+            "memory/t/e.md"
+          ]
+        }
+      }
+    }
+  },
+  {
+    "step": "save memory/t/f.md as admin",
+    "queries": 27,
+    "result": {
+      "ok": false,
+      "error": {
+        "code": "precondition_failed",
+        "staleReason": "document_moved",
+        "currentVersionId": "<id7>",
+        "movedBy": {
+          "name": "Ada Admin",
+          "kind": "human",
+          "you": true,
+          "versionId": "<id7>",
+          "at": "<time>"
+        }
+      }
+    }
+  },
+  {
+    "step": "save memory/t/f.md as editor",
+    "queries": 26,
+    "result": {
+      "ok": false,
+      "error": {
+        "code": "precondition_failed",
+        "staleReason": "document_moved",
+        "currentVersionId": "<id7>",
+        "movedBy": {
+          "name": "Ada Admin",
+          "kind": "human",
+          "versionId": "<id7>",
+          "at": "<time>"
+        }
+      }
+    }
+  },
+  {
+    "step": "save never.md as editor",
+    "queries": 17,
+    "result": {
+      "ok": false,
+      "error": {
+        "code": "precondition_failed",
+        "staleReason": "document_moved",
+        "currentVersionId": "<id7>"
+      }
+    }
+  },
+  {
+    "step": "save memory/t/g.md as admin",
+    "queries": 11,
+    "result": {
+      "ok": true,
+      "value": {
+        "versionId": "<id8>"
+      }
+    }
+  },
+  {
+    "step": "rename onto memory/t/h.md",
+    "queries": 17,
+    "result": {
+      "ok": true,
+      "value": {
+        "versionId": "<id9>",
+        "updated": [],
+        "skipped": []
+      }
+    }
+  },
+  {
+    "step": "import at memory/t/i.md",
+    "queries": 11,
+    "result": {
+      "ok": true,
+      "value": {
+        "versionId": "<id10>",
+        "imported": [
+          "memory/t/i.md"
+        ],
+        "skipped": []
+      }
+    }
+  },
+  {
+    "step": "owner of memory/t/j.md before",
+    "queries": 1,
+    "result": "<id11>"
+  },
+  {
+    "step": "owner of memory/t/j.md after",
+    "queries": 1,
+    "result": "<id2>"
+  },
+  {
+    "step": "history memory/t/k.md as fay",
+    "queries": 14,
+    "result": {
+      "ok": true,
+      "value": {
+        "items": [
+          {
+            "versionId": "<id12>",
+            "createdAt": "<time>",
+            "when": "<when>",
+            "whatChanged": "Deleted memory/t/k.md",
+            "principal": "Fay Free",
+            "principalKind": "user",
+            "principalId": "<id13>",
+            "attribution": "account",
+            "textChange": true,
+            "versionOrdinal": 2,
+            "kind": "deleted"
+          }
+        ],
+        "hasMore": false,
+        "nextCursor": null,
+        "historyWindowStart": "<time>",
+        "deleted": {
+          "versionId": "<id12>",
+          "at": "<time>",
+          "by": {
+            "name": "Fay Free",
+            "principalKind": "user"
+          },
+          "lastVersionId": "<id14>"
+        }
+      }
+    }
+  },
+  {
+    "step": "read_version memory/t/k.md as fay",
+    "queries": 10,
+    "result": {
+      "ok": false,
+      "error": {
+        "code": "not_found"
+      }
+    }
+  },
+  {
+    "step": "read memory/t/k.md as fay",
+    "queries": 7,
+    "result": {
+      "ok": true,
+      "value": {
+        "ids": [
+          "<id12>"
+        ],
+        "complete": false
+      }
+    }
+  },
+  {
+    "step": "stale copy",
+    "queries": 0,
+    "result": [
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "This document changed since you loaded it",
+            "retryable": false,
+            "staleReason": "document_moved",
+            "currentVersionId": "v-now"
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This document changed since you loaded it",
+          "retryable": false,
+          "staleReason": "document_moved",
+          "currentVersionId": "v-now"
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This document changed since you loaded it. The document is now at versionId v-now. Call read_doc for the current content, re-apply your change to that content, and retry with its versionId as baseVersionId. Do not resend your old content with the new versionId: that would overwrite their change. Nothing you sent was saved, and nothing was lost.",
+          "retryable": false,
+          "staleReason": "document_moved",
+          "currentVersionId": "v-now"
+        },
+        "message": "This document changed since you loaded it"
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "Maya Chen changed this document since you loaded it.",
+            "retryable": false,
+            "staleReason": "document_moved",
+            "currentVersionId": "v-now",
+            "movedBy": {
+              "name": "Maya Chen",
+              "kind": "human",
+              "versionId": "v-theirs",
+              "at": "<time>"
+            }
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "\"Maya Chen\" changed this document since you loaded it.",
+          "retryable": false,
+          "staleReason": "document_moved",
+          "currentVersionId": "v-now",
+          "movedBy": {
+            "name": "Maya Chen",
+            "kind": "human",
+            "versionId": "v-theirs",
+            "at": "<time>"
+          }
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "\"Maya Chen\" changed this document since you loaded it. The document is now at versionId v-now; the change was made by \"Maya Chen\" (human) in version v-theirs. Call read_doc for the current content, re-apply your change to that content, and retry with its versionId as baseVersionId. Do not resend your old content with the new versionId: that would overwrite their change. Nothing you sent was saved, and nothing was lost.",
+          "retryable": false,
+          "staleReason": "document_moved",
+          "currentVersionId": "v-now",
+          "movedBy": {
+            "name": "Maya Chen",
+            "kind": "human",
+            "versionId": "v-theirs",
+            "at": "<time>"
+          }
+        },
+        "message": "Maya Chen changed this document since you loaded it."
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "You changed this document in another window or session since this one loaded it.",
+            "retryable": false,
+            "staleReason": "document_moved",
+            "currentVersionId": "v-now",
+            "movedBy": {
+              "name": "Maya Chen",
+              "kind": "human",
+              "you": true,
+              "versionId": "v-theirs",
+              "at": "<time>"
+            }
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "You changed this document in another window or session since this one loaded it.",
+          "retryable": false,
+          "staleReason": "document_moved",
+          "currentVersionId": "v-now",
+          "movedBy": {
+            "name": "Maya Chen",
+            "kind": "human",
+            "you": true,
+            "versionId": "v-theirs",
+            "at": "<time>"
+          }
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "You changed this document in another window or session since this one loaded it. The document is now at versionId v-now; the change was made by \"Maya Chen\" (human) in version v-theirs. Call read_doc for the current content, re-apply your change to that content, and retry with its versionId as baseVersionId. Do not resend your old content with the new versionId: that would overwrite their change. Nothing you sent was saved, and nothing was lost.",
+          "retryable": false,
+          "staleReason": "document_moved",
+          "currentVersionId": "v-now",
+          "movedBy": {
+            "name": "Maya Chen",
+            "kind": "human",
+            "you": true,
+            "versionId": "v-theirs",
+            "at": "<time>"
+          }
+        },
+        "message": "You changed this document in another window or session since this one loaded it."
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "Pat (guest, unverified) changed this document since you loaded it.",
+            "retryable": false,
+            "staleReason": "document_moved",
+            "currentVersionId": "v-now",
+            "movedBy": {
+              "name": "Pat",
+              "kind": "human",
+              "guest": true,
+              "versionId": "v-theirs",
+              "at": "<time>"
+            }
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "\"Pat\" (guest, unverified) changed this document since you loaded it.",
+          "retryable": false,
+          "staleReason": "document_moved",
+          "currentVersionId": "v-now",
+          "movedBy": {
+            "name": "Pat",
+            "kind": "human",
+            "guest": true,
+            "versionId": "v-theirs",
+            "at": "<time>"
+          }
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "\"Pat\" (guest, unverified) changed this document since you loaded it. The document is now at versionId v-now; the change was made by \"Pat\" (human) in version v-theirs. Call read_doc for the current content, re-apply your change to that content, and retry with its versionId as baseVersionId. Do not resend your old content with the new versionId: that would overwrite their change. Nothing you sent was saved, and nothing was lost.",
+          "retryable": false,
+          "staleReason": "document_moved",
+          "currentVersionId": "v-now",
+          "movedBy": {
+            "name": "Pat",
+            "kind": "human",
+            "guest": true,
+            "versionId": "v-theirs",
+            "at": "<time>"
+          }
+        },
+        "message": "Pat (guest, unverified) changed this document since you loaded it."
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "Claude (AI agent) changed this document since you loaded it.",
+            "retryable": false,
+            "staleReason": "document_moved",
+            "currentVersionId": "v-now",
+            "movedBy": {
+              "name": "Claude",
+              "kind": "agent",
+              "versionId": "v-theirs",
+              "at": "<time>"
+            }
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "\"Claude\" (AI agent) changed this document since you loaded it.",
+          "retryable": false,
+          "staleReason": "document_moved",
+          "currentVersionId": "v-now",
+          "movedBy": {
+            "name": "Claude",
+            "kind": "agent",
+            "versionId": "v-theirs",
+            "at": "<time>"
+          }
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "\"Claude\" (AI agent) changed this document since you loaded it. The document is now at versionId v-now; the change was made by \"Claude\" (agent) in version v-theirs. Call read_doc for the current content, re-apply your change to that content, and retry with its versionId as baseVersionId. Do not resend your old content with the new versionId: that would overwrite their change. Nothing you sent was saved, and nothing was lost.",
+          "retryable": false,
+          "staleReason": "document_moved",
+          "currentVersionId": "v-now",
+          "movedBy": {
+            "name": "Claude",
+            "kind": "agent",
+            "versionId": "v-theirs",
+            "at": "<time>"
+          }
+        },
+        "message": "Claude (AI agent) changed this document since you loaded it."
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "CI (API token) changed this document since you loaded it.",
+            "retryable": false,
+            "staleReason": "document_moved",
+            "currentVersionId": "v-now",
+            "movedBy": {
+              "name": "CI (API token)",
+              "kind": "token",
+              "versionId": "v-theirs",
+              "at": "<time>"
+            }
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "\"CI (API token)\" changed this document since you loaded it.",
+          "retryable": false,
+          "staleReason": "document_moved",
+          "currentVersionId": "v-now",
+          "movedBy": {
+            "name": "CI (API token)",
+            "kind": "token",
+            "versionId": "v-theirs",
+            "at": "<time>"
+          }
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "\"CI (API token)\" changed this document since you loaded it. The document is now at versionId v-now; the change was made by \"CI (API token)\" (token) in version v-theirs. Call read_doc for the current content, re-apply your change to that content, and retry with its versionId as baseVersionId. Do not resend your old content with the new versionId: that would overwrite their change. Nothing you sent was saved, and nothing was lost.",
+          "retryable": false,
+          "staleReason": "document_moved",
+          "currentVersionId": "v-now",
+          "movedBy": {
+            "name": "CI (API token)",
+            "kind": "token",
+            "versionId": "v-theirs",
+            "at": "<time>"
+          }
+        },
+        "message": "CI (API token) changed this document since you loaded it."
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "This workspace changed since you loaded it, so the rename was not applied.",
+            "retryable": false,
+            "staleReason": "workspace_moved",
+            "currentVersionId": "v-now"
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This workspace changed since you loaded it, so the rename was not applied.",
+          "retryable": false,
+          "staleReason": "workspace_moved",
+          "currentVersionId": "v-now"
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This workspace changed since you loaded it, so the rename was not applied. The document is now at versionId v-now. Call read_doc for the current content, re-apply your change to that content, and retry with its versionId as baseVersionId. Do not resend your old content with the new versionId: that would overwrite their change. Nothing you sent was saved, and nothing was lost.",
+          "retryable": false,
+          "staleReason": "workspace_moved",
+          "currentVersionId": "v-now"
+        },
+        "message": "This workspace changed since you loaded it, so the rename was not applied."
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "This workspace changed since you loaded it, so the rename was not applied.",
+            "retryable": false,
+            "staleReason": "workspace_moved",
+            "currentVersionId": "v-now"
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This workspace changed since you loaded it, so the rename was not applied.",
+          "retryable": false,
+          "staleReason": "workspace_moved",
+          "currentVersionId": "v-now"
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This workspace changed since you loaded it, so the rename was not applied. The document is now at versionId v-now. Call read_doc for the current content, re-apply your change to that content, and retry with its versionId as baseVersionId. Do not resend your old content with the new versionId: that would overwrite their change. Nothing you sent was saved, and nothing was lost.",
+          "retryable": false,
+          "staleReason": "workspace_moved",
+          "currentVersionId": "v-now"
+        },
+        "message": "This workspace changed since you loaded it, so the rename was not applied."
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "This workspace changed since you loaded it, so the rename was not applied.",
+            "retryable": false,
+            "staleReason": "workspace_moved",
+            "currentVersionId": "v-now"
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This workspace changed since you loaded it, so the rename was not applied.",
+          "retryable": false,
+          "staleReason": "workspace_moved",
+          "currentVersionId": "v-now"
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This workspace changed since you loaded it, so the rename was not applied. The document is now at versionId v-now. Call read_doc for the current content, re-apply your change to that content, and retry with its versionId as baseVersionId. Do not resend your old content with the new versionId: that would overwrite their change. Nothing you sent was saved, and nothing was lost.",
+          "retryable": false,
+          "staleReason": "workspace_moved",
+          "currentVersionId": "v-now"
+        },
+        "message": "This workspace changed since you loaded it, so the rename was not applied."
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "This workspace changed since you loaded it, so the rename was not applied.",
+            "retryable": false,
+            "staleReason": "workspace_moved",
+            "currentVersionId": "v-now"
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This workspace changed since you loaded it, so the rename was not applied.",
+          "retryable": false,
+          "staleReason": "workspace_moved",
+          "currentVersionId": "v-now"
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This workspace changed since you loaded it, so the rename was not applied. The document is now at versionId v-now. Call read_doc for the current content, re-apply your change to that content, and retry with its versionId as baseVersionId. Do not resend your old content with the new versionId: that would overwrite their change. Nothing you sent was saved, and nothing was lost.",
+          "retryable": false,
+          "staleReason": "workspace_moved",
+          "currentVersionId": "v-now"
+        },
+        "message": "This workspace changed since you loaded it, so the rename was not applied."
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "This workspace changed since you loaded it, so the rename was not applied.",
+            "retryable": false,
+            "staleReason": "workspace_moved",
+            "currentVersionId": "v-now"
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This workspace changed since you loaded it, so the rename was not applied.",
+          "retryable": false,
+          "staleReason": "workspace_moved",
+          "currentVersionId": "v-now"
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This workspace changed since you loaded it, so the rename was not applied. The document is now at versionId v-now. Call read_doc for the current content, re-apply your change to that content, and retry with its versionId as baseVersionId. Do not resend your old content with the new versionId: that would overwrite their change. Nothing you sent was saved, and nothing was lost.",
+          "retryable": false,
+          "staleReason": "workspace_moved",
+          "currentVersionId": "v-now"
+        },
+        "message": "This workspace changed since you loaded it, so the rename was not applied."
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "This workspace changed since you loaded it, so the rename was not applied.",
+            "retryable": false,
+            "staleReason": "workspace_moved",
+            "currentVersionId": "v-now"
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This workspace changed since you loaded it, so the rename was not applied.",
+          "retryable": false,
+          "staleReason": "workspace_moved",
+          "currentVersionId": "v-now"
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This workspace changed since you loaded it, so the rename was not applied. The document is now at versionId v-now. Call read_doc for the current content, re-apply your change to that content, and retry with its versionId as baseVersionId. Do not resend your old content with the new versionId: that would overwrite their change. Nothing you sent was saved, and nothing was lost.",
+          "retryable": false,
+          "staleReason": "workspace_moved",
+          "currentVersionId": "v-now"
+        },
+        "message": "This workspace changed since you loaded it, so the rename was not applied."
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "The base version sent with this change is not a version of this workspace, so it could not be checked.",
+            "retryable": false,
+            "staleReason": "base_unknown",
+            "currentVersionId": "v-now"
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "The base version sent with this change is not a version of this workspace, so it could not be checked.",
+          "retryable": false,
+          "staleReason": "base_unknown",
+          "currentVersionId": "v-now"
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "The base version sent with this change is not a version of this workspace, so it could not be checked. baseVersionId \"v-base\" was never returned by a read of this workspace. Call read_doc for the current content and versionId, re-apply your change to THAT content, and save it with that versionId as baseVersionId. Do not resend content built on an earlier read: someone may have changed the document since, and it would overwrite their change. Nothing you sent was saved.",
+          "retryable": false,
+          "staleReason": "base_unknown",
+          "currentVersionId": "v-now"
+        },
+        "message": "The base version sent with this change is not a version of this workspace, so it could not be checked."
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "The base version sent with this change is not a version of this workspace, so it could not be checked.",
+            "retryable": false,
+            "staleReason": "base_unknown",
+            "currentVersionId": "v-now"
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "The base version sent with this change is not a version of this workspace, so it could not be checked.",
+          "retryable": false,
+          "staleReason": "base_unknown",
+          "currentVersionId": "v-now"
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "The base version sent with this change is not a version of this workspace, so it could not be checked. baseVersionId \"v-base\" was never returned by a read of this workspace. Call read_doc for the current content and versionId, re-apply your change to THAT content, and save it with that versionId as baseVersionId. Do not resend content built on an earlier read: someone may have changed the document since, and it would overwrite their change. Nothing you sent was saved.",
+          "retryable": false,
+          "staleReason": "base_unknown",
+          "currentVersionId": "v-now"
+        },
+        "message": "The base version sent with this change is not a version of this workspace, so it could not be checked."
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "The base version sent with this change is not a version of this workspace, so it could not be checked.",
+            "retryable": false,
+            "staleReason": "base_unknown",
+            "currentVersionId": "v-now"
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "The base version sent with this change is not a version of this workspace, so it could not be checked.",
+          "retryable": false,
+          "staleReason": "base_unknown",
+          "currentVersionId": "v-now"
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "The base version sent with this change is not a version of this workspace, so it could not be checked. baseVersionId \"v-base\" was never returned by a read of this workspace. Call read_doc for the current content and versionId, re-apply your change to THAT content, and save it with that versionId as baseVersionId. Do not resend content built on an earlier read: someone may have changed the document since, and it would overwrite their change. Nothing you sent was saved.",
+          "retryable": false,
+          "staleReason": "base_unknown",
+          "currentVersionId": "v-now"
+        },
+        "message": "The base version sent with this change is not a version of this workspace, so it could not be checked."
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "The base version sent with this change is not a version of this workspace, so it could not be checked.",
+            "retryable": false,
+            "staleReason": "base_unknown",
+            "currentVersionId": "v-now"
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "The base version sent with this change is not a version of this workspace, so it could not be checked.",
+          "retryable": false,
+          "staleReason": "base_unknown",
+          "currentVersionId": "v-now"
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "The base version sent with this change is not a version of this workspace, so it could not be checked. baseVersionId \"v-base\" was never returned by a read of this workspace. Call read_doc for the current content and versionId, re-apply your change to THAT content, and save it with that versionId as baseVersionId. Do not resend content built on an earlier read: someone may have changed the document since, and it would overwrite their change. Nothing you sent was saved.",
+          "retryable": false,
+          "staleReason": "base_unknown",
+          "currentVersionId": "v-now"
+        },
+        "message": "The base version sent with this change is not a version of this workspace, so it could not be checked."
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "The base version sent with this change is not a version of this workspace, so it could not be checked.",
+            "retryable": false,
+            "staleReason": "base_unknown",
+            "currentVersionId": "v-now"
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "The base version sent with this change is not a version of this workspace, so it could not be checked.",
+          "retryable": false,
+          "staleReason": "base_unknown",
+          "currentVersionId": "v-now"
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "The base version sent with this change is not a version of this workspace, so it could not be checked. baseVersionId \"v-base\" was never returned by a read of this workspace. Call read_doc for the current content and versionId, re-apply your change to THAT content, and save it with that versionId as baseVersionId. Do not resend content built on an earlier read: someone may have changed the document since, and it would overwrite their change. Nothing you sent was saved.",
+          "retryable": false,
+          "staleReason": "base_unknown",
+          "currentVersionId": "v-now"
+        },
+        "message": "The base version sent with this change is not a version of this workspace, so it could not be checked."
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "The base version sent with this change is not a version of this workspace, so it could not be checked.",
+            "retryable": false,
+            "staleReason": "base_unknown",
+            "currentVersionId": "v-now"
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "The base version sent with this change is not a version of this workspace, so it could not be checked.",
+          "retryable": false,
+          "staleReason": "base_unknown",
+          "currentVersionId": "v-now"
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "The base version sent with this change is not a version of this workspace, so it could not be checked. baseVersionId \"v-base\" was never returned by a read of this workspace. Call read_doc for the current content and versionId, re-apply your change to THAT content, and save it with that versionId as baseVersionId. Do not resend content built on an earlier read: someone may have changed the document since, and it would overwrite their change. Nothing you sent was saved.",
+          "retryable": false,
+          "staleReason": "base_unknown",
+          "currentVersionId": "v-now"
+        },
+        "message": "The base version sent with this change is not a version of this workspace, so it could not be checked."
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "This document changed since you loaded it",
+            "retryable": false,
+            "currentVersionId": "v-now"
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This document changed since you loaded it",
+          "retryable": false,
+          "currentVersionId": "v-now"
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This document changed since you loaded it. The document is now at versionId v-now. Call read_doc for the current content, re-apply your change to that content, and retry with its versionId as baseVersionId. Do not resend your old content with the new versionId: that would overwrite their change. Nothing you sent was saved, and nothing was lost.",
+          "retryable": false,
+          "currentVersionId": "v-now"
+        },
+        "message": "This document changed since you loaded it"
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "This document changed since you loaded it",
+            "retryable": false,
+            "currentVersionId": "v-now"
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This document changed since you loaded it",
+          "retryable": false,
+          "currentVersionId": "v-now"
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This document changed since you loaded it. The document is now at versionId v-now. Call read_doc for the current content, re-apply your change to that content, and retry with its versionId as baseVersionId. Do not resend your old content with the new versionId: that would overwrite their change. Nothing you sent was saved, and nothing was lost.",
+          "retryable": false,
+          "currentVersionId": "v-now"
+        },
+        "message": "This document changed since you loaded it"
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "This document changed since you loaded it",
+            "retryable": false,
+            "currentVersionId": "v-now"
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This document changed since you loaded it",
+          "retryable": false,
+          "currentVersionId": "v-now"
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This document changed since you loaded it. The document is now at versionId v-now. Call read_doc for the current content, re-apply your change to that content, and retry with its versionId as baseVersionId. Do not resend your old content with the new versionId: that would overwrite their change. Nothing you sent was saved, and nothing was lost.",
+          "retryable": false,
+          "currentVersionId": "v-now"
+        },
+        "message": "This document changed since you loaded it"
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "This document changed since you loaded it",
+            "retryable": false,
+            "currentVersionId": "v-now"
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This document changed since you loaded it",
+          "retryable": false,
+          "currentVersionId": "v-now"
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This document changed since you loaded it. The document is now at versionId v-now. Call read_doc for the current content, re-apply your change to that content, and retry with its versionId as baseVersionId. Do not resend your old content with the new versionId: that would overwrite their change. Nothing you sent was saved, and nothing was lost.",
+          "retryable": false,
+          "currentVersionId": "v-now"
+        },
+        "message": "This document changed since you loaded it"
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "This document changed since you loaded it",
+            "retryable": false,
+            "currentVersionId": "v-now"
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This document changed since you loaded it",
+          "retryable": false,
+          "currentVersionId": "v-now"
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This document changed since you loaded it. The document is now at versionId v-now. Call read_doc for the current content, re-apply your change to that content, and retry with its versionId as baseVersionId. Do not resend your old content with the new versionId: that would overwrite their change. Nothing you sent was saved, and nothing was lost.",
+          "retryable": false,
+          "currentVersionId": "v-now"
+        },
+        "message": "This document changed since you loaded it"
+      },
+      {
+        "rest": {
+          "status": 412,
+          "body": {
+            "code": "precondition_failed",
+            "action": "repull_reapply",
+            "message": "This document changed since you loaded it",
+            "retryable": false,
+            "currentVersionId": "v-now"
+          }
+        },
+        "mcp": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This document changed since you loaded it",
+          "retryable": false,
+          "currentVersionId": "v-now"
+        },
+        "mcpWrite": {
+          "code": "precondition_failed",
+          "action": "repull_reapply",
+          "message": "This document changed since you loaded it. The document is now at versionId v-now. Call read_doc for the current content, re-apply your change to that content, and retry with its versionId as baseVersionId. Do not resend your old content with the new versionId: that would overwrite their change. Nothing you sent was saved, and nothing was lost.",
+          "retryable": false,
+          "currentVersionId": "v-now"
+        },
+        "message": "This document changed since you loaded it"
+      }
+    ]
+  }
+]

@@ -1,0 +1,845 @@
+[
+  {
+    "step": "admin DELETE /v1/workspaces/{ws}/docs/memory/t/a.md?baseVersionId=<id1>",
+    "status": 405,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "method_not_allowed"
+    }
+  },
+  {
+    "step": "admin DELETE /v1/workspaces/{ws}/docs/memory/t/a.md",
+    "status": 405,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "method_not_allowed"
+    }
+  },
+  {
+    "step": "admin DELETE /v1/workspaces/{ws}/docs/memory/t/gone.md?baseVersionId=<id2>",
+    "status": 405,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "method_not_allowed"
+    }
+  },
+  {
+    "step": "admin DELETE /v1/workspaces/{ws}/docs/memory/t/never.md?baseVersionId=<id1>",
+    "status": 405,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "method_not_allowed"
+    }
+  },
+  {
+    "step": "admin DELETE /v1/workspaces/{ws}/docs/memory/deleted/x.md?baseVersionId=<id1>",
+    "status": 405,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "method_not_allowed"
+    }
+  },
+  {
+    "step": "admin POST /v1/workspaces/{ws}/docs/memory/t/a.md/restore",
+    "status": 405,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "method_not_allowed"
+    }
+  },
+  {
+    "step": "admin POST /v1/workspaces/{ws}/docs/memory/t/gone.md/restore",
+    "status": 405,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "method_not_allowed"
+    }
+  },
+  {
+    "step": "admin POST /v1/workspaces/{ws}/docs/memory/t/gone.md//restore",
+    "status": 405,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "method_not_allowed"
+    }
+  },
+  {
+    "step": "admin POST /v1/workspaces/{ws}/docs/memory/t/never.md/restore",
+    "status": 405,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "method_not_allowed"
+    }
+  },
+  {
+    "step": "admin GET /v1/workspaces/{ws}/deleted",
+    "status": 404,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "not_found",
+      "action": "not_found",
+      "message": "Not found",
+      "retryable": false
+    }
+  },
+  {
+    "step": "admin GET /v1/workspaces/{ws}/deleted?pageSize=1&cursor=nonsense",
+    "status": 404,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "not_found",
+      "action": "not_found",
+      "message": "Not found",
+      "retryable": false
+    }
+  },
+  {
+    "step": "admin POST /v1/workspaces/{ws}/deleted",
+    "status": 404,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "not_found",
+      "action": "not_found",
+      "message": "Not found",
+      "retryable": false
+    }
+  },
+  {
+    "step": "admin GET /v1/workspaces//deleted",
+    "status": 404,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "not_found",
+      "action": "not_found",
+      "message": "Not found",
+      "retryable": false
+    }
+  },
+  {
+    "step": "admin GET /v1/workspaces/{ws}/deleted/",
+    "status": 404,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "not_found",
+      "action": "not_found",
+      "message": "Not found",
+      "retryable": false
+    }
+  },
+  {
+    "step": "admin GET /v1/workspaces/{ws}/docs/memory/t/a.md",
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "encoding": "text",
+      "path": "memory/t/a.md",
+      "content": "# A\n",
+      "markers": [],
+      "degradedCount": 0,
+      "duplicateIdCount": 0,
+      "versionId": "<id3>",
+      "contentHash": "sha256:aa1237b773c38dbddef583c4868aaea7a44c5237ea7923aecca5513764b42d80"
+    }
+  },
+  {
+    "step": "admin GET /v1/workspaces/{ws}/docs/memory/restore/x.md",
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "encoding": "text",
+      "path": "memory/restore/x.md",
+      "content": "# in a folder named restore\n",
+      "markers": [],
+      "degradedCount": 0,
+      "duplicateIdCount": 0,
+      "versionId": "<id3>",
+      "contentHash": "sha256:0deb0a6ee7c7d6246f94b3dfe6caee152dcaf5f506e655e2f9f926af388e3ad0"
+    }
+  },
+  {
+    "step": "admin GET /v1/workspaces/{ws}/docs/memory/deleted/x.md",
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "encoding": "text",
+      "path": "memory/deleted/x.md",
+      "content": "# in a folder named deleted\n",
+      "markers": [],
+      "degradedCount": 0,
+      "duplicateIdCount": 0,
+      "versionId": "<id3>",
+      "contentHash": "sha256:eecdbc4381e70d631eff057dbbb1602e138c1da788ed862f1ef267b469052bb7"
+    }
+  },
+  {
+    "step": "admin GET /v1/workspaces/{ws}/docs/memory/t/gone.md/history",
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "items": [
+        {
+          "versionId": "<id3>",
+          "createdAt": "<time>",
+          "when": "<when>",
+          "whatChanged": "Deleted memory/t/gone.md",
+          "principal": "Ada Admin",
+          "principalKind": "user",
+          "principalId": "<id4>",
+          "attribution": "account",
+          "textChange": true,
+          "versionOrdinal": 2,
+          "kind": "deleted"
+        },
+        {
+          "versionId": "<id2>",
+          "createdAt": "<time>",
+          "when": "<when>",
+          "whatChanged": "Added memory/t/gone.md",
+          "principal": "Ada Admin",
+          "principalKind": "user",
+          "principalId": "<id4>",
+          "attribution": "account",
+          "textChange": true,
+          "versionOrdinal": 1
+        }
+      ],
+      "hasMore": false,
+      "nextCursor": null,
+      "deleted": {
+        "versionId": "<id3>",
+        "at": "<time>",
+        "by": {
+          "name": "Ada Admin",
+          "principalKind": "user"
+        },
+        "lastVersionId": "<id2>"
+      }
+    }
+  },
+  {
+    "step": "admin DELETE /v1/workspaces//docs/memory/t/a.md?baseVersionId=<id1>",
+    "status": 405,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "method_not_allowed"
+    }
+  },
+  {
+    "step": "viewer DELETE /v1/workspaces/{ws}/docs/memory/t/a.md?baseVersionId=<id1>",
+    "status": 405,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "method_not_allowed"
+    }
+  },
+  {
+    "step": "viewer DELETE /v1/workspaces/{ws}/docs/memory/t/a.md",
+    "status": 405,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "method_not_allowed"
+    }
+  },
+  {
+    "step": "viewer DELETE /v1/workspaces/{ws}/docs/memory/t/gone.md?baseVersionId=<id2>",
+    "status": 405,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "method_not_allowed"
+    }
+  },
+  {
+    "step": "viewer DELETE /v1/workspaces/{ws}/docs/memory/t/never.md?baseVersionId=<id1>",
+    "status": 405,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "method_not_allowed"
+    }
+  },
+  {
+    "step": "viewer DELETE /v1/workspaces/{ws}/docs/memory/deleted/x.md?baseVersionId=<id1>",
+    "status": 405,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "method_not_allowed"
+    }
+  },
+  {
+    "step": "viewer POST /v1/workspaces/{ws}/docs/memory/t/a.md/restore",
+    "status": 405,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "method_not_allowed"
+    }
+  },
+  {
+    "step": "viewer POST /v1/workspaces/{ws}/docs/memory/t/gone.md/restore",
+    "status": 405,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "method_not_allowed"
+    }
+  },
+  {
+    "step": "viewer POST /v1/workspaces/{ws}/docs/memory/t/gone.md//restore",
+    "status": 405,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "method_not_allowed"
+    }
+  },
+  {
+    "step": "viewer POST /v1/workspaces/{ws}/docs/memory/t/never.md/restore",
+    "status": 405,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "method_not_allowed"
+    }
+  },
+  {
+    "step": "viewer GET /v1/workspaces/{ws}/deleted",
+    "status": 404,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "not_found",
+      "action": "not_found",
+      "message": "Not found",
+      "retryable": false
+    }
+  },
+  {
+    "step": "viewer GET /v1/workspaces/{ws}/deleted?pageSize=1&cursor=nonsense",
+    "status": 404,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "not_found",
+      "action": "not_found",
+      "message": "Not found",
+      "retryable": false
+    }
+  },
+  {
+    "step": "viewer POST /v1/workspaces/{ws}/deleted",
+    "status": 404,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "not_found",
+      "action": "not_found",
+      "message": "Not found",
+      "retryable": false
+    }
+  },
+  {
+    "step": "viewer GET /v1/workspaces//deleted",
+    "status": 404,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "not_found",
+      "action": "not_found",
+      "message": "Not found",
+      "retryable": false
+    }
+  },
+  {
+    "step": "viewer GET /v1/workspaces/{ws}/deleted/",
+    "status": 404,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "not_found",
+      "action": "not_found",
+      "message": "Not found",
+      "retryable": false
+    }
+  },
+  {
+    "step": "viewer GET /v1/workspaces/{ws}/docs/memory/t/a.md",
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-dm-access-source": "workspace",
+      "x-dm-capability": "view"
+    },
+    "body": {
+      "encoding": "text",
+      "path": "memory/t/a.md",
+      "content": "# A\n",
+      "markers": [],
+      "degradedCount": 0,
+      "duplicateIdCount": 0,
+      "versionId": "<id3>",
+      "contentHash": "sha256:aa1237b773c38dbddef583c4868aaea7a44c5237ea7923aecca5513764b42d80"
+    }
+  },
+  {
+    "step": "viewer GET /v1/workspaces/{ws}/docs/memory/restore/x.md",
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-dm-access-source": "workspace",
+      "x-dm-capability": "view"
+    },
+    "body": {
+      "encoding": "text",
+      "path": "memory/restore/x.md",
+      "content": "# in a folder named restore\n",
+      "markers": [],
+      "degradedCount": 0,
+      "duplicateIdCount": 0,
+      "versionId": "<id3>",
+      "contentHash": "sha256:0deb0a6ee7c7d6246f94b3dfe6caee152dcaf5f506e655e2f9f926af388e3ad0"
+    }
+  },
+  {
+    "step": "viewer GET /v1/workspaces/{ws}/docs/memory/deleted/x.md",
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-dm-access-source": "workspace",
+      "x-dm-capability": "view"
+    },
+    "body": {
+      "encoding": "text",
+      "path": "memory/deleted/x.md",
+      "content": "# in a folder named deleted\n",
+      "markers": [],
+      "degradedCount": 0,
+      "duplicateIdCount": 0,
+      "versionId": "<id3>",
+      "contentHash": "sha256:eecdbc4381e70d631eff057dbbb1602e138c1da788ed862f1ef267b469052bb7"
+    }
+  },
+  {
+    "step": "viewer GET /v1/workspaces/{ws}/docs/memory/t/gone.md/history",
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "items": [
+        {
+          "versionId": "<id3>",
+          "createdAt": "<time>",
+          "when": "<when>",
+          "whatChanged": "Deleted memory/t/gone.md",
+          "principal": "Ada Admin",
+          "principalKind": "user",
+          "principalId": "<id4>",
+          "attribution": "account",
+          "textChange": true,
+          "versionOrdinal": 2,
+          "kind": "deleted"
+        },
+        {
+          "versionId": "<id2>",
+          "createdAt": "<time>",
+          "when": "<when>",
+          "whatChanged": "Added memory/t/gone.md",
+          "principal": "Ada Admin",
+          "principalKind": "user",
+          "principalId": "<id4>",
+          "attribution": "account",
+          "textChange": true,
+          "versionOrdinal": 1
+        }
+      ],
+      "hasMore": false,
+      "nextCursor": null,
+      "deleted": {
+        "versionId": "<id3>",
+        "at": "<time>",
+        "by": {
+          "name": "Ada Admin",
+          "principalKind": "user"
+        },
+        "lastVersionId": "<id2>"
+      }
+    }
+  },
+  {
+    "step": "viewer DELETE /v1/workspaces//docs/memory/t/a.md?baseVersionId=<id1>",
+    "status": 405,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "error": "method_not_allowed"
+    }
+  },
+  {
+    "step": "token DELETE /v1/workspaces/{ws}/docs/memory/t/a.md?baseVersionId=<id1>",
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "forbidden",
+      "action": "forbidden",
+      "message": "You don't have access to do that",
+      "retryable": false,
+      "reason": "api_token_not_permitted"
+    }
+  },
+  {
+    "step": "token DELETE /v1/workspaces/{ws}/docs/memory/t/a.md",
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "forbidden",
+      "action": "forbidden",
+      "message": "You don't have access to do that",
+      "retryable": false,
+      "reason": "api_token_not_permitted"
+    }
+  },
+  {
+    "step": "token DELETE /v1/workspaces/{ws}/docs/memory/t/gone.md?baseVersionId=<id2>",
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "forbidden",
+      "action": "forbidden",
+      "message": "You don't have access to do that",
+      "retryable": false,
+      "reason": "api_token_not_permitted"
+    }
+  },
+  {
+    "step": "token DELETE /v1/workspaces/{ws}/docs/memory/t/never.md?baseVersionId=<id1>",
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "forbidden",
+      "action": "forbidden",
+      "message": "You don't have access to do that",
+      "retryable": false,
+      "reason": "api_token_not_permitted"
+    }
+  },
+  {
+    "step": "token DELETE /v1/workspaces/{ws}/docs/memory/deleted/x.md?baseVersionId=<id1>",
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "forbidden",
+      "action": "forbidden",
+      "message": "You don't have access to do that",
+      "retryable": false,
+      "reason": "api_token_not_permitted"
+    }
+  },
+  {
+    "step": "token POST /v1/workspaces/{ws}/docs/memory/t/a.md/restore",
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "forbidden",
+      "action": "forbidden",
+      "message": "You don't have access to do that",
+      "retryable": false,
+      "reason": "api_token_not_permitted"
+    }
+  },
+  {
+    "step": "token POST /v1/workspaces/{ws}/docs/memory/t/gone.md/restore",
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "forbidden",
+      "action": "forbidden",
+      "message": "You don't have access to do that",
+      "retryable": false,
+      "reason": "api_token_not_permitted"
+    }
+  },
+  {
+    "step": "token POST /v1/workspaces/{ws}/docs/memory/t/gone.md//restore",
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "forbidden",
+      "action": "forbidden",
+      "message": "You don't have access to do that",
+      "retryable": false,
+      "reason": "api_token_not_permitted"
+    }
+  },
+  {
+    "step": "token POST /v1/workspaces/{ws}/docs/memory/t/never.md/restore",
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "forbidden",
+      "action": "forbidden",
+      "message": "You don't have access to do that",
+      "retryable": false,
+      "reason": "api_token_not_permitted"
+    }
+  },
+  {
+    "step": "token GET /v1/workspaces/{ws}/deleted",
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "forbidden",
+      "action": "forbidden",
+      "message": "You don't have access to do that",
+      "retryable": false,
+      "reason": "api_token_not_permitted"
+    }
+  },
+  {
+    "step": "token GET /v1/workspaces/{ws}/deleted?pageSize=1&cursor=nonsense",
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "forbidden",
+      "action": "forbidden",
+      "message": "You don't have access to do that",
+      "retryable": false,
+      "reason": "api_token_not_permitted"
+    }
+  },
+  {
+    "step": "token POST /v1/workspaces/{ws}/deleted",
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "forbidden",
+      "action": "forbidden",
+      "message": "You don't have access to do that",
+      "retryable": false,
+      "reason": "api_token_not_permitted"
+    }
+  },
+  {
+    "step": "token GET /v1/workspaces//deleted",
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "forbidden",
+      "action": "forbidden",
+      "message": "You don't have access to do that",
+      "retryable": false,
+      "reason": "api_token_not_permitted"
+    }
+  },
+  {
+    "step": "token GET /v1/workspaces/{ws}/deleted/",
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "forbidden",
+      "action": "forbidden",
+      "message": "You don't have access to do that",
+      "retryable": false,
+      "reason": "api_token_not_permitted"
+    }
+  },
+  {
+    "step": "token GET /v1/workspaces/{ws}/docs/memory/t/a.md",
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-dm-capability": "edit"
+    },
+    "body": {
+      "encoding": "text",
+      "path": "memory/t/a.md",
+      "content": "# A\n",
+      "markers": [],
+      "degradedCount": 0,
+      "duplicateIdCount": 0,
+      "versionId": "<id3>",
+      "contentHash": "sha256:aa1237b773c38dbddef583c4868aaea7a44c5237ea7923aecca5513764b42d80"
+    }
+  },
+  {
+    "step": "token GET /v1/workspaces/{ws}/docs/memory/restore/x.md",
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-dm-capability": "edit"
+    },
+    "body": {
+      "encoding": "text",
+      "path": "memory/restore/x.md",
+      "content": "# in a folder named restore\n",
+      "markers": [],
+      "degradedCount": 0,
+      "duplicateIdCount": 0,
+      "versionId": "<id3>",
+      "contentHash": "sha256:0deb0a6ee7c7d6246f94b3dfe6caee152dcaf5f506e655e2f9f926af388e3ad0"
+    }
+  },
+  {
+    "step": "token GET /v1/workspaces/{ws}/docs/memory/deleted/x.md",
+    "status": 200,
+    "headers": {
+      "content-type": "application/json",
+      "x-dm-capability": "edit"
+    },
+    "body": {
+      "encoding": "text",
+      "path": "memory/deleted/x.md",
+      "content": "# in a folder named deleted\n",
+      "markers": [],
+      "degradedCount": 0,
+      "duplicateIdCount": 0,
+      "versionId": "<id3>",
+      "contentHash": "sha256:eecdbc4381e70d631eff057dbbb1602e138c1da788ed862f1ef267b469052bb7"
+    }
+  },
+  {
+    "step": "token GET /v1/workspaces/{ws}/docs/memory/t/gone.md/history",
+    "status": 200,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "items": [
+        {
+          "versionId": "<id3>",
+          "createdAt": "<time>",
+          "when": "<when>",
+          "whatChanged": "Deleted memory/t/gone.md",
+          "principal": "Ada Admin",
+          "principalKind": "user",
+          "principalId": "<id4>",
+          "attribution": "account",
+          "textChange": true,
+          "versionOrdinal": 2,
+          "kind": "deleted"
+        },
+        {
+          "versionId": "<id2>",
+          "createdAt": "<time>",
+          "when": "<when>",
+          "whatChanged": "Added memory/t/gone.md",
+          "principal": "Ada Admin",
+          "principalKind": "user",
+          "principalId": "<id4>",
+          "attribution": "account",
+          "textChange": true,
+          "versionOrdinal": 1
+        }
+      ],
+      "hasMore": false,
+      "nextCursor": null,
+      "deleted": {
+        "versionId": "<id3>",
+        "at": "<time>",
+        "by": {
+          "name": "Ada Admin",
+          "principalKind": "user"
+        },
+        "lastVersionId": "<id2>"
+      }
+    }
+  },
+  {
+    "step": "token DELETE /v1/workspaces//docs/memory/t/a.md?baseVersionId=<id1>",
+    "status": 403,
+    "headers": {
+      "content-type": "application/json"
+    },
+    "body": {
+      "code": "forbidden",
+      "action": "forbidden",
+      "message": "You don't have access to do that",
+      "retryable": false,
+      "reason": "api_token_not_permitted"
+    }
+  }
+]

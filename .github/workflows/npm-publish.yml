@@ -1,0 +1,308 @@
+# Publish draftmesh from GitHub Actions through npm trusted publishing (OIDC).
+# The decisions live in scripts/npm-release-plan.mjs, where they are tested.
+#
+# OWNER PRECONDITIONS — the real control is outside this file. Anyone who can
+# push a branch can push a copy of this workflow with every check below
+# deleted and `workflow_dispatch` it from that branch, and an old run can be
+# re-run with the workflow file as it was then. Only settings
+# such a copy cannot edit stop that:
+#   1. GitHub Environments `npm-dev` and `npm-latest`: "Deployment branches
+#      and tags: Selected → main" on both, and a required reviewer on
+#      `npm-latest`. A job that names an environment its ref is not
+#      allowed into never starts, so it never mints an OIDC token.
+#   2. npm → draftmesh → Settings → Trusted publishing: one GitHub Actions
+#      entry per environment (owner draftmesh, repository draftmesh,
+#      workflow npm-publish.yml, environment npm-dev; and the same with
+#      npm-latest). npm allows up to 10 trusted publishers per package and an
+#      entry's environment field is optional (docs.npmjs.com/trusted-publishers):
+#      NEVER leave it empty, or any job of this file, from any ref, can publish.
+#   3. Then "Require two-factor authentication and disallow tokens"; trusted
+#      publishing keeps working under it.
+# The in-file checks (the plan's main-only rule, the preflight step first in
+# every job that can publish or push, the ref checks in `if:`) stop accidents,
+# not a malicious branch copy.
+#
+# One package, draftmesh (the self-hosted server, CLI and web app), versioned
+# by apps/daemon/package.json and built by `pnpm build:package`. Publishing
+# stays frozen until the 1.0.0 release PR, which the owner merges.
+#
+# INERT until the owner sets it up. npm accepts a publish from this file only
+# once draftmesh names it as a trusted publisher (owner draftmesh, repo
+# draftmesh, workflow npm-publish.yml, environment npm-dev or npm-latest), and
+# there is no NPM_TOKEN secret to fall back on. A push to main starts this
+# workflow only when it touches the published manifest (no Actions minutes
+# spent on merges that cannot release),
+# and plans a channel only when its repository variable arms it:
+#   NPM_DEV_PUBLISH_ENABLED=true     a manifest-touching merge → X.Y.(Z+1)-dev.N.g<sha7> on dist-tag dev
+#   NPM_LATEST_PUBLISH_ENABLED=true  the merge that changes the manifest version → X.Y.Z on latest, tag vX.Y.Z
+# A workflow_dispatch plans exactly the channel it names, from main only, and
+# only when that SAME variable arms it (an unarmed dispatch fails the plan);
+# it is the way to cut a dev build of an unbumped main. Below 1.0.0 every plan
+# fails: no 0.x release, dev or latest (FIRST_OSS_VERSION).
+#
+# One tarball: the build job packs dist/ ONCE (its manifest carries the
+# commit as gitHead), smoke-tests that file, and hands it and its sha256 to the
+# publish job, which checks the sha256 first and runs `npm publish <file.tgz>`
+# on those exact bytes. Nothing re-packs after the smoke.
+#
+# Main only, three times over: the plan refuses a commit that is not
+# on origin/main; the publish and tag jobs re-check github.ref themselves; and
+# the npm-dev / npm-latest Environments' deployment-branch policy (an OWNER
+# setting, not in this file) is what a branch copy of this workflow cannot
+# edit out. A version npm already holds from this commit is skipped (a re-run
+# publishes nothing); one from another commit is refused. The build and
+# publish jobs refuse a git-worktree or .claude/worktrees/ checkout
+# (npm-release-plan.mjs checkout-guard).
+#
+# No --provenance yet: npm generates provenance only for a public source
+# repository. Trusted publishing (OIDC, no token) applies either way; once the
+# repository is public, add --provenance to the publish line.
+#
+# Jobs: plan (no secrets, no OIDC) → build (matrix; builds, packs once,
+# smoke-tests that tarball, uploads it) → publish
+# (the ONLY job with id-token: write; never runs pnpm install) → tag
+# (contents: write; latest only, after npm confirms draftmesh carries this
+# commit). There is no post-publish registry install job: npm can take ~10
+# minutes to serve a new version, and waiting it out burned Actions minutes.
+# Run `node scripts/npm-package-smoke.mjs --registry` by hand (or the release
+# loop does).
+
+name: npm-publish
+
+on:
+  push:
+    branches: [main]
+    # The version lives in this one file; a merge that leaves it alone
+    # cannot plan latest.
+    paths:
+      - "apps/daemon/package.json"
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Channel to publish from main"
+        required: true
+        type: choice
+        options: [dev, latest]
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      channels: ${{ steps.plan.outputs.channels }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The plan reads the manifests at github.sha^ and asks whether
+          # github.sha is on origin/main.
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.11.0"
+      - id: plan
+        env:
+          INPUT_CHANNEL: ${{ inputs.channel }}
+          NPM_DEV_PUBLISH_ENABLED: ${{ vars.NPM_DEV_PUBLISH_ENABLED }}
+          NPM_LATEST_PUBLISH_ENABLED: ${{ vars.NPM_LATEST_PUBLISH_ENABLED }}
+        run: node scripts/npm-release-plan.mjs plan
+
+  build:
+    needs: plan
+    if: ${{ needs.plan.outputs.channels != '[]' }}
+    runs-on: ubuntu-latest
+    # One name per channel: matrix outputs combine, and an empty one is never
+    # set, so the dev and latest legs cannot overwrite each other.
+    outputs:
+      sha256_dev: ${{ steps.pack.outputs.sha256_dev }}
+      sha256_latest: ${{ steps.pack.outputs.sha256_latest }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.channels) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.11.0"
+          cache: pnpm
+      - name: Refuse a worktree checkout
+        run: node scripts/npm-release-plan.mjs checkout-guard
+      - run: pnpm install --frozen-lockfile
+      - name: Package suites
+        # The only suites this workflow runs: the manifest, the build-and-smoke
+        # of the package, the bundle graph, the smoke's allow-list, the release
+        # plan and the release script.
+        run: >
+          pnpm vitest run
+          apps/daemon/test/publish-manifest.test.ts
+          apps/daemon/test/publish-package.integration.test.ts
+          apps/daemon/test/bundle-graph.test.ts
+          test/scripts/npm-package-smoke.test.ts
+          test/scripts/npm-release-plan.test.ts
+          test/scripts/release-npm.test.ts
+      - name: Set the planned version
+        run: node scripts/npm-release-plan.mjs set-version "${{ matrix.version }}"
+      - name: Build the package (web bundle, then server and CLI)
+        env:
+          # The version rewrite dirties the tree, which would leave the stamp
+          # empty; name the commit explicitly.
+          DRAFTMESH_BUILD_COMMIT: ${{ github.sha }}
+        run: pnpm build:package
+      - name: Pack once
+        id: pack
+        env:
+          CHANNEL: ${{ matrix.channel }}
+          VERSION: ${{ matrix.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/packs"
+          npm pack apps/daemon/dist --pack-destination "$RUNNER_TEMP/packs"
+          sha="$(sha256sum "$RUNNER_TEMP/packs/draftmesh-$VERSION.tgz" | cut -d' ' -f1)"
+          echo "$sha" > "$RUNNER_TEMP/draftmesh.tgz.sha256"
+          echo "sha256_${CHANNEL}=$sha" >> "$GITHUB_OUTPUT"
+      - name: Pre-publish smoke
+        run: >
+          node scripts/npm-package-smoke.mjs
+          --version "${{ matrix.version }}"
+          --commit "${{ github.sha }}"
+          --channel "${{ matrix.channel }}"
+          --tgz "$RUNNER_TEMP/packs/draftmesh-${{ matrix.version }}.tgz"
+      - name: The smoked tarball is the one uploaded
+        env:
+          VERSION: ${{ matrix.version }}
+        run: |
+          set -euo pipefail
+          test "$(sha256sum "$RUNNER_TEMP/packs/draftmesh-$VERSION.tgz" | cut -d' ' -f1)" = "$(cat "$RUNNER_TEMP/draftmesh.tgz.sha256")"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-tgz-${{ matrix.channel }}
+          path: ${{ runner.temp }}/packs/draftmesh-${{ matrix.version }}.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [plan, build]
+    # Not plain success(): one channel's failed build must not hold back the
+    # other's publish. A leg whose build failed uploaded no tarball and set no
+    # sha256, so its download or its checksum fails before anything reaches
+    # npm. The ref check
+    # repeats the plan's main-only rule on the one job that can mint an
+    # OIDC token; the npm-* Environments' branch policy is the gate.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.plan.outputs.channels != '[]' && needs.build.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    environment: npm-${{ matrix.channel }}
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: npm-${{ matrix.channel }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.channels) }}
+    steps:
+      - name: Preflight — main only, at a commit on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::refusing: $GITHUB_REF is not refs/heads/main"; exit 1
+          fi
+          # compare/<sha>...main is "identical" or "ahead" exactly when the
+          # commit is an ancestor of main; anything else, or no answer, refuses.
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq .status)" || {
+            echo "::error::refusing: cannot compare $GITHUB_SHA with main"; exit 1
+          }
+          case "$status" in
+            identical|ahead) ;;
+            *) echo "::error::refusing: $GITHUB_SHA is not an ancestor of main ($status)"; exit 1 ;;
+          esac
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-tgz-${{ matrix.channel }}
+          path: ${{ runner.temp }}/release
+      - name: The tarball is the one the build job smoke-tested
+        env:
+          VERSION: ${{ matrix.version }}
+          EXPECTED: ${{ needs.build.outputs[format('sha256_{0}', matrix.channel)] }}
+        run: |
+          set -euo pipefail
+          tgz="$RUNNER_TEMP/release/draftmesh-$VERSION.tgz"
+          [ -n "$EXPECTED" ] || { echo "::error::the build job reported no sha256 for this channel"; exit 1; }
+          actual="$(sha256sum "$tgz" | cut -d' ' -f1)"
+          [ "$actual" = "$EXPECTED" ] || { echo "::error::sha256 $actual is not the smoke-tested $EXPECTED"; exit 1; }
+      # A checkout only for scripts/ (the guard and the publish decision): the
+      # bytes that publish are the tarball above, gitHead already inside it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.11.0"
+          registry-url: "https://registry.npmjs.org"
+      - name: Refuse a worktree checkout
+        run: node scripts/npm-release-plan.mjs checkout-guard
+      - name: npm with trusted publishing
+        # Trusted publishing needs npm 11.5.1 or newer.
+        run: npm install -g "npm@^11.5.1"
+      - name: Publish draftmesh
+        env:
+          VERSION: ${{ matrix.version }}
+          TAG: ${{ matrix.tag }}
+          EXPECTED: ${{ needs.build.outputs[format('sha256_{0}', matrix.channel)] }}
+        run: |
+          set -euo pipefail
+          TGZ="$RUNNER_TEMP/release/draftmesh-$VERSION.tgz"
+          [ "$(sha256sum "$TGZ" | cut -d' ' -f1)" = "$EXPECTED" ] || { echo "::error::the tarball changed before publish"; exit 1; }
+          decision="$(node scripts/npm-release-plan.mjs decide draftmesh "$VERSION")"
+          if [ "$decision" = "skip" ]; then
+            echo "draftmesh@$VERSION is already published from $GITHUB_SHA; skipping"
+            exit 0
+          fi
+          npm publish "$TGZ" --tag "$TAG"
+
+  tag:
+    needs: [plan, publish]
+    # tag-ready below is the real gate: it tags only once npm reports
+    # draftmesh at this version published from this commit. The ref check
+    # repeats main-only on the one job that can push.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && contains(needs.plan.outputs.channels, '"channel":"latest"') && needs.publish.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Preflight — main only, at a commit on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::refusing: $GITHUB_REF is not refs/heads/main"; exit 1
+          fi
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...main" --jq .status)" || {
+            echo "::error::refusing: cannot compare $GITHUB_SHA with main"; exit 1
+          }
+          case "$status" in
+            identical|ahead) ;;
+            *) echo "::error::refusing: $GITHUB_SHA is not an ancestor of main ($status)"; exit 1 ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.11.0"
+      - name: Tag the release once npm carries this commit
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./apps/daemon/package.json').version")"
+          node scripts/npm-release-plan.mjs tag-ready "$VERSION"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null; then
+            echo "v$VERSION already exists"
+            exit 0
+          fi
+          git tag -a "v$VERSION" "$GITHUB_SHA" -m "draftmesh $VERSION"
+          git push origin "v$VERSION"

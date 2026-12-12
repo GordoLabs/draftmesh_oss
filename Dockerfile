@@ -1,0 +1,60 @@
+# syntax=docker/dockerfile:1
+# ---------------------------------------------------------------------------
+# DraftMesh as a container: the same host `npx draftmesh start` runs, with a
+# folder store on the mounted volume and builtin sign-in because the bind is not
+# loopback.
+#
+#   docker build -t ghcr.io/draftmesh/draftmesh .
+#   docker run -p 127.0.0.1:4400:4400 -v "$PWD:/data" ghcr.io/draftmesh/draftmesh
+#
+# On Linux, add --user "$(id -u):$(id -g)" so files written to the bind mount
+# belong to you. Builtin sign-in over plain http is meant for http://localhost
+# on this computer; a team server uses docker-compose.yml (Caddy + TLS).
+#
+# Two stages: `build` compiles the publishable package (pnpm build:package) and
+# packs it; `runtime` installs only that tarball, so the final image holds the
+# installed package and not the source tree. No build secrets, no credential
+# ARGs, and --ignore-scripts on every npm install.
+# ---------------------------------------------------------------------------
+ARG NODE_IMAGE=node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
+
+FROM ${NODE_IMAGE} AS build
+WORKDIR /src
+# The root package.json packageManager version.
+RUN npm install -g --ignore-scripts pnpm@10.33.2
+COPY pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN pnpm fetch
+COPY . .
+# The full commit SHA to stamp as gitHead. Optional: the build context has no
+# .git, so without it the package carries no gitHead. An empty value is unset
+# rather than passed on, because build.mjs refuses anything but a full SHA.
+ARG DRAFTMESH_BUILD_COMMIT=
+RUN pnpm install --offline --frozen-lockfile \
+ && if [ -n "$DRAFTMESH_BUILD_COMMIT" ]; then export DRAFTMESH_BUILD_COMMIT; else unset DRAFTMESH_BUILD_COMMIT; fi \
+ && pnpm build:package \
+ && mkdir /out && npm pack ./apps/daemon/dist --pack-destination /out
+
+FROM ${NODE_IMAGE} AS runtime
+LABEL org.opencontainers.image.source="https://github.com/draftmesh/draftmesh" \
+      org.opencontainers.image.licenses="Apache-2.0" \
+      org.opencontainers.image.title="DraftMesh"
+COPY --from=build /out/ /tmp/pkg/
+RUN npm install -g --ignore-scripts --omit=dev /tmp/pkg/draftmesh-*.tgz \
+ && rm -rf /tmp/pkg /root/.npm \
+ && mkdir -p /data && chown node:node /data
+# No DRAFTMESH_AUTH_PROVIDER: a non-loopback bind with no provider named means
+# builtin. The meta DB defaults to sqlite:./.draftmesh/meta.db, relative to
+# /data, so it lives on the volume too.
+ENV NODE_ENV=production \
+    DRAFTMESH_BIND=0.0.0.0 \
+    DRAFTMESH_PORT=4400 \
+    DRAFTMESH_PUBLIC_ORIGIN=http://localhost:4400 \
+    DRAFTMESH_STORE=file:/data
+WORKDIR /data
+VOLUME ["/data"]
+USER node
+EXPOSE 4400
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD ["node","-e","fetch('http://127.0.0.1:'+(process.env.DRAFTMESH_PORT||4400)+'/v1/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+ENTRYPOINT ["draftmesh"]
+CMD ["start"]

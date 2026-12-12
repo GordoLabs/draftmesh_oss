@@ -1,0 +1,20 @@
+{
+  "id": "evt_test_invoice_payment_failed_0001",
+  "object": "event",
+  "api_version": "2024-06-20",
+  "created": 1757980840,
+  "livemode": false,
+  "type": "invoice.payment_failed",
+  "data": {
+    "object": {
+      "id": "in_test_0001",
+      "object": "invoice",
+      "customer": "cus_test_0001",
+      "subscription": "sub_test_0001",
+      "attempt_count": 1,
+      "status": "open",
+      "amount_due": 2000,
+      "currency": "usd"
+    }
+  }
+}

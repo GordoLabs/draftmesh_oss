@@ -1,0 +1,188 @@
+# CI for every pull request and every push to main.
+#
+# - test: the default suite on the supported Node range (the floor in
+#   apps/daemon/publish-manifest.mjs, plus the Active LTS). Docker is stopped
+#   first, so a test that needs a container runtime and lacks the
+#   `.docker.test.ts` skip guard fails here instead of passing by accident.
+# - postgres / s3 / docker-other: the `.docker.test.ts` files, grouped by the
+#   container they start (testcontainers; no `services:` block). Every such
+#   file belongs to exactly one Docker job; test/ci/workflows.test.ts checks
+#   the grouping is complete and disjoint.
+# - package: builds the npm tarball and runs the pre-publish smoke on it.
+# - container: builds the image and runs the container test against it.
+#
+# Nothing here publishes, pushes, logs in or reads a secret; the token is
+# read-only. Every `uses:` is pinned to a full commit SHA.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["24.11.0", "26"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Stop Docker (the default suite must not need it)
+        # `! docker info` stays the LAST line: bash -e ignores a negated
+        # command's status, so anything after it would hide a live daemon.
+        run: |
+          sudo systemctl stop docker.socket docker.service containerd || true
+          ! docker info
+      - name: Typecheck
+        if: matrix.node == '24.11.0'
+        run: pnpm typecheck
+      - name: Test
+        env:
+          VITEST_MAX_WORKERS: 2
+        run: pnpm test
+      - name: Identifier scan
+        run: node scripts/secret-scan.mjs --kinds identifier
+
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.11.0"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Postgres adapter suites (testcontainers)
+        run: >
+          pnpm exec vitest run
+          test/stores/postgres-store.docker.test.ts
+          test/stores/postgres.contract.docker.test.ts
+          test/stores/portability.docker.test.ts
+          test/stores/registry-real-loaders.docker.test.ts
+
+  s3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.11.0"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: S3 adapter suites (MinIO via testcontainers)
+        run: >
+          pnpm exec vitest run
+          test/stores/s3.contract.docker.test.ts
+
+  docker-other:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.11.0"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Other Docker suites (OIDC against Keycloak)
+        run: >
+          pnpm exec vitest run
+          apps/daemon/test/oss/oidc-keycloak.docker.test.ts
+
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.11.0"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The smoke's dev channel wants X.Y.Z-dev.N.g<sha7>. A stable manifest
+      # version is rewritten to the release plan's devVersion, the same way
+      # npm-publish.yml's build job sets its planned version.
+      - name: Set a dev version
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          current="$(node -p "require('./apps/daemon/package.json').version")"
+          if printf '%s' "$current" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            dev="$(node --input-type=module -e "import { devVersion } from './scripts/npm-release-plan.mjs'; console.log(devVersion(process.argv[1], Number(process.argv[2]), process.argv[3]));" "$current" "$RUN_NUMBER" "$GITHUB_SHA")"
+            node scripts/npm-release-plan.mjs set-version "$dev"
+          fi
+      - name: Build the package (web bundle, then server and CLI)
+        env:
+          # The version rewrite dirties the tree; name the commit so gitHead matches.
+          DRAFTMESH_BUILD_COMMIT: ${{ github.sha }}
+        run: pnpm build:package
+      - name: Pack
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/packs"
+          npm pack apps/daemon/dist --pack-destination "$RUNNER_TEMP/packs"
+      - name: Smoke the tarball
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./apps/daemon/dist/package.json').version")"
+          node scripts/npm-package-smoke.mjs --channel dev \
+            --version "$version" \
+            --commit "$GITHUB_SHA" \
+            --tgz "$RUNNER_TEMP/packs/draftmesh-$version.tgz" \
+            --with-optional
+
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "24.11.0"
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build the image (local only, never pushed)
+        run: docker build -t draftmesh:ci --build-arg DRAFTMESH_BUILD_COMMIT=${{ github.sha }} .
+      - name: Container suite
+        env:
+          DM_TEST_CONTAINER_IMAGE: draftmesh:ci
+        run: >
+          pnpm exec vitest run
+          test/container/container.docker.test.ts

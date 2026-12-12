@@ -1,0 +1,8 @@
+apps/web/test/editor/golden-corpus/mixed-line-endings.md -text
+apps/web/test/editor/golden-corpus/tables-crlf.md -text
+# Source files are text: a stray control byte must never flip a .ts/.tsx to
+# binary and hide its diff from review (issue #199).
+*.ts text
+*.tsx text
+# #1224: the node-diff3 parity golden hashes these bytes; never convert line endings.
+apps/web/test/fixtures/diff3-parity-real/*.md -text

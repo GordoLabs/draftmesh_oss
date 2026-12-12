@@ -1,0 +1,27 @@
+{
+  "id": "evt_test_subscription_created_0001",
+  "object": "event",
+  "api_version": "2024-06-20",
+  "created": 1757980810,
+  "livemode": false,
+  "type": "customer.subscription.created",
+  "data": {
+    "object": {
+      "id": "sub_test_0001",
+      "object": "subscription",
+      "customer": "cus_test_0001",
+      "status": "active",
+      "items": {
+        "object": "list",
+        "data": [
+          {
+            "id": "si_test_0001",
+            "object": "subscription_item",
+            "quantity": 10,
+            "price": { "id": "price_test_team_0001", "object": "price", "active": true }
+          }
+        ]
+      }
+    }
+  }
+}

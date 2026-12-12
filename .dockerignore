@@ -1,0 +1,33 @@
+# The image build context. Keep every workspace, scripts/, the engine's export
+# fonts, LICENSE, NOTICE and README.md: `pnpm build:package` needs them.
+
+# Version control, installs and build output (rebuilt inside the image)
+.git
+**/node_modules
+**/dist
+
+# Local runtime state and tooling
+.draftmesh
+**/.draftmesh
+.claude
+
+# Secrets
+.env*
+**/.env*
+**/*.pem
+**/*.key
+
+# Test and QA output
+coverage
+**/coverage
+**/*.log
+apps/web/e2e*
+qa-*
+test-results
+**/test-results
+playwright-report
+**/playwright-report
+
+# Deployment files that are not part of the image
+docker-compose*.yml
+Caddyfile

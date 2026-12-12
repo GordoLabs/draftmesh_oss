@@ -1,0 +1,103 @@
+// Phase 2 shared contract: the OSS auth provider interfaces. Verbatim from p2-interfaces §4.
+
+import type * as http from "node:http";
+import type {
+  InviteRole, MemberRecord, MetaStore, SessionRecord,
+} from "@draftmesh/platform/meta/meta-store";
+
+export type AuthProviderKind = "none" | "builtin" | "oidc" | "workos";
+
+export interface AuthProviderContext {
+  meta: MetaStore;
+  /** The public origin, e.g. "http://127.0.0.1:4400" (no trailing slash). A getter because port 0 is resolved after listen. */
+  publicOrigin(): string;
+  installId: string;
+  /** Operator-facing terminal output (the setup link is printed through this). */
+  log(line: string): void;
+  now?(): number;
+  /**
+   * Called after a browser session is revoked (sign-out), so the host can close the live
+   * connections it opened (the /v1/events sockets). Optional; a throwing hook never fails the revoke.
+   */
+  onSessionRevoked?(sessionId: string): void;
+}
+
+export interface AuthenticatedMember {
+  member: MemberRecord;          // active (disabledAt === null)
+  session: SessionRecord;        // the session the cookie named
+}
+
+export interface AuthMeSignedIn {
+  signedIn: true;
+  user: { id: string; email: string; name: string | null };
+  /** The install id. NEVER null: null lights the hosted billing/first-run flows in the web. */
+  organizationId: string;
+  organizationName: string | null;
+}
+export type AuthMeBody = AuthMeSignedIn | { signedIn: false };
+
+/** Generic over providers, so oidc/workos (later) fit: they own redirect routes and a cookie. */
+export interface AuthProvider {
+  readonly kind: AuthProviderKind;
+  /** True when browsers authenticate with a cookie session (builtin/oidc/workos). none → false. */
+  readonly browserSessions: boolean;
+  /** Boot hook (none: ensure the local owner; builtin: print the setup link when no credentialed owner). */
+  start(): Promise<void>;
+  /** Cookie authentication; null for no/invalid/expired/revoked session or disabled member. Never throws on bad input. */
+  authenticate(req: http.IncomingMessage): Promise<AuthenticatedMember | null>;
+  /** True for the provider's own routes (builtin: /auth/setup, /auth/login, /auth/logout, /auth/invite). */
+  ownsRoute(method: string, pathname: string): boolean;
+  /** Serve an owned route. The front has already applied the Host allowlist and, for POST, the Origin rule. */
+  handleRoute(req: http.IncomingMessage, res: http.ServerResponse): Promise<void>;
+  /** Where to send an unauthenticated top-level HTML navigation (null: no sign-in, e.g. none). */
+  signInRedirect(req: http.IncomingMessage): Promise<string | null>;
+  /** GET /v1/auth/me. null → the front answers 404 (the web then shows its "local" surface). */
+  me(req: http.IncomingMessage): Promise<AuthMeBody | null>;
+  close(): Promise<void>;
+}
+
+export interface NoneAuthProvider extends AuthProvider {
+  readonly kind: "none";
+  /** The local owner member (ensured at start()). */
+  owner(): Promise<MemberRecord>;
+}
+
+// ---------- builtin core (auth-core implements; auth-pages consumes) ----------
+
+export interface CookiePolicy {
+  sessionName: string;           // "__Host-dm_session" (https) | "dm_session" (http)
+  csrfName: string;              // "__Host-dm_csrf"    (https) | "dm_csrf"    (http)
+  secure: boolean;               // true iff publicOrigin is https
+  serializeSession(token: string, maxAgeSeconds: number): string;   // HttpOnly; SameSite=Lax; Path=/
+  serializeCsrf(value: string, maxAgeSeconds: number): string;      // NOT HttpOnly (web reads it); SameSite=Strict; Path=/
+  clear(): string[];                                                 // Max-Age=0 for both
+  /** Reads ONLY this policy's names; a name present twice → that cookie is null (cloud parity, authkit-session.ts:87). */
+  read(cookieHeader: string | string[] | undefined): { session: string | null; csrf: string | null };
+}
+
+export interface IssuedSession {
+  member: MemberRecord;
+  session: SessionRecord;
+  /** Set-Cookie header values (session + csrf). The raw session token appears only here. */
+  setCookie: string[];
+}
+
+export type BuiltinAuthError =
+  | "invalid_setup_token" | "already_claimed" | "invalid_credentials" | "rate_limited"
+  | "invalid_invite" | "invite_expired" | "email_taken" | "email_mismatch"
+  | "weak_password" | "invalid_email" | "invalid_name";
+export type BuiltinResult<T> = { ok: true; value: T } | { ok: false; error: BuiltinAuthError };
+
+export interface BuiltinAuthCore {
+  cookies(): CookiePolicy;                                  // from ctx.publicOrigin() at call time
+  setupRequired(): Promise<boolean>;                        // countCredentialedOwners() === 0
+  /** Mint (replacing any previous) the one-time setup token; 24h expiry; url = `${origin}/auth/setup?token=<raw>`. */
+  issueSetupToken(): Promise<{ token: string; url: string; expiresAt: number }>;
+  claimOwner(input: { setupToken: string; email: string; displayName: string; password: string; userAgent: string | null }): Promise<BuiltinResult<IssuedSession>>;
+  login(input: { email: string; password: string; remoteKey: string; userAgent: string | null }): Promise<BuiltinResult<IssuedSession>>;
+  logout(sessionId: string): Promise<void>;
+  /** Cookie header → active member + live session (touches lastSeenAt at most once per minute). */
+  authenticateCookie(cookieHeader: string | string[] | undefined): Promise<AuthenticatedMember | null>;
+  inviteInfo(inviteToken: string): Promise<BuiltinResult<{ email: string | null; role: InviteRole; expiresAt: number }>>;
+  acceptInvite(input: { inviteToken: string; email: string; displayName: string; password: string; userAgent: string | null }): Promise<BuiltinResult<IssuedSession>>;
+}

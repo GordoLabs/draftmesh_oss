@@ -1,0 +1,14 @@
+{
+  "id": "evt_request_created_incomplete",
+  "type": "customer.subscription.created",
+  "data": {
+    "object": {
+      "id": "sub_request_fixture",
+      "object": "subscription",
+      "customer": "cus_request_fixture",
+      "status": "active",
+      "metadata": { "draftmesh_org_request_id": "request_from_payload_is_untrusted" },
+      "items": { "data": [{ "price": { "id": "price_from_payload_is_untrusted" }, "quantity": 999 }] }
+    }
+  }
+}

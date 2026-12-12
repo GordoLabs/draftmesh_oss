@@ -1,0 +1,6 @@
+{ "sha": "1111111111111111111111111111111111111111", "node_id": "C_1", "url": "u", "html_url": "h",
+  "author": { "name": "Ada", "email": "ada@draftmesh.local", "date": "2026-12-01T10:00:00Z" },
+  "committer": { "name": "GitHub", "email": "noreply@draftmesh.internal", "date": "2026-12-01T10:00:05Z" },
+  "tree": { "sha": "4444444444444444444444444444444444444444", "url": "u" }, "message": "Save plan.md\n\nbody",
+  "parents": [ { "sha": "2222222222222222222222222222222222222222", "url": "u", "html_url": "h" }, { "sha": "5555555555555555555555555555555555555555", "url": "u", "html_url": "h" } ],
+  "verification": { "verified": false, "reason": "unsigned", "signature": null, "payload": null } }

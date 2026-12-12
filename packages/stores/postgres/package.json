@@ -1,0 +1,19 @@
+{
+  "name": "@draftmesh/store-postgres",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": { "types": "./src/index.ts", "default": "./src/index.ts" },
+    "./*": { "types": "./src/*.ts", "default": "./src/*.ts" }
+  },
+  "dependencies": {
+    "@draftmesh/store-kit": "workspace:*",
+    "@draftmesh/engine": "workspace:*",
+    "@draftmesh/server": "workspace:*",
+    "@draftmesh/platform": "workspace:*",
+    "drizzle-orm": "^0.45.2",
+    "pg": "^8.16.0"
+  }
+}

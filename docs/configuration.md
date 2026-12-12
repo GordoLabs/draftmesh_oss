@@ -1,0 +1,259 @@
+# Configuring DraftMesh
+
+This page describes every setting `draftmesh start` accepts: the config file, the environment
+variables that override it, store URLs, sign-in, the rules for exposing a server beyond this
+computer, and running it in a container. For a first run, see the [README](../README.md).
+
+## Where configuration comes from
+
+- **The config file.** `draftmesh start` reads `draftmesh.config.yml` in the working directory. Name a
+  different file with `draftmesh start --config ./team.yml` or with `DRAFTMESH_CONFIG`. A file you name
+  must exist; the default file is optional, and with no file at all DraftMesh runs on
+  `127.0.0.1:4400` with no sign-in and one workspace on the folder's own `.md` files.
+- **Environment variables override the file.** Each setting that has an environment variable takes it
+  over the file's value. An empty value counts as unset.
+- **Relative paths resolve against the config file's folder** (the working directory when there is no
+  file): `file:` store paths, `server.webDist` and a relative `sqlite:` path in `meta.url`.
+- **An unknown key is an error.** A misspelt key stops the server with a message naming the key and
+  the keys allowed where it sits.
+- **`draftmesh init` writes a starter file.** It asks where documents live, who signs in and which port
+  to use, or takes the answers as flags:
+
+  ```sh
+  draftmesh init --yes --dir . --store file:. --auth none --port 4400 --name notes
+  draftmesh init --yes --auth builtin --public-origin https://docs.example.com
+  ```
+
+  Its flags are `--dir`, `--store`, `--auth none|builtin`, `--port`, `--public-origin` (needs
+  `--auth builtin`), `--name`, `--force` (replace an existing file) and `--yes` (take the default for
+  anything a flag does not answer). It validates the file with the same loader `draftmesh start` uses
+  before writing it.
+
+## A full example
+
+```yaml
+server:
+  bind: 127.0.0.1
+  port: 4400
+  publicOrigin: "http://localhost:4400"
+  trustedProxy: false
+auth:
+  provider: builtin
+meta:
+  url: "sqlite:./.draftmesh/meta.db"
+defaultStore: "file:."
+maxDocumentBytes: 5000000
+workspaces:
+  notes:
+    store: "file:./notes"
+  handbook:
+    store: "file:./handbook"
+  scratch:
+    store: "temp:"
+```
+
+A configuration that names no workspaces gets one, named after the folder, on `defaultStore`. Each
+of these is refused:
+
+```yaml
+# invalid: provider none has no sign-in, so it may not listen beyond this computer
+server:
+  bind: 0.0.0.0
+auth:
+  provider: none
+```
+
+```yaml
+# invalid: an unknown key
+server:
+  host: 127.0.0.1
+```
+
+## Reference
+
+### `server`
+
+| Key | Environment variable | Default | Meaning |
+|---|---|---|---|
+| `server.bind` | `DRAFTMESH_BIND` | `127.0.0.1` | The address to listen on. Loopback addresses are `127.0.0.1`, `::1` and `localhost`; anything else exposes the server and needs sign-in (see [Exposure rules](#exposure-rules)). |
+| `server.port` | `DRAFTMESH_PORT` | `4400` | The port, 0 to 65535 (0 takes any free port). `draftmesh start --port` overrides both. |
+| `server.publicOrigin` | `DRAFTMESH_PUBLIC_ORIGIN` | none | The address people use to reach the server, as a bare origin such as `https://docs.example.com` (no path, query or fragment). With none, it is `http://<bind>:<port>` once the server is listening. Links the server prints, sign-in cookies and the Host allowlist follow it. |
+| `server.webDist` | (none) | none | A folder holding a built web UI (`index.html`). With none, the UI bundled with the package is served; without a UI only the API is served. |
+| `server.trustedProxy` | `DRAFTMESH_TRUSTED_PROXY` | `false` | Set `true` only behind a proxy that sets or appends to `X-Forwarded-For`: the sign-in rate limits (builtin password sign-in, the oidc and workos flows, `/cli/token`) then key on the client address that header names instead of the proxy's. The bundled `docker-compose.yml` sets it for Caddy. |
+
+### `auth`
+
+| Key | Environment variable | Default | Meaning |
+|---|---|---|---|
+| `auth.provider` | `DRAFTMESH_AUTH_PROVIDER` | follows the bind | Who signs in: `none`, `builtin`, `oidc` or `workos` (see [Sign-in](#sign-in)). With none named, a loopback bind means `none` and any other bind means `builtin`. |
+| `auth.oidc.issuer` | `DRAFTMESH_OIDC_ISSUER` | (required for `oidc`) | The identity provider's issuer URL; https, or http only for a loopback host. |
+| `auth.oidc.clientId` | `DRAFTMESH_OIDC_CLIENT_ID` | (required for `oidc`) | The client id registered with the identity provider. |
+| `auth.oidc.clientSecret` | `DRAFTMESH_OIDC_CLIENT_SECRET` | none | The client secret, for a confidential client. Prefer the environment variable to the file. |
+| `auth.oidc.scopes` | `DRAFTMESH_OIDC_SCOPES` | `openid email profile` | The scopes to request, as a list or one string separated by spaces or commas. Must include `openid`. |
+| `auth.oidc.name` | `DRAFTMESH_OIDC_NAME` | `single sign-on` | The provider name shown on the sign-in button, up to 60 characters. |
+| `auth.oidc.requireVerifiedEmail` | `DRAFTMESH_OIDC_REQUIRE_VERIFIED_EMAIL` | `true` | Refuse a sign-in whose email the identity provider has not verified. |
+| `auth.oidc.endSessionOnLogout` | `DRAFTMESH_OIDC_END_SESSION_ON_LOGOUT` | `false` | Also end the identity provider's session when someone signs out. |
+| `auth.oidc.mcpOAuth` | `DRAFTMESH_OIDC_MCP_OAUTH` | `true` | Let MCP clients sign in to `/mcp` with the identity provider's access tokens, as well as with DraftMesh tokens. |
+| `auth.oidc.mcpAudience` | `DRAFTMESH_OIDC_MCP_AUDIENCE` | none | The audience an access token must carry to be accepted on `/mcp`. It must differ from the client id. |
+| `auth.workos.clientId` | `DRAFTMESH_WORKOS_CLIENT_ID` | (required for `workos`) | The WorkOS client id. |
+| `auth.workos.apiKey` | `DRAFTMESH_WORKOS_API_KEY` | (required for `workos`) | The WorkOS API key. Prefer the environment variable to the file. |
+| `auth.workos.authkitDomain` | `DRAFTMESH_WORKOS_AUTHKIT_DOMAIN` | none | The AuthKit host name, such as `example.authkit.app`, without `https://` or a path. |
+| `auth.workos.endSessionOnLogout` | `DRAFTMESH_WORKOS_END_SESSION_ON_LOGOUT` | `true` | Also end the WorkOS session when someone signs out. |
+| `auth.workos.name` | `DRAFTMESH_WORKOS_NAME` | `WorkOS` | The provider name shown on the sign-in button, up to 60 characters. |
+
+Only the chosen provider's block is read, but the keys of both blocks are checked.
+
+### `meta`
+
+| Key | Environment variable | Default | Meaning |
+|---|---|---|---|
+| `meta.url` | `DRAFTMESH_META_URL` | `sqlite:./.draftmesh/meta.db` | Where members, sessions, tokens and agents are kept: `sqlite:<path>` (a relative path resolves against the config file's folder) or `sqlite::memory:` (lost when the server stops). |
+
+### `defaultStore`
+
+| Key | Environment variable | Default | Meaning |
+|---|---|---|---|
+| `defaultStore` | `DRAFTMESH_STORE` | `file:.` | A [store URL](#store-urls). It holds the implicit workspace when the file names no `workspaces`. Workspaces created while the server runs, and listed workspaces with no `store`, go in their own hidden folder under it, `.draftmesh/workspaces/<id>` (for a folder, an s3 prefix or a GitHub directory). A store that holds many workspaces at one URL (`temp:`, `temp:<label>`, `postgres:`) or that contains `{id}` is used as written. |
+
+### `workspaces`
+
+| Key | Environment variable | Default | Meaning |
+|---|---|---|---|
+| `workspaces.<name>.store` | `DRAFTMESH_WORKSPACE_<NAME>_STORE` | the `defaultStore` rule above | A mapping of workspace name (1 to 120 characters) to its [store URL](#store-urls). Names may not differ only by case, and two workspaces may not share a location or sit one inside the other's folder. |
+
+In the environment variable, `<NAME>` is the workspace name upper-cased with every run of characters
+other than `A-Z` and `0-9` replaced by `_`: for the workspace `team-handbook`, `<NAME>` is
+`TEAM_HANDBOOK`.
+
+### `maxDocumentBytes`
+
+| Key | Environment variable | Default | Meaning |
+|---|---|---|---|
+| `maxDocumentBytes` | (none) | `5000000` | The largest document, in bytes, the server accepts. |
+
+## Store URLs
+
+A store URL says where a workspace's documents live.
+
+| Form | Example | Meaning |
+|---|---|---|
+| `file:<path>` | `file:./notes` | A folder of real `.md` files, relative to the config file's folder. |
+| `file:///<absolute path>` | `file:///srv/docs` | The same, with an absolute path. |
+| `temp:` | `temp:` | Kept in memory; lost when the server stops. Holds many workspaces. |
+| `temp:<label>` | `temp:demo` | The same, with a label (1 to 40 characters of `a-z`, `0-9` and `-`). |
+| `temp:/<path>` | `temp:/scratch` | A folder under this user's temporary directory; not kept. |
+| `s3://<bucket>[/<prefix>]` | `s3://team-docs/drafts?endpoint=https://s3.example.com&region=eu-west-1&forcePathStyle=true` | An S3 bucket, or an S3-compatible service through `endpoint`. Options: `endpoint`, `region`, `forcePathStyle`, `mirror`. Credentials come from `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`, or the AWS SDK's usual sources; `DRAFTMESH_S3_ENDPOINT` sets a default endpoint. |
+| `github://<owner>/<repo>[/<dir>][#<branch>]` | `github://example/handbook/docs#main?tokenEnv=HANDBOOK_TOKEN` | A directory of a GitHub repository. The token is read from the variable `tokenEnv` names (and only from it, when one is named); otherwise from `DRAFTMESH_GITHUB_TOKEN`, else `GITHUB_TOKEN`; it needs write access to the repository contents. `apiUrl` points at GitHub Enterprise. `github:owner/repo` works too. |
+| `postgres://…` | `postgres://draftmesh@db.example.com:5432/draftmesh?encryption=local` | A Postgres database; holds many workspaces. `postgresql://` works too. `encryption` is `none`, `local` (with a key in `DRAFTMESH_STORE_KEY`: 32 random bytes, base64) or `kms` (with `kmsKeyArn`). |
+| `postgres:` | `postgres:` | The same, with the connection string taken from `DRAFTMESH_POSTGRES_URL`, so the password stays out of the file. |
+
+- **`{id}` template.** A folder path, an s3 prefix or a GitHub directory may contain `{id}` as a
+  whole path segment, such as `file:./workspaces/{id}`. Each workspace gets its id there. Postgres
+  stores take no template.
+- **Per-workspace override.** `DRAFTMESH_WORKSPACE_<NAME>_STORE` replaces one listed workspace's store
+  without editing the file.
+- **Optional packages.** The S3 and Postgres stores need a package that is not installed with
+  DraftMesh. Install it beside DraftMesh:
+
+  | Feature | Install |
+  |---|---|
+  | `s3://` stores | `npm i -g @aws-sdk/client-s3` |
+  | `postgres://` and `postgres:` stores | `npm i -g pg` |
+  | `auth.provider workos` | `npm i -g @workos-inc/node` |
+  | PDF export | `npm i -g pdfkit` |
+
+  Without the package, the feature that needs it fails with an error that names the package.
+
+## Sign-in
+
+- **`none`.** No sign-in: whoever reaches the server is its owner. It is allowed only on a loopback
+  bind and is refused on any other.
+- **`builtin`.** Email and password accounts kept in the meta database. On first start the server
+  prints a one-time setup link to the terminal; open it to create the owner account, then invite
+  others. On a non-loopback bind, `server.publicOrigin` must be `https://…`, or `http://` on this
+  computer (`http://localhost:4400`, `http://127.0.0.1:4400`). Session cookies are `HttpOnly` and are
+  marked `Secure` (with the `__Host-` prefix) when the public origin is https.
+- **The default follows the bind.** With no provider named, a loopback bind uses `none` and any other
+  bind uses `builtin`. A provider you name, even `none`, always wins.
+- **`oidc`.** Sign-in through any OpenID Connect identity provider, configured under `auth.oidc`.
+  Register `<publicOrigin>/auth/callback` as the redirect URI.
+- **`workos`.** Sign-in through WorkOS, configured under `auth.workos`, with the optional package
+  `@workos-inc/node` installed. Register `<publicOrigin>/auth/callback` as the redirect URI.
+- On a non-loopback bind, `oidc` and `workos` need an https `server.publicOrigin`.
+
+```yaml
+# env: DRAFTMESH_OIDC_CLIENT_SECRET=example-secret
+server:
+  bind: 0.0.0.0
+  publicOrigin: "https://docs.example.com"
+auth:
+  provider: oidc
+  oidc:
+    issuer: "https://id.example.com"
+    clientId: draftmesh
+```
+
+## Exposure rules
+
+- **A non-loopback bind needs sign-in.** `auth.provider none` on any bind other than `127.0.0.1`,
+  `::1` or `localhost` stops the server with a configuration error.
+- **The Host allowlist.** Every request's `Host` must name `127.0.0.1`, `localhost`, `[::1]` or the
+  host of `server.publicOrigin`; anything else gets `421 Misdirected Request`. This blocks DNS
+  rebinding: reach the server by one of those names, not by another name or address for the machine.
+- **`/mcp` always needs a token.** The MCP endpoint ignores cookies, under every provider. Agents send
+  an agent or personal DraftMesh token as a bearer token (with `oidc` and `auth.oidc.mcpOAuth`, an
+  access token from the identity provider also works).
+
+## Running in a container
+
+The image's defaults (from the `Dockerfile`):
+
+| Variable | Value |
+|---|---|
+| `DRAFTMESH_BIND` | `0.0.0.0` |
+| `DRAFTMESH_PORT` | `4400` |
+| `DRAFTMESH_PUBLIC_ORIGIN` | `http://localhost:4400` |
+| `DRAFTMESH_STORE` | `file:/data` |
+
+No provider is named, so the non-loopback bind means `builtin` sign-in. The working directory is
+`/data`, so the meta database lives on the volume too, at `/data/.draftmesh/meta.db`.
+
+```sh
+docker run -p 127.0.0.1:4400:4400 -v "$PWD:/data" ghcr.io/draftmesh/draftmesh
+```
+
+- Publish the port on `127.0.0.1` as above: the image's public origin is http on this computer.
+- On Linux, add `--user "$(id -u):$(id -g)"` so files written to the bind mount belong to you.
+- If the published port is not 4400, set `DRAFTMESH_PUBLIC_ORIGIN` to match, for example
+  `-p 127.0.0.1:8080:4400 -e DRAFTMESH_PUBLIC_ORIGIN=http://localhost:8080`.
+- Read the one-time setup link with `docker logs`.
+
+**A team server** uses `docker-compose.yml` and `Caddyfile`: Caddy terminates TLS for your domain and
+DraftMesh is reachable only through it. Point a DNS name at the machine, then:
+
+```sh
+DRAFTMESH_DOMAIN=docs.example.com docker compose up -d
+docker compose logs draftmesh
+```
+
+The compose file sets `DRAFTMESH_PUBLIC_ORIGIN` to `https://` plus `DRAFTMESH_DOMAIN`, and
+`DRAFTMESH_VERSION` picks the image tag (default `latest`). Documents and the meta database live on
+the `draftmesh-data` volume.
+
+## `draftmesh start`
+
+```sh
+draftmesh start
+draftmesh start --config ./team.yml --port 8080
+```
+
+- `--config <path>` names the config file (instead of `DRAFTMESH_CONFIG` or `draftmesh.config.yml`).
+- `--port <0-65535>` overrides `server.port` and `DRAFTMESH_PORT`.
+
+Exit codes:
+
+| Code | Meaning |
+|---|---|
+| 0 | Stopped cleanly (SIGINT or SIGTERM). |
+| 1 | An unexpected failure; the message carries the details. |
+| 2 | Something for the operator to fix: a bad argument, the config file, a store URL, an unavailable store, the meta database, or a missing optional package. The message says what to change. |

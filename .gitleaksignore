@@ -1,0 +1,18 @@
+# Reviewed false positives only: gitleaks fingerprints (<file>:<rule>:<line>), never a value.
+# Re-run `gitleaks dir . --config .gitleaks.toml --gitleaks-ignore-path .gitleaksignore --redact`
+# after moving a listed line; a stale fingerprint stops suppressing and the finding resurfaces.
+
+# Sec-WebSocket-Key: the RFC 6455 sample nonce, a fixed handshake value in WebSocket upgrade tests.
+apps/daemon/test/host-drain.test.ts:generic-api-key:211
+apps/daemon/test/internal-token-replicas.test.ts:generic-api-key:72
+apps/daemon/test/oss/oss-builtin-e2e.test.ts:generic-api-key:132
+apps/daemon/test/oss/front-listener.test.ts:generic-api-key:270
+
+# Synthetic JWT fixture: header/claims are a fake subject and the signature segment is the literal word "signature".
+apps/daemon/test/oss/front-phase6.test.ts:jwt:24
+
+# Request idempotency key (a UUID) in a contract fixture, not a credential.
+packages/contracts/test/support-report.test.ts:generic-api-key:6
+
+# A synthetic AWS-style secret (modelled on the AWS docs example key, ends "SECRETKEY"), used to prove SDK error messages are redacted.
+packages/stores/s3/test/object-client.test.ts:generic-api-key:61

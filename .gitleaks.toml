@@ -1,0 +1,48 @@
+# gitleaks configuration (8.30.1). The default rules plus DraftMesh's own,
+# mirroring the secret rules in scripts/secret-scan.mjs.
+#
+#   gitleaks dir . --config .gitleaks.toml --no-banner --redact
+#
+# A fixture that looks like a credential: build it at runtime from fragments,
+# or mark its line with `gitleaks:allow`.
+
+title = "DraftMesh"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "draftmesh-token"
+description = "DraftMesh personal access or agent token"
+regex = '''\bdm_(?:pat|agt)_([A-Za-z0-9_-]{32,})'''
+secretGroup = 1
+entropy = 3.5
+keywords = ["dm_pat_", "dm_agt_"]
+
+[[rules]]
+id = "workos-client-id"
+description = "WorkOS client id"
+regex = '''\b(client_01[A-Z0-9]{24})(?:[^A-Za-z0-9]|$)'''
+secretGroup = 1
+keywords = ["client_01"]
+
+[[rules]]
+id = "workos-api-key"
+description = "WorkOS API key"
+regex = '''\b(sk_(?:live|test)_[A-Za-z0-9]{24,})'''
+secretGroup = 1
+entropy = 3.0
+keywords = ["sk_live_", "sk_test_"]
+
+# Narrow on purpose: a committed file under .claude/ (settings.json is shared and commonly carries
+# env tokens), .draftmesh/ or a stray dist/ elsewhere is scanned. Only the gitignored build outputs
+# of apps/*, agent worktrees and vendored/lock files are skipped.
+[[allowlists]]
+description = "Vendored, generated and local-state paths"
+paths = [
+  '''(^|/)node_modules/''',
+  '''(^|/)\.git/''',
+  '''(^|/)apps/[^/]+/dist/''',
+  '''(^|/)\.claude/worktrees/''',
+  '''^pnpm-lock\.yaml$''',
+]

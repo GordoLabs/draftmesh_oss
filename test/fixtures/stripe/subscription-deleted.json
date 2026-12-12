@@ -1,0 +1,14 @@
+{
+  "id": "evt_subscription_deleted_fixture",
+  "type": "customer.subscription.deleted",
+  "data": {
+    "object": {
+      "id": "sub_deleted_fixture",
+      "object": "subscription",
+      "customer": "cus_deleted_fixture",
+      "status": "active",
+      "metadata": {},
+      "items": { "data": [{ "price": { "id": "price_from_payload_is_untrusted" }, "quantity": 999 }] }
+    }
+  }
+}

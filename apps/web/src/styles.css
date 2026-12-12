@@ -1,0 +1,2075 @@
+@import "tailwindcss";
+/* Archivo is SELF-HOSTED (@fontsource-variable), not pulled from Google Fonts:
+   carrying a fonts.googleapis.com link into an offline-first app would mean
+   the typeface silently fails exactly when the product is doing the thing it
+   promises — working with no network. The brand kit names Archivo as the
+   product-UI companion to the outlined wordmark, so the face is unchanged. */
+@import "@fontsource-variable/archivo";
+
+/* ---------------------------------------------------------------------------
+   DRAFTMESH BRAND ("Woven D", brand kit v1) — applied at the token layer.
+
+   The app styles with ~900 Tailwind utility sites; rather than rewrite those,
+   the utilities are re-pointed at the kit's values, so `bg-zinc-50` and
+   `text-zinc-700` keep meaning "app ground" and "body ink" and simply resolve
+   to paper and ink. Only chrome that carries the *look* (accent, focus, rules,
+   primary actions, the logo) is edited by hand, below and in the components.
+
+   The kit's six colors and two radii:
+
+     Ink       #172632   primary text, dark surfaces
+     Mesh blue #315CF5   primary actions, selected states, the symbol
+     Paper     #F5F3ED   default page surface
+     Mist      #DDE5FF   quiet blue panels, selected backgrounds
+     Highlight #D5F584   sparse editorial emphasis, always paired with ink
+     Muted     #61717C   secondary text on paper
+     8px control corners · 16px panels · restrained borders · generous space
+
+   "Use paper and ink for most of the interface, with blue for emphasis."
+   Highlight is a BRAND color, not a status color: the semantic red / amber /
+   emerald utilities for errors, warnings, landed changes and tracked-changes
+   deletions/insertions are deliberately untouched by this pass.
+
+   Source of truth: ../../../brand/draftmesh-v1/README.md and tokens.css.
+   --------------------------------------------------------------------------- */
+@theme {
+  --font-sans:
+    "Archivo Variable", "Archivo", -apple-system, BlinkMacSystemFont, "SF Pro Text",
+    "Helvetica Neue", "Segoe UI", system-ui, sans-serif;
+
+  /* The neutral spine: paper at the light end, ink at the dark end, and the
+     kit's Muted (#61717C) around zinc-400/500 because those are the steps the
+     app spends on metadata and secondary copy. The steps between are
+     paper→ink mixes with the same cool cast as Muted, NOT a straight Tailwind
+     offset. Both muted steps are dark enough for normal-size text on every
+     neutral app surface, including zinc-200: measured on paper / zinc-100 /
+     zinc-200 / white, zinc-400 is 5.8 / 5.3 / 4.6 / 6.4 and zinc-500 is
+     6.0 / 5.5 / 4.8 / 6.7. This matters because both steps are used at
+     10–12px throughout the desktop and phone surfaces. */
+  --color-zinc-50: #f5f3ed; /* Paper — the shell ground */
+  --color-zinc-100: #ece9e1; /* deeper paper — raised panels, inputs */
+  --color-zinc-200: #dcdbd5; /* hairline borders */
+  --color-zinc-300: #b9bdbe; /* stronger borders, field edges, the off-toggle track */
+  --color-zinc-400: #52616c; /* muted icons, placeholder, metadata */
+  --color-zinc-500: #4f5e69; /* secondary copy */
+  --color-zinc-600: #4b5a65;
+  --color-zinc-700: #2f3f4b; /* body ink */
+  --color-zinc-800: #1e2f3b; /* headings */
+  --color-zinc-900: #172632; /* Ink — the darkest text and ink surfaces */
+  --color-zinc-950: #0e1920;
+
+  /* Corners: 8px on controls, 16px on panels — the kit defines exactly two.
+     `rounded`, `rounded-md` and `rounded-lg` are all what the app puts on
+     buttons, inputs, chips and small cards (the primary button alone is
+     written with both `rounded` and `rounded-lg`), so all three are the
+     control corner; `rounded-xl` and up are dialogs, panels and the state
+     cards. `rounded-full` is untouched — avatars and status dots stay
+     circles. */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 8px;
+  --radius-xl: 16px;
+  --radius-2xl: 16px;
+  --radius-3xl: 20px;
+
+  /* "Restrained borders": the major boundaries (header, panel splits) are a
+     hairline of ink at low alpha — visible on paper and on white alike, never
+     a bar. Exposed as `border-divider` so the markup can name the role. */
+  --color-divider: color-mix(in srgb, #172632 16%, transparent);
+
+  /* Mesh blue, as a ramp. Bare `accent` is the kit's blue; 100–300 are tints
+     toward white with Mist pinned at 200 (selected rows, quiet panels); 600+
+     step toward ink. Bare blue on paper is 4.8:1 — legible for chrome and
+     large type, borderline for body copy — so text set in the accent at body
+     size uses accent-700 (7.4:1 on paper). Utilities: `bg-accent`, `text-accent-700`. */
+  --color-accent: #315cf5;
+  --color-accent-50: #f0f3fe;
+  --color-accent-100: #e6ecfe;
+  --color-accent-200: #dde5ff; /* Mist */
+  --color-accent-300: #b9c8fc;
+  --color-accent-400: #849ef9;
+  --color-accent-500: #315cf5; /* Mesh blue */
+  --color-accent-600: #2a50d6; /* hover */
+  --color-accent-700: #2445af; /* pressed; the legible text step */
+  --color-accent-800: #1f3a8a;
+  --color-accent-900: #1b2f63;
+  --color-accent-950: #14224a;
+
+  /* Tailwind's own `blue-*` (info banners, the "delivered" state, the chip
+     flash ring, ~40 sites) is re-pointed at the SAME ramp: with Mesh blue as
+     the brand accent, a second, cooler blue beside it would read as a
+     mistake. `sky-*` (3 sites: JSON numbers, two status tags) is left alone —
+     it is a status cyan, not a brand blue. */
+  --color-blue-50: #f0f3fe;
+  --color-blue-100: #e6ecfe;
+  --color-blue-200: #dde5ff;
+  --color-blue-300: #b9c8fc;
+  --color-blue-400: #849ef9;
+  --color-blue-500: #315cf5;
+  --color-blue-600: #2a50d6;
+  --color-blue-700: #2445af;
+  --color-blue-800: #1f3a8a;
+  --color-blue-900: #1b2f63;
+  --color-blue-950: #14224a;
+
+  /* Elevation tuned to paper — ink-tinted, not neutral black. */
+  --shadow-sm: 0 1px 2px color-mix(in srgb, #172632 12%, transparent);
+  --shadow-md: 0 3px 10px color-mix(in srgb, #172632 14%, transparent);
+  --shadow-lg: 0 12px 32px color-mix(in srgb, #172632 20%, transparent);
+}
+
+/* The brand roles that have no Tailwind utility to ride on. Prefixed `--dm-`
+   so they never collide with Tailwind's generated theme variables; the kit's
+   own tokens.css names (`--dm-ink`, `--dm-blue`, `--dm-paper`, `--dm-mist`,
+   `--dm-highlight`, `--dm-muted`, `--dm-radius-control`, `--dm-radius-panel`)
+   are kept verbatim so a snippet from the kit drops in unchanged. */
+:root {
+  /* The kit's tokens.css, verbatim. */
+  --dm-ink: #172632;
+  --dm-blue: #315cf5;
+  --dm-paper: #f5f3ed;
+  --dm-mist: #dde5ff;
+  --dm-highlight: #d5f584;
+  /* The kit's Muted, via zinc-500 — see the ramp note in @theme for why it is
+     one notch darker than the kit's #61717C. */
+  --dm-muted: var(--color-zinc-500);
+  --dm-radius-control: 8px;
+  --dm-radius-panel: 16px;
+
+  /* Aliases the hand-written surfaces (guest, mobile, prose) are written
+     against. The ramp itself lives in @theme above. */
+  --dm-accent: var(--color-accent);
+  --dm-accent-200: var(--color-accent-200);
+  --dm-accent-600: var(--color-accent-600); /* hover */
+  --dm-accent-700: var(--color-accent-700); /* pressed / legible text */
+  --dm-accent-800: var(--color-accent-800);
+
+  --dm-bg: var(--dm-paper);
+  --dm-surface: #ece9e1;
+  --dm-divider: var(--color-divider);
+}
+
+/* Bare `.rounded` is the one radius utility Tailwind v4 hardcodes (0.25rem)
+   instead of reading a theme variable — verified by grepping the built CSS —
+   and it is the class the app puts on most small controls (~200 sites), so it
+   is pinned to the kit's control radius here. */
+@layer utilities {
+  .rounded {
+    border-radius: var(--dm-radius-control);
+  }
+
+  /* `mt-0` appended to a base class string must actually win. Tailwind emits
+     `.mt-0` BEFORE `.mt-4` (offsets 9913 vs 10174 in the built sheet), and the
+     two have equal specificity — so `RETRY_BUTTON_CLASSES + " mt-0"` silently
+     kept its `mt-4` and the button sat 16px below the sibling it was meant to
+     line up with. Re-declaring `.mt-0` last in the layer restores the meaning
+     the call site is relying on. 10 call sites append it this way. */
+  .mt-0 {
+    margin-top: 0;
+  }
+}
+
+/* --- Section labels (issue #771) -------------------------------------------
+   ONE style for every small label that introduces a group or section — the
+   desktop landing ("Waiting on you · N", "Recently edited", "Folders"), the
+   Files pane, palette and menu groups, inspector cards, and the phone's Docs /
+   Inbox / Me / Search groups. Sentence case, no tracking: the source string is
+   what the reader sees. Colour is `--dm-muted` (zinc-500), the darker of the two
+   #776 metadata steps — 4.8:1 or better on every neutral surface down to
+   zinc-200. It sits in `@layer components` and declares TYPOGRAPHY ONLY, so a
+   call site's spacing utilities, and a deliberate tone (`text-blue-800` on
+   Sign-off, `text-amber-700` on a conflict), still win. */
+@layer components {
+  .dm-section-label {
+    font-size: 12px;
+    line-height: 1.4;
+    font-weight: 600;
+    letter-spacing: normal;
+    text-transform: none;
+    color: var(--dm-muted);
+  }
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  /* Native app feel: no rubber-band overscroll on the window itself. */
+  overscroll-behavior: none;
+  /* Paper and ink, so any surface that sets neither still lands on the brand
+     palette rather than on the user-agent white. */
+  background-color: var(--dm-bg);
+  color: var(--dm-ink);
+}
+
+/* --- Interaction states ---------------------------------------------------
+   These rules are UNLAYERED on purpose. Tailwind v4 emits everything inside
+   `@layer utilities`, and unlayered CSS outranks layered CSS no matter the
+   selector specificity — which is the only way a single rule can retire the
+   113 `focus-visible:ring-zinc-400/500` sites and the `focus:outline-none`
+   that precedes each of them, without touching the markup.
+   -------------------------------------------------------------------------- */
+:focus-visible {
+  outline: 2px solid var(--dm-accent);
+  outline-offset: 2px;
+}
+
+/* The app pairs `focus:outline-none` with a zinc box-shadow ring at ~113
+   sites. The outline above already outranks the `outline-none`, so without
+   this the two would STACK into a double halo — a grey ring inside a red one.
+   Blanking the ring variables (which are themselves custom properties, and so
+   obey the same unlayered-beats-layered cascade) retires all of them at once
+   and leaves the blue outline as the single focus mechanism. */
+:focus,
+:focus-visible {
+  --tw-ring-color: transparent;
+  --tw-ring-offset-color: transparent;
+}
+
+/* The two editing surfaces are the exception: CM6's `.cm-content` and the
+   ProseMirror projection are focused for the whole editing session, so a ring
+   around them would be permanent chrome rather than a transient cue. Their
+   focus is already legible from the caret. */
+.cm-content:focus-visible,
+.cm-editor:focus-visible,
+.ProseMirror:focus-visible,
+[contenteditable]:focus-visible {
+  outline: none;
+}
+
+/* Selection is a Mist-weight blue: the kit's "selected backgrounds" field,
+   mixed rather than flat so it still reads over a code block or a table row.
+   18% keeps secondary copy at ~4:1 while selected; 24% dropped it to 3.3. */
+::selection {
+  background: color-mix(in srgb, var(--dm-blue) 18%, transparent);
+}
+
+input,
+textarea,
+.cm-content,
+.ProseMirror {
+  caret-color: var(--dm-accent);
+}
+
+/* Issue #760: a rule on the PM surface is a selectable atom (`hr`, drawn by
+   `.prose-dm hr` as Read's hairline). A selected one needs a visible cue, since
+   the hairline itself has no caret or text to highlight. */
+.ProseMirror hr.ProseMirror-selectednode {
+  outline: 2px solid var(--dm-accent);
+  outline-offset: 4px;
+}
+
+/* #1172 Unit 4: an editable table on the PM surface (Edit). Its wrapper is
+   pm-schema.ts's own DOM, so a wide table scrolls sideways inside it instead
+   of widening the page, as a table island does. A cell selection
+   (prosemirror-tables' `selectedCell` node decoration) is tinted, since a
+   multi-cell selection hides the native one; same tint as ::selection. */
+.ProseMirror .pm-table-wrap {
+  overflow-x: auto;
+}
+/* #1460 U4: an island's rendered body (pm-islands.ts, block-render.ts) is
+   ordinary HTML under Tiptap's `white-space: break-spaces` root, so it is reset
+   to ordinary wrapping, as the deleted CM6 rendered blocks were; and a wide table
+   or long code line scrolls inside it, on a phone too, rather than widening
+   the page. */
+.ProseMirror .pm-island-content {
+  white-space: normal;
+  word-break: normal;
+  overflow-wrap: break-word;
+  overflow-x: auto;
+}
+.ProseMirror .pm-table-wrap :is(td, th).selectedCell {
+  background-color: color-mix(in srgb, var(--dm-blue) 18%, transparent);
+}
+
+/* Issue #466: a source soft wrap on the PM surface (Edit and Suggest). The PM
+   root runs under Tiptap's injected `white-space: break-spaces`, where the
+   "\n" a paragraph keeps as text since #436 is a forced line break — so
+   Suggest broke the line wherever the source wrapped while Read reflowed it.
+   pm-soft-wrap-display.ts wraps each such "\n" in this span (a decoration,
+   never a DOM stamp); `normal` collapses it to an inter-word space. Only the
+   newline is relaxed — the paragraph keeps preserving the space runs PM needs,
+   and the byte stays in the doc, so saving writes it back unchanged. */
+.ProseMirror .dm-pm-softwrap {
+  white-space: normal;
+}
+
+/* #1457: a GFM task item on the PM surface (pm-task-items.ts's node view):
+   `li.dm-task-item` holds a non-editable box with a real checkbox, then the
+   item's content. The box replaces the bullet; the content keeps the item's
+   own paragraph and nested-list spacing. Disabled (Read-only and Suggest) it
+   still shows its state, without the pointer. */
+.ProseMirror li.dm-task-item {
+  list-style: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.ProseMirror li.dm-task-item > .dm-task-box {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  /* One body line tall, so the box sits on the first line of the text. */
+  height: 1.55em;
+  margin-left: -22px;
+  user-select: none;
+}
+.ProseMirror li.dm-task-item > .dm-task-content {
+  flex: 1;
+  min-width: 0;
+}
+.ProseMirror li.dm-task-item > .dm-task-content > p:first-child {
+  margin-top: 0;
+}
+.ProseMirror li.dm-task-item > .dm-task-content > :is(ul, ol) {
+  margin: 4px 0;
+  padding-left: 22px;
+}
+.ProseMirror .dm-task-checkbox {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+.ProseMirror .dm-task-checkbox:disabled {
+  cursor: default;
+  opacity: 0.75;
+}
+.ProseMirror .dm-task-checkbox:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* #1457: a fenced or indented code block inside a list item (pm-schema.ts
+   `listCodeBlock`, a read-only atom). Its `contenteditable="false"` matches
+   Tiptap's `.ProseMirror [contenteditable="false"] { white-space: normal }`,
+   which outranks `.ProseMirror pre` and ran its lines together; a code block
+   keeps its lines and scrolls sideways (`.prose-dm pre`), in every mode. */
+.ProseMirror pre[data-list-code] {
+  white-space: pre;
+}
+
+/* --- Read on the PM surface (#1460 U4) --------------------------------------
+   Read is a mode of the one ProseMirror editor; pm-islands.ts puts
+   `data-dm-reading` on its root while it is in View. These rules give Read the
+   look of the deleted CodeMirror rendered surface, which drew each top-level
+   block as its own `display: flow-root` widget with the blank source line
+   between blocks as an empty editor line. So in Read:
+   - the root is a flex column: sibling margins add up instead of collapsing,
+     as they did inside separate widgets, and the row gap stands in for the
+     blank line between blocks. `width: 100%` keeps a block whose inline
+     margins are `auto` (the wide canvas below) at its full measure, since a
+     flex item with auto margins does not stretch;
+   - a tight list (no `data-md-spread` / `data-md-item-spread` /
+     `data-md-item-loose` on any item, pm-schema.ts) draws its items'
+     paragraphs without paragraph margins, as a markdown renderer draws a
+     tight list's items as bare text. `data-md-item-loose` is mdast's any-gap
+     item spread, so an item mixing a blank and a tight gap draws the list
+     loose, as the renderer does (#1476);
+   - a task item keeps its bullet, with the box inline before its text;
+   - an inline HTML token is hidden (the rendered surface skipped raw HTML),
+     never shown as the tag chip Edit and Suggest draw;
+   - a top-level code block keeps its lines and scrolls sideways, at the wide
+     canvas's full width (it was an island there). */
+.ProseMirror[data-dm-reading] {
+  --dm-read-block-gap: 18px;
+  display: flex;
+  flex-direction: column;
+  row-gap: var(--dm-read-block-gap);
+  /* The rendered surface's editor content box padding. */
+  padding-block: 4px;
+}
+.ProseMirror[data-dm-reading] > * {
+  width: 100%;
+}
+/* A flex item is its own formatting context, so a list's or quote's first and
+   last descendants no longer collapse their margins into its own, as they did
+   inside a widget. Their margins never exceed the container's (14px list,
+   18px quote, against 8px items and 14px paragraphs and code), so dropping
+   them along the first- and last-child chains gives the collapsed result. */
+/* A heading or rule keeps its own top margin (it is larger than the list's or
+   quote's, so dropping it would glue it to the bullet or quote bar). */
+.ProseMirror[data-dm-reading] > :is(ul, ol, blockquote) > :first-child:not(h1, h2, h3, h4, h5, h6, hr),
+.ProseMirror[data-dm-reading]
+  > :is(ul, ol, blockquote)
+  > :first-child
+  > :first-child:not(h1, h2, h3, h4, h5, h6, hr),
+.ProseMirror[data-dm-reading]
+  > :is(ul, ol, blockquote)
+  > :first-child
+  > :first-child
+  > :first-child:not(h1, h2, h3, h4, h5, h6, hr),
+.ProseMirror[data-dm-reading]
+  > :is(ul, ol, blockquote)
+  > :first-child
+  > :first-child
+  > :first-child
+  > :first-child:not(h1, h2, h3, h4, h5, h6, hr) {
+  margin-top: 0;
+}
+.ProseMirror[data-dm-reading] > :is(ul, ol, blockquote) > :last-child,
+.ProseMirror[data-dm-reading] > :is(ul, ol, blockquote) > :last-child > :last-child,
+.ProseMirror[data-dm-reading] > :is(ul, ol, blockquote) > :last-child > :last-child > :last-child,
+.ProseMirror[data-dm-reading]
+  > :is(ul, ol, blockquote)
+  > :last-child
+  > :last-child
+  > :last-child
+  > :last-child {
+  margin-bottom: 0;
+}
+/* The one larger margin that chain drops: a quote ending a list's last item. */
+.ProseMirror[data-dm-reading] > :is(ul, ol):has(> li:last-child > blockquote:last-child) {
+  margin-bottom: 18px;
+}
+/* The new code a code suggestion would write sits just under the struck block
+   (its own -6px top margin, collapsed with the block's 14px on Edit). */
+.ProseMirror[data-dm-reading] > .dm-suggest-code-ins {
+  margin-top: calc(-6px - var(--dm-read-block-gap));
+}
+.ProseMirror[data-dm-reading]
+  :is(ul, ol):not(:has(> li[data-md-spread], > li[data-md-item-spread], > li[data-md-item-loose]))
+  > li
+  > p,
+.ProseMirror[data-dm-reading]
+  :is(ul, ol):not(:has(> li[data-md-spread], > li[data-md-item-spread], > li[data-md-item-loose]))
+  > li
+  > .dm-task-content
+  > p {
+  margin: 0;
+  line-height: inherit;
+}
+.ProseMirror[data-dm-reading] li.dm-task-item {
+  display: list-item;
+  list-style: inherit;
+}
+.ProseMirror[data-dm-reading] li.dm-task-item > .dm-task-box {
+  display: inline-flex;
+  height: auto;
+  margin: 0 4px 0 0;
+  vertical-align: -1px;
+}
+.ProseMirror[data-dm-reading] li.dm-task-item > .dm-task-box .dm-task-checkbox {
+  width: 13px;
+  height: 13px;
+}
+.ProseMirror[data-dm-reading] li.dm-task-item > .dm-task-content,
+.ProseMirror[data-dm-reading] li.dm-task-item > .dm-task-content > p:first-child {
+  display: inline;
+}
+.ProseMirror[data-dm-reading] .dm-html-inline {
+  display: none;
+}
+.ProseMirror[data-dm-reading] pre.dm-code-block {
+  white-space: pre;
+}
+/* The new code a code suggestion would write is as wide as the code it
+   replaces. `div` outweighs the wide canvas's measure rule further down. */
+[data-dm-wide-canvas] .ProseMirror[data-dm-reading] > pre.dm-code-block,
+[data-dm-wide-canvas] .ProseMirror[data-dm-reading] > div.dm-suggest-code-ins {
+  max-width: none;
+  margin-inline: 0;
+}
+
+/* --- Blue surfaces ---------------------------------------------------------
+   The two places the brand spends Mesh blue as a FIELD rather than as a line:
+   the primary action, and the selected option of a segmented control.
+   Everything else in the app stays ink on paper — the kit's direction is
+   "paper and ink for most of the interface, with blue for emphasis", and a
+   dense review tool with blue scattered through it would have no emphasis
+   left to give.
+
+   These carry only color, so a call site keeps its own sizing and layout
+   utilities and drops just `bg-zinc-900 text-white hover:bg-zinc-*`.
+   -------------------------------------------------------------------------- */
+.dm-btn-primary {
+  background-color: var(--dm-accent);
+  /* White on Mesh blue (5.3:1), as the kit's reversed logo is. */
+  color: #fff;
+  /* Semibold, not the previous system's 800: the wordmark is bold, and a
+     button heavier than the wordmark beside it shouts. */
+  font-weight: 600;
+  /* The primary carries color, not a border — but the secondary it sits beside
+     is `border border-zinc-300`, so without this the pair differ by 2px in
+     both axes and read as two different sizes of button (CommentComposer's
+     Comment/Cancel row is the clearest case). A transparent border buys the
+     same box without adding a visible edge. */
+  border: 1px solid transparent;
+}
+.dm-btn-primary:hover:not(:disabled) {
+  background-color: var(--dm-accent-600);
+}
+.dm-btn-primary:active:not(:disabled) {
+  background-color: var(--dm-accent-700);
+}
+.dm-btn-primary:disabled {
+  opacity: 0.45;
+}
+
+.dm-seg-active {
+  background-color: var(--dm-accent);
+  color: #fff;
+}
+
+/* Quiet, native-feeling scrollbars on the scroll panes (opt-in via .dm-scroll). */
+.dm-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-zinc-300) transparent;
+}
+.dm-scroll::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+.dm-scroll::-webkit-scrollbar-thumb {
+  background-color: var(--color-zinc-300);
+  background-clip: content-box;
+  border: 2px solid transparent;
+  /* A pill: a scrollbar thumb is the browser's own furniture, not a component
+     corner. */
+  border-radius: 9999px;
+}
+.dm-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: var(--color-zinc-400);
+}
+
+/* P1-3: inline tracked-changes rendering for type:"suggestion" markers
+   (pm-suggestion-decor.ts on the PM surface, pm/suggestion-spans.ts inside an
+   island's rendered HTML). Display-only — these classes never appear on
+   anything but a decoration; the document bytes are untouched. */
+.dm-suggest-del {
+  text-decoration: line-through;
+  text-decoration-color: #dc2626;
+  background: rgba(220, 38, 38, 0.08);
+  color: inherit;
+  cursor: pointer;
+}
+.dm-suggest-ins {
+  text-decoration: none;
+  background: rgba(22, 163, 74, 0.12);
+  color: #15803d;
+  cursor: pointer;
+}
+/* #1172 Unit 6: a whole row a suggestion would add to a table, drawn as a
+   display-only <tr> (pm/suggestion-spans.ts in islands, a widget in an
+   editable table, pm-suggestion-decor.ts). The row takes the insertion tint and
+   a matching left rule, so it reads as one added row rather than as cells. */
+tr.dm-suggest-added-row > td {
+  background: rgba(22, 163, 74, 0.12);
+}
+tr.dm-suggest-added-row > td:first-child {
+  box-shadow: inset 3px 0 0 #15803d;
+}
+tr.dm-suggest-added-row ins.dm-suggest-ins {
+  background: transparent;
+}
+/* #1458: the new code a whole-block code suggestion would write, drawn after
+   the struck code block (pm-suggestion-decor.ts): monospace, whitespace kept. */
+.dm-suggest-code-ins {
+  margin: -6px 0 14px;
+  white-space: pre;
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.88em;
+  border-radius: var(--dm-radius-control);
+}
+.dm-suggest-code-ins ins.dm-suggest-ins {
+  display: block;
+  padding: 12px 14px;
+}
+/* Issue #231: a struck IMAGE. `line-through` draws nothing over a picture,
+   so an <img> inside a deletion — an island's rendered HTML wraps the element
+   in the <del> (pm/suggestion-spans.ts); the PM surface wraps the image
+   NodeView in a <del class="dm-suggest-del"> decoration
+   (pm-suggestion-decor.ts) — is dimmed and outlined in the deletion colour
+   instead. (A srcless <img> showing its alt gets the same treatment; the PM
+   NodeView renders a span placeholder instead and keeps only the base
+   tint.) */
+.dm-suggest-del img {
+  opacity: 0.55;
+  outline: 2px solid rgba(220, 38, 38, 0.6);
+  outline-offset: -2px;
+}
+
+/* Phase 2b: not-yet-submitted "type-over Suggesting" edits (suggestIns/
+   suggestDel PM marks, pm-suggest-marks.ts). A dashed-underline/dashed-border
+   modifier layered on top of the base colors above, distinguishing a pending
+   in-doc edit from an already-committed marker rendered via decoration. */
+ins.dm-suggest-pending {
+  text-decoration: underline dashed;
+  text-underline-offset: 2px;
+}
+del.dm-suggest-pending {
+  border-bottom: 1px dashed rgba(220, 38, 38, 0.55);
+}
+
+/* Section deep-link: transient highlight applied to a resolved heading
+   element by document-view.tsx's revealSection. The class is added, then
+   removed via a 1200ms-timeout ref (mirroring the WEB-011 chip-flash
+   convention) — the cue is never color-only, pairing an outline with a
+   background tint so it still reads for users who can't distinguish the
+   tint alone. */
+/* This is where the kit's Highlight is spent: "sparse editorial emphasis,
+   paired with ink" — a landing cue is exactly that, and it is transient. The
+   outline is INK rather than blue because the blue outline is the focus ring,
+   and a landing cue that looks like keyboard focus would be read as "you are
+   here to type". Ink on Highlight is 12.7:1. */
+.dm-section-highlight {
+  outline: 2px solid var(--dm-ink);
+  outline-offset: 4px;
+  background-color: var(--dm-highlight);
+  border-radius: 4px;
+}
+
+/* #406 Phase 2: the FOCUSED thread's anchor span — the board's `.anchor.lit`.
+   Applied by editor/pm/focused-anchor-dom.ts (a <mark> inside an island's
+   rendered HTML) and by editor/pm/pm-focused-anchor.ts (an inline decoration
+   on the PM surface).
+
+   Deliberately NOT the section highlight above, and deliberately not
+   `--dm-highlight`. The two cues mean different things and must not be
+   confusable: the section landing cue is a 1200ms FLASH that says "here is the
+   place you asked for", so it is loud (ink outline) and gone. This one PERSISTS
+   for as long as a thread is focused, and sits under prose the reader is
+   actively reading — an ink outline held on screen reads as a focus ring, and
+   the lime Highlight held on screen shouts over the words it is supposed to be
+   pointing at. The warm tint is quiet enough to live there.
+
+   The box-shadow is the same color as the background, not a border: it pads the
+   lit span out past the glyph box on all four sides WITHOUT taking layout
+   space, so lighting a phrase mid-sentence never reflows the line it is in. */
+.dm-anchor-focused {
+  background-color: #fdf0b8;
+  box-shadow: 0 0 0 2px #fdf0b8;
+  border-radius: 3px;
+  /* `<mark>` carries a UA color/background; the rendered-DOM painter emits one,
+     so both painters have to land on the same surface. */
+  color: inherit;
+}
+
+/* GFM tables in the markdown render surface (WEB-013). The renderer emits
+   semantic <table>/<thead>/<th>/<td> (remark-gfm), but with no typography
+   plugin those cells have no borders and read as an ambiguous run of text.
+   Scope every rule under .prose-dm so only the render surface is affected —
+   no bare element selectors, so non-table prose is untouched. */
+.prose-dm table {
+  border-collapse: collapse; /* single-line shared borders between cells */
+  margin: 0.75rem 0;
+  border: 1px solid var(--color-zinc-200); /* outer border */
+}
+.prose-dm th,
+.prose-dm td {
+  border: 1px solid var(--color-zinc-200); /* cell borders */
+  padding: 0.375rem 0.75rem; /* keep text off the borders */
+  text-align: left;
+}
+/* The header is not a filled band but a tracked micro-cap over a hairline —
+   the rule does the separating, quietly. */
+.prose-dm th {
+  background-color: transparent;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dm-muted);
+  font-weight: 600;
+  border-bottom: 1px solid var(--dm-divider);
+  /* Uppercase + 0.08em tracking widens a header enough that a narrow column
+     on a phone wraps it one letter per line ("O/W/N/E/R"). A column header is
+     a label and must not break; the table already has its own scroll
+     container on every surface (.dm-guest-doc .prose-dm table, and on the PM
+     surface .pm-table-wrap and .pm-island-content), so an over-wide header
+     scrolls there instead of stacking or widening the page. */
+  white-space: nowrap;
+}
+
+/* Issue #1276: inline code inside a table cell may break anywhere. An
+   unbroken path such as `infra/terraform/modules/ses-sender/.terraform.lock.hcl`
+   otherwise sets its column's min-content width on its own, and a desktop
+   table of ordinary prose cells could not shrink to the pane. Scoped to the
+   desktop document card; the phone reader keeps its own table rules. */
+[data-doc-prose-area] .prose-dm td code {
+  overflow-wrap: anywhere;
+}
+
+/* Issue #1276: the wide canvas. A document holding a table widens its card
+   toward the pane (document-view.tsx, wide-canvas.ts); every block except
+   tables and code keeps the default card's reading measure (42rem, its
+   content width), centred, so paragraphs never run to the wider card's edge.
+   Covers the two surfaces that draw a markdown body inside the card: the PM
+   surface (View, Suggest and Edit; code is an island there, and a table is an
+   island or, in Edit, a `.pm-table-wrap`), and ProseMarkdown (history preview,
+   View latest). Code view is raw source and keeps the full width. Top-level
+   prose blocks carry no horizontal margin of their own, so
+   `margin-inline: auto` changes nothing but the centring. */
+[data-dm-wide-canvas]
+  .ProseMirror
+  > :not(
+    .pm-island[data-kind="Table"],
+    .pm-table-wrap,
+    .pm-island[data-kind="FencedCode"],
+    .pm-island[data-kind="CodeBlock"]
+  ),
+[data-dm-wide-canvas] [data-dm-render-root] > :not(table, pre) {
+  max-width: 42rem;
+  margin-inline: auto;
+}
+
+/* LAYOUT-006: Markdown typography for the .prose-dm render surface.
+   All rules are .prose-dm-scoped, CSS-only, and must not leak to app chrome.
+   Translated from context/prototype/index.html — using rgb()/px literals,
+   NOT var(--...) custom properties. Do NOT add bare element selectors. */
+
+/* Bug a6550f03619f (focus-group complaint #3): body prose must be the app's
+   proportional sans, not monospace. The reading pane renders inside CM6's
+   contentDOM, whose default font is monospace, and nothing here overrode it
+   for prose — only code/pre ever set a font-family — so paragraphs inherited
+   the code font and the pane "read like a terminal". Setting the stack on the
+   .prose-dm root reaches every render surface that uses the class (block
+   widgets, history preview, "view latest", and the PM Editing/Suggesting
+   surface — pm-editor.tsx sets it via editorProps.attributes) while the more
+   specific .prose-dm code / .prose-dm pre mono rules below still win for code.
+   Literal stack (matches the @theme --font-sans), per this section's
+   no-var() convention. */
+.prose-dm {
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "Segoe UI", system-ui,
+    sans-serif;
+}
+
+/* Headings */
+.prose-dm h1 {
+  font-size: 30px;
+  line-height: 1.2;
+  letter-spacing: -0.6px;
+  font-weight: 700;
+  margin: 0 0 4px;
+}
+.prose-dm h2 {
+  font-size: 19px;
+  line-height: 1.3;
+  letter-spacing: -0.2px;
+  font-weight: 600;
+  margin: 30px 0 0;
+}
+.prose-dm h3 {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 24px 0 0;
+}
+.prose-dm h4 {
+  font-size: 14px;
+  font-weight: 600;
+  margin: 20px 0 0;
+}
+.prose-dm h5 {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 18px 0 0;
+}
+.prose-dm h6 {
+  font-size: 12px;
+  font-weight: 600;
+  margin: 16px 0 0;
+}
+
+/* Paragraph */
+.prose-dm p {
+  font-size: 15px;
+  line-height: 1.64;
+  margin: 14px 0;
+}
+
+/* Lists — markers + indentation; nesting indents further */
+.prose-dm ul,
+.prose-dm ol {
+  margin: 14px 0;
+  padding-left: 26px;
+}
+.prose-dm ul {
+  list-style: disc;
+}
+.prose-dm ol {
+  list-style: decimal;
+}
+.prose-dm li {
+  font-size: 15px;
+  line-height: 1.55;
+  margin: 8px 0;
+}
+/* Nested lists indent further; capped so 6 levels do not run off the pane */
+.prose-dm li > ul,
+.prose-dm li > ol {
+  margin: 4px 0;
+  padding-left: 22px;
+}
+
+/* Blockquote */
+.prose-dm blockquote {
+  margin: 18px 0;
+  padding-left: 16px;
+  border-left: 3px solid var(--dm-accent);
+  font-style: italic;
+  line-height: 1.52;
+  color: var(--dm-muted);
+}
+
+/* Inline code */
+.prose-dm code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.88em;
+  background-color: var(--dm-surface);
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+
+/* #1456: an inline HTML token in Edit/Suggest (pm-schema.ts HtmlInline),
+   shown as the tag itself, muted, never run as markup. */
+.prose-dm .dm-html-inline {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.82em;
+  color: var(--dm-muted);
+  background-color: var(--dm-surface);
+  padding: 0 3px;
+  border-radius: 3px;
+  white-space: pre;
+}
+
+/* Block code */
+.prose-dm pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.88em;
+  background-color: var(--dm-surface);
+  padding: 12px 14px;
+  border-radius: var(--dm-radius-control);
+  overflow-x: auto;
+  margin: 14px 0;
+}
+/* Prevent double background when inline-code style is inside a pre block */
+.prose-dm pre code {
+  background-color: transparent;
+  padding: 0;
+}
+
+/* Horizontal rule */
+/* A hairline of ink, like every other rule in the brand. */
+.prose-dm hr {
+  border: 0;
+  height: 1px;
+  background: var(--dm-divider);
+  margin: 24px 0;
+}
+
+/* Images (issue #73). The desktop `.prose-dm` scope was the one missing an
+   image rule — the guest, mobile-reader and help scopes already carry theirs —
+   so a wide screenshot overflowed the reading column and pushed the whole card
+   sideways. Applies to both rendering surfaces: ProseMarkdown's DmImage and
+   the PM surface, whose host element also carries `.prose-dm`. */
+.prose-dm img {
+  max-width: 100%;
+  height: auto;
+}
+
+/* Alt-text stand-in for an image that is loading, failed, or has no fetcher in
+   scope. Inline (a markdown image lives inside a paragraph) and deliberately
+   quiet — it is a note about a missing picture, not an error banner. */
+.prose-dm .dm-asset-placeholder {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 6px;
+  border: 1px dashed var(--dm-divider);
+  border-radius: 4px;
+  color: var(--dm-ink);
+  opacity: 0.65;
+  font-size: 0.9em;
+}
+.prose-dm .dm-asset-placeholder .dm-asset-filename {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85em;
+  opacity: 0.8;
+}
+
+/* Issue #170: the `image` NodeView's wrapper in Editing/Suggesting. It only
+   has to keep the atom inline and inside the column — its child is either the
+   `<img>` or the `.dm-asset-placeholder` above, both already styled by the
+   rules just above, so the PM surface and the Viewing surface show the same
+   picture and the same stand-in. */
+.prose-dm .dm-pm-image {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: baseline;
+}
+
+/* Emphasis */
+.prose-dm strong {
+  font-weight: 700;
+}
+.prose-dm em {
+  font-style: italic;
+}
+
+/* LINK-NAV: links (internal doc navigation + external) must read as clickable.
+   Without this the DmLink anchors inherit body text and look like plain prose,
+   hiding that clicking them navigates elsewhere.
+   accent-700, NOT bare Mesh blue: #315cf5 on paper is 4.8:1, fine for chrome
+   and large type but borderline for body copy, and a link inside a paragraph
+   is body copy. Underline carries the affordance; the deep step (7.1:1) carries
+   the legibility. */
+.prose-dm a {
+  color: var(--dm-accent-700);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.prose-dm a:hover {
+  color: var(--dm-accent-800);
+  text-decoration-thickness: 2px;
+}
+/* Issue #883: an autodetected reference on the Edit/Suggest (ProseMirror)
+   surface — a display-only decoration span, never an <a>, styled like one. */
+.prose-dm .dm-autolink {
+  color: var(--dm-accent-700);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.prose-dm .dm-autolink:hover {
+  color: var(--dm-accent-800);
+  text-decoration-thickness: 2px;
+}
+/* Outbound indicator on external links — distinguishes a link that leaves the
+   app (new browser tab / mail client) from internal in-app navigation.
+   display:inline-block keeps the anchor underline from crossing the glyph. */
+.prose-dm a .dm-external-icon {
+  display: inline-block;
+  margin-left: 2px;
+  font-size: 0.78em;
+  vertical-align: baseline;
+}
+
+/* ---------------------------------------------------------------------------
+   .prose-comment — compact markdown typography for COMMENT BODIES.
+
+   Rendered by ui/comment-markdown.tsx into annotation chips, the mobile thread
+   sheet, and the guest comment list. Those hosts are text-sm/text-xs chips, so
+   this scope inherits font-size from its container rather than setting one, and
+   keeps every margin tight — a comment must not out-shout the document.
+
+   Self-contained and independent of .prose-dm: do NOT merge the two. The
+   document prose scope has different (much larger) type scale and lives on a
+   surface with no width constraint.
+
+   `white-space: normal` below is LOAD-BEARING, not a default restated. A host
+   (.dm-guest-comment-text) still sets pre-wrap from
+   the era when their contents were a raw text node; inherited into parsed
+   markdown it turns every soft wrap in the SOURCE into a hard line break on
+   screen, so an agent comment wrapped at 80 columns renders as a ragged column
+   instead of reflowing. Fenced code is unaffected — the UA's own rule for pre
+   beats an inherited value, and .prose-comment pre code restates it below.
+   ------------------------------------------------------------------------- */
+.prose-comment {
+  font-family:
+    -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", "Segoe UI", system-ui,
+    sans-serif;
+  font-size: inherit;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+/* First/last child never adds outer margin — the host controls the gap. */
+.prose-comment > :first-child {
+  margin-top: 0;
+}
+.prose-comment > :last-child {
+  margin-bottom: 0;
+}
+.prose-comment p {
+  margin: 0 0 6px;
+}
+.prose-comment h1,
+.prose-comment h2,
+.prose-comment h3,
+.prose-comment h4,
+.prose-comment h5,
+.prose-comment h6 {
+  font-size: 1em;
+  font-weight: 600;
+  line-height: 1.3;
+  margin: 8px 0 4px;
+}
+.prose-comment strong {
+  font-weight: 600;
+}
+.prose-comment em {
+  font-style: italic;
+}
+.prose-comment del {
+  text-decoration: line-through;
+}
+/* Lists: modest indent — a nested list in a narrow chip must not run off. */
+.prose-comment ul,
+.prose-comment ol {
+  margin: 0 0 6px;
+  padding-left: 18px;
+}
+.prose-comment ul {
+  list-style: disc;
+}
+.prose-comment ol {
+  list-style: decimal;
+}
+.prose-comment li {
+  margin: 2px 0;
+}
+.prose-comment li > ul,
+.prose-comment li > ol {
+  margin: 2px 0;
+}
+/* Task lists (GFM) — checkbox inline, no bullet. */
+.prose-comment li:has(> input[type="checkbox"]) {
+  list-style: none;
+  margin-left: -14px;
+}
+.prose-comment input[type="checkbox"] {
+  margin-right: 4px;
+  vertical-align: middle;
+}
+/* Inline code. */
+.prose-comment code {
+  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 0.9em;
+  background: var(--dm-surface);
+  border-radius: 3px;
+  padding: 1px 4px;
+}
+/* Fenced code: capped height + its own scroll container, so a long block
+   scrolls INSIDE the chip instead of stretching it. */
+.prose-comment pre {
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  background: var(--dm-surface);
+  border: 1px solid var(--color-zinc-200);
+  border-radius: 4px;
+  max-height: 16rem;
+  overflow-x: auto;
+  overflow-y: auto;
+}
+.prose-comment pre code {
+  display: block;
+  background: none;
+  border-radius: 0;
+  padding: 0;
+  white-space: pre;
+}
+/* Blockquote: subtle rule, no background — it sits inside an already-tinted card. */
+.prose-comment blockquote {
+  margin: 0 0 6px;
+  padding-left: 8px;
+  border-left: 2px solid var(--color-zinc-200);
+  color: var(--dm-muted);
+}
+/* Tables scroll horizontally rather than widening the chip. */
+.prose-comment table {
+  display: block;
+  width: max-content;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  margin: 0 0 6px;
+  font-size: 0.95em;
+}
+.prose-comment th,
+.prose-comment td {
+  border: 1px solid var(--color-zinc-200);
+  padding: 2px 6px;
+  text-align: left;
+}
+.prose-comment th {
+  font-weight: 600;
+  background: var(--dm-bg);
+}
+.prose-comment hr {
+  border: 0;
+  border-top: 1px solid var(--color-zinc-200);
+  margin: 8px 0;
+}
+.prose-comment img {
+  max-width: 100%;
+  height: auto;
+}
+/* Inline @-mention pill (comment-mentions D7): a "@Name" run matching one of
+   the thread's structured mention refs, wrapped by ui/comment-markdown.tsx.
+   Display hint only — same tint family as the assignee badge, sized to sit
+   inside running comment text without out-shouting it. */
+.prose-comment .dm-mention-pill {
+  background: var(--dm-mist);
+  color: var(--dm-accent-700);
+  border-radius: 4px;
+  padding: 0 3px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+/* An unrouted mention (issue #438): a name-only ref that reaches nobody — no
+   email, no Inbox entry. It must not wear the delivered pill's accent tint, so
+   it reads as plain grey text with a dashed underline; the title/description
+   say why ("Not delivered — not linked to an account"). */
+.prose-comment .dm-mention-pill-unrouted {
+  background: transparent;
+  color: var(--color-zinc-500);
+  font-weight: 400;
+  text-decoration: underline dashed;
+  text-decoration-color: var(--color-zinc-400);
+  text-underline-offset: 2px;
+  cursor: help;
+}
+.prose-comment a {
+  color: var(--dm-accent-700);
+  text-decoration: underline;
+}
+.prose-comment a:hover {
+  color: var(--dm-accent-800);
+}
+.prose-comment a .dm-external-icon {
+  display: inline-block;
+  margin-left: 2px;
+  font-size: 0.78em;
+  vertical-align: baseline;
+}
+
+/* ---------------------------------------------------------------------------
+   GUEST SURFACE (STORY-005/006/007) — MOBILE FIRST.
+   Every rule here is written for a phone: a single column, comments stacked
+   after the document, no hover-only affordance. The one desktop media query
+   (min-width: 900px) is a pure enhancement over the same DOM: it lays the
+   comments out as a sticky right-hand pane beside the document, mirroring the
+   full app's comment pane.
+   Scoped under .dm-guest so none of it can leak into the account app.
+   --------------------------------------------------------------------------- */
+
+.dm-guest {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--dm-bg);
+  color: var(--dm-ink);
+  /* NO `overflow-x: hidden` here, deliberately. It would (a) make this element
+     a scroll container — which silently breaks `position: sticky` on the
+     banner, because sticky resolves against the nearest scrollport — and (b)
+     hide a real horizontal-overflow bug instead of fixing it. The page stays
+     narrow because the CONTENT rules below keep it narrow (wrapping, and
+     per-element scroll containers for `pre`/tables), and guest-mobile.spec.ts
+     asserts that at 375px. */
+}
+
+/* Sticky, and non-occluding: it participates in flow, so the content region
+   starts below it rather than underneath it. */
+.dm-guest-banner {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  padding: 10px 16px;
+  background-color: var(--dm-surface);
+  /* The nav rule: a hairline of ink. */
+  border-bottom: 1px solid var(--dm-divider);
+}
+.dm-guest-banner-title {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+  margin: 0;
+  /* #447: beside the nowrap Sign off jump, a long unbroken title (a
+     file-stem fallback like quarterly_supplier_capacity_risk_register) must
+     shrink and wrap, not push the page wider than the phone. */
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+/* Issue #447 item 6: the jump to the sign-off section, at the end of the
+   title row so the banner gains no line of its own. Keeps the 44px touch
+   target; the negative block margin lets it sit into the banner's padding
+   rather than push the row taller. Doubled class: `.dm-guest-btn` is
+   declared later in this file and would otherwise win the padding/size. */
+.dm-guest-btn.dm-guest-banner-jump {
+  margin: -6px 0 -6px auto;
+  flex-shrink: 0;
+  padding: 6px 12px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.dm-guest-banner-sub {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--dm-muted);
+  margin: 2px 0 0;
+}
+/* Issue #212 D2/D3: "v4 · approved v3 · edited since · This link expires …" —
+   a record line, set like the comments caption so it reads as a fact, not a
+   second sentence of chrome. */
+.dm-guest-banner-facts {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--dm-muted);
+  margin: 4px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* #741 D10 (#1320 U10): the update notice — one wrapping row in the sticky
+   banner, the button beside the sentence on desktop and under it on a phone. */
+.dm-guest-banner-update {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 6px;
+}
+.dm-guest-banner-update .dm-guest-banner-facts {
+  margin: 0;
+  color: var(--dm-ink);
+}
+.dm-guest-banner-update .dm-guest-btn.dm-guest-banner-jump {
+  margin: 0;
+}
+
+/* Issue #1487: on a phone the stacked banner was about 390px of an 844px
+   screen and stayed pinned. While the guest is scrolled (guest-app.tsx sets
+   data-compact) it folds to the title row: the logo, the title on one line and
+   the Sign off jump. Child combinators on purpose — the update notice's
+   sentence is a .dm-guest-banner-facts too, one level down, and it must stay
+   on screen wherever the guest has scrolled to. At 900px and wider nothing
+   folds.
+   The fold must not change the page's flow height, or Chromium's scroll
+   anchoring takes the shrink off the scroll position (a slow scroll snapped
+   back to the top; near the top the banner flipped every frame). So the
+   folded banner is fixed, out of flow, at the same top-of-viewport place the
+   stuck sticky banner held, and .dm-guest-banner-spacer keeps the unfolded
+   height in flow; guest-app.tsx sizes it in the commit that folds. The spacer
+   is never a scroll-anchoring candidate: it leaves flow on the unfold. */
+.dm-guest-banner-spacer {
+  display: none;
+}
+@media (max-width: 899.98px) {
+  .dm-guest-banner[data-compact="true"] {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+  }
+  .dm-guest-banner-spacer {
+    display: block;
+    flex: none;
+    overflow-anchor: none;
+  }
+  .dm-guest-banner[data-compact="true"] > .dm-guest-banner-sub,
+  .dm-guest-banner[data-compact="true"] > .dm-guest-banner-facts {
+    display: none;
+  }
+  .dm-guest-banner[data-compact="true"] .dm-guest-banner-title {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+.dm-guest-main {
+  flex: 1 1 auto;
+  width: 100%;
+  /* A readable measure on desktop; edge-to-edge (with padding) on a phone. */
+  max-width: 46rem;
+  margin: 0 auto;
+  padding: 12px 16px 96px;
+  box-sizing: border-box;
+}
+
+.dm-guest-note {
+  font-size: 15px;
+  color: var(--dm-muted);
+  margin: 24px 0;
+}
+
+/* --- Document region ------------------------------------------------------ */
+
+.dm-guest-doc {
+  /* Long unbroken tokens (URLs, hashes) must wrap rather than widen the page. */
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+/* `pre` already carries overflow-x:auto from the .prose-dm block above; tables
+   do not, and a wide GFM table is the classic source of body-level horizontal
+   scroll. Give each table its own scroll container instead. */
+.dm-guest-doc .prose-dm table {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+/* #1488: a cell must not inherit the region's overflow-wrap:anywhere. It let
+   a column's min-content shrink to one letter, so a phone table "fit" by
+   breaking "Housing mold T-6100-A" into "Housin / g mold / T- / 6100- / A".
+   Cells wrap between words; a part-number cell (data-dm-nowrap, set by
+   mobile/reader/table-scroll-hint.ts) stays on one line and the table
+   scrolls inside itself with the reader's edge fade instead. */
+.dm-guest-doc .prose-dm :is(td, th) {
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.dm-guest-doc .prose-dm img {
+  max-width: 100%;
+  height: auto;
+}
+
+/* --- Comments ------------------------------------------------------------- */
+
+.dm-guest-comments {
+  margin-top: 28px;
+  /* Document-to-comments is a major boundary — a hairline of ink. */
+  border-top: 1px solid var(--dm-divider);
+  padding-top: 16px;
+}
+/* Section labels share `.dm-section-label` (issue #771) — this rule keeps
+   only the spacing. */
+.dm-guest-comments-title {
+  margin: 0 0 8px;
+}
+.dm-guest-comment-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.dm-guest-comment {
+  border: 1px solid var(--color-zinc-200);
+  border-radius: var(--dm-radius-control);
+  padding: 10px 12px;
+  margin-bottom: 8px;
+}
+/* Issue #736: the comment a receipt email's link landed on. */
+.dm-guest-comment[data-dm-target="true"] {
+  border-color: var(--color-zinc-500);
+  box-shadow: 0 0 0 2px var(--color-zinc-200);
+  outline: none;
+}
+.dm-guest-comment-author {
+  font-size: 12px;
+  color: var(--dm-muted);
+}
+.dm-guest-comment-text {
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 4px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+/* Issue #437: what a non-comment card IS — "Question · for Raj". */
+.dm-guest-comment-kind {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--dm-accent-700);
+  margin: 0 0 4px;
+}
+/* Issue #1184: a resolved thread reads as settled, not live. */
+.dm-guest-comment-kind-resolved,
+.dm-guest-comment[data-dm-resolved="true"] .dm-guest-comment-text {
+  color: var(--dm-muted);
+}
+.dm-guest-question-choices {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 6px 0 0;
+  padding-left: 20px;
+  list-style: disc;
+}
+.dm-guest-comment-anchor {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--dm-muted);
+  border-left: 3px solid var(--color-zinc-200);
+  margin: 0 0 6px;
+  padding: 2px 0 2px 8px;
+  overflow-wrap: anywhere;
+}
+/* Issue #212 D4: Edit / Withdraw on the guest's own comment. Real buttons,
+   44px tall, in flow under the text — never a hover reveal. */
+.dm-guest-comment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+.dm-guest-btn-small {
+  padding: 8px 12px;
+  font-size: 13px;
+}
+.dm-guest-label-optional {
+  font-weight: 400;
+  color: var(--dm-muted);
+}
+.dm-guest-reply-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 6px 0 0 12px;
+  border-top: 1px solid var(--dm-surface);
+}
+.dm-guest-reply {
+  margin-top: 6px;
+}
+
+/* --- Sign-off (ADR-008 Amendment 2026-09-06) ------------------------------ */
+
+.dm-guest-signoff {
+  margin-top: 28px;
+  /* Issue #447 item 6: the banner's jump lands here; keep the heading clear
+     of the sticky banner. A fallback — the jump sets the measured height. */
+  scroll-margin-top: 160px;
+  border-top: 1px solid var(--dm-divider);
+  padding-top: 16px;
+}
+
+/* Issue #279 D7: the record of a decision made in THIS session. Set off from
+   the form below it so it reads as a receipt, not as another prompt. */
+.dm-guest-signoff-record {
+  margin-bottom: 14px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--dm-divider);
+  background: var(--dm-surface-sunken, transparent);
+  border-radius: 4px;
+}
+
+.dm-guest-signoff-record p {
+  margin: 0;
+}
+
+.dm-guest-signoff-record p + p {
+  margin-top: 6px;
+}
+
+/* --- Comment affordance --------------------------------------------------- */
+
+/* Pinned to the bottom edge rather than floated next to the selection: a
+   finger-sized target that never lands under the user's own thumb, and never
+   requires hover. */
+.dm-guest-affordance {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(12px + var(--dm-kb-inset, 0px));
+  z-index: 30;
+  display: flex;
+  justify-content: center;
+  padding: 0 16px;
+  pointer-events: none;
+}
+.dm-guest-affordance-btn {
+  pointer-events: auto;
+  box-shadow: 0 6px 20px color-mix(in srgb, #172632 24%, transparent);
+}
+
+/* --- Composer (bottom sheet) ---------------------------------------------- */
+
+/* `--dm-kb-inset` is published by useKeyboardInset() from visualViewport when
+   the browser supports it; the 0px fallback keeps the sheet flush with the
+   viewport bottom everywhere else. */
+.dm-guest-composer {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: var(--dm-kb-inset, 0px);
+  z-index: 40;
+  box-sizing: border-box;
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
+  background-color: var(--dm-surface);
+  /* The sheet's edge against the document is a major boundary. */
+  border-top: 1px solid var(--dm-divider);
+  border-radius: var(--dm-radius-panel) var(--dm-radius-panel) 0 0;
+  box-shadow: 0 -8px 24px color-mix(in srgb, #172632 18%, transparent);
+}
+
+.dm-guest-quote {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--dm-muted);
+  border-left: 3px solid var(--dm-accent);
+  padding-left: 10px;
+  margin: 0 0 10px;
+  max-height: 4.5em;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.dm-guest-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-zinc-600);
+  margin-bottom: 4px;
+}
+.dm-guest-input,
+.dm-guest-textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  /* 16px keeps iOS Safari from zooming the page when the field takes focus —
+     that zoom is itself a horizontal-overflow bug on a phone. */
+  font-size: 16px;
+  font-family: inherit;
+  line-height: 1.45;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border: 1px solid var(--dm-divider);
+  border-radius: var(--dm-radius-control);
+  background-color: var(--dm-bg);
+  color: inherit;
+}
+.dm-guest-textarea {
+  resize: vertical;
+}
+/* #1191 D10: the composer's "Posted by my agent" box — a 44px row so the
+   whole line is the touch target, not just the 16px box. */
+.dm-guest-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 14px;
+  color: var(--color-zinc-600);
+  margin-bottom: 6px;
+  cursor: pointer;
+}
+.dm-guest-check input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+.dm-guest-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+/* 44px is the minimum comfortable touch target (STORY-007 accessibility NFR). */
+.dm-guest-btn {
+  min-height: 44px;
+  padding: 10px 16px;
+  font-size: 15px;
+  font-family: inherit;
+  font-weight: 600;
+  border-radius: var(--dm-radius-control);
+  /* The secondary button: no fill, a divider-weight edge. */
+  border: 1px solid var(--dm-divider);
+  background-color: transparent;
+  color: var(--dm-ink);
+  cursor: pointer;
+}
+.dm-guest-btn:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--dm-ink) 7%, transparent);
+}
+.dm-guest-btn:active:not(:disabled) {
+  background-color: color-mix(in srgb, var(--dm-ink) 14%, transparent);
+}
+.dm-guest-btn:disabled {
+  /* 0.45 is the disabled step. */
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+/* The primary button: solid Mesh blue, white label (5.3:1). */
+.dm-guest-btn-primary {
+  background-color: var(--dm-accent);
+  border-color: var(--dm-accent);
+  color: #fff;
+}
+.dm-guest-btn-primary:hover:not(:disabled) {
+  background-color: var(--dm-accent-600);
+  border-color: var(--dm-accent-600);
+}
+.dm-guest-btn-primary:active:not(:disabled) {
+  background-color: var(--dm-accent-700);
+  border-color: var(--dm-accent-700);
+}
+.dm-guest-btn-quiet {
+  background-color: var(--dm-surface);
+}
+
+.dm-guest-error {
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--dm-accent-700);
+  margin: 0 0 8px;
+}
+.dm-guest-hint {
+  font-size: 12px;
+  color: var(--dm-muted);
+  margin: 8px 0 0;
+}
+
+/* Issue #598: the quiet referral card, shown after a guest finishes a task. */
+.dm-guest-referral {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 16px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--dm-divider);
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--dm-muted);
+}
+.dm-guest-referral-text {
+  margin: 0;
+}
+.dm-guest-referral-text a {
+  color: var(--dm-accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.dm-guest-referral-dismiss {
+  flex: none;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 0;
+  background: transparent;
+  color: var(--dm-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+/* --- Terminal / denial screens -------------------------------------------- */
+
+.dm-guest-terminal {
+  margin: 32px 0;
+}
+.dm-guest-terminal-heading {
+  font-size: 20px;
+  line-height: 1.3;
+  font-weight: 600;
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.dm-guest-terminal-detail {
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--dm-muted);
+  margin: 0 0 16px;
+}
+
+/* Never-discard: the guest's unsent words, kept selectable and copyable. */
+.dm-guest-draft-keep {
+  margin-top: 24px;
+  border: 1px solid var(--color-zinc-200);
+  border-radius: var(--dm-radius-control);
+  padding: 12px;
+  background-color: var(--dm-surface);
+}
+.dm-guest-draft-keep-title {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0 0 8px;
+}
+
+.dm-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (min-width: 900px) {
+  .dm-guest-composer {
+    left: 50%;
+    right: auto;
+    width: 46rem;
+    max-width: 100vw;
+    transform: translateX(-50%);
+    border-left: 1px solid var(--color-zinc-200);
+    border-right: 1px solid var(--color-zinc-200);
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+  }
+
+  /* Two-column ready view: document + a sticky comments pane on the right,
+     mirroring the full app's comment pane. `justify-content: center` keeps the
+     document centered when there are no comments (the aside isn't rendered).
+     Only `.dm-guest-main-doc` (the ready phase) widens; terminal/denial
+     screens keep the 46rem reading measure. */
+  .dm-guest-main-doc {
+    max-width: 70rem;
+  }
+  .dm-guest-layout {
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    gap: 24px;
+  }
+  .dm-guest-layout .dm-guest-doc {
+    flex: 0 1 46rem;
+    min-width: 0;
+  }
+  .dm-guest-layout .dm-guest-comments {
+    flex: 0 0 300px;
+    margin-top: 0;
+    border-top: none;
+    padding-top: 0;
+    /* Stick below the banner (~61px tall) as the document scrolls; the pane
+       scrolls its own overflow like the full app's aside. */
+    position: sticky;
+    top: 72px;
+    max-height: calc(100vh - 88px);
+    overflow-y: auto;
+  }
+}
+
+/* Help & user guide (help-panel.tsx): screenshots inside the rendered guide.
+   Scoped to .dm-help-content so document render surfaces are unaffected. */
+.dm-help-content .prose-dm img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 1rem 0;
+  border: 1px solid var(--color-zinc-200); /* zinc-200 */
+  border-radius: var(--dm-radius-control);
+  box-shadow: var(--shadow-sm);
+}
+
+/* Target size (#778, WCAG 2.2 AA 2.5.8). `.dm-hit-target` gives a small
+   text-only desktop control at least 24x24 CSS px of HIT area without a bigger
+   VISUAL: an invisible, centred ::before that is never smaller than the
+   control itself. It is a pointer target only — no background, no border — so
+   the control looks exactly as before. An ancestor with `overflow: hidden`
+   clips hit testing too, so a site inside a truncating line must give that
+   line room (see the document header's breadcrumb). */
+.dm-hit-target {
+  position: relative;
+}
+.dm-hit-target::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: max(100%, 24px);
+  height: max(100%, 24px);
+  transform: translate(-50%, -50%);
+}
+
+/* ---------------------------------------------------------------------------
+   .dm-sc-* — the shared suggestion change (issue #762, ui/suggestion-change.tsx).
+
+   One block for every surface that draws a suggestion: the desktop card and
+   full change, the phone card and the phone review screen. The lane colours
+   follow the phone's #758 scheme (muted strike for removed — never red; green
+   tint for added), one step darker for §9 contrast, on surface-neutral
+   `--dm-sc-*` tokens on :root. There is
+   no dark theme in this stylesheet, so there are no dark values to declare.
+
+   No Tailwind line-clamp on block content: a card lane is bounded by
+   `lanePreview` before rendering and by `max-height` here as a guard for
+   long wrapped lines, with a bottom fade whenever the lane was clipped —
+   by `lanePreview` or by that max-height (measured in Lane).
+   Nothing on `.dm-sc` or `.dm-sc-foot` may set `overflow: hidden` — it would
+   clip the `.dm-hit-target` ::before of Show full change and More/Less.
+   ------------------------------------------------------------------------- */
+/* Inks are one step darker than the phone's #758 values: #15803d on the
+   added tint measured 4.39:1 on a white card and 3.99:1 on a selected
+   (blue-50) card, under the §9 4.5:1 bar. green-800 on the tint is 6.24:1 /
+   5.78:1; zinc-600 removed ink clears 7:1 on both. */
+:root {
+  --dm-sc-removed-ink: var(--color-zinc-600);
+  --dm-sc-added-ink: #166534;
+  --dm-sc-added-bg: rgb(22 163 74 / 0.12);
+}
+.dm-sc {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.dm-sc-caption {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dm-sc-removed-ink);
+}
+.dm-sc-context {
+  min-width: 0;
+  color: var(--dm-sc-removed-ink);
+}
+.dm-sc[data-dm-sc-budget="card"] .dm-sc-context {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.dm-sc-lane {
+  position: relative;
+  display: flex;
+  gap: 7px;
+  min-width: 0;
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  text-decoration: none;
+}
+/* The cap is the line budget PLUS the lane's 8px vertical padding (the box
+   is border-box), so a preview `lanePreview` kept whole is never cut. Wrapped
+   lines can still exceed it; Lane measures scrollHeight > clientHeight and
+   sets `data-dm-sc-clipped` then too, so a cut lane always fades. */
+.dm-sc[data-dm-sc-budget="card"] .dm-sc-lane {
+  max-height: calc(var(--dm-sc-lines) * 1.5em + 8px);
+  overflow: hidden;
+}
+.dm-sc[data-dm-sc-budget="card"] .dm-sc-lane[data-dm-sc-clipped] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5em), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5em), transparent);
+}
+/* No red. A removal is struck-through muted text. The strike sits on the body,
+   not the <del>, so the − marker itself is never struck. */
+.dm-sc-del {
+  color: var(--dm-sc-removed-ink);
+}
+.dm-sc-del > .dm-sc-body {
+  text-decoration: line-through;
+}
+.dm-sc-ins {
+  background-color: var(--dm-sc-added-bg);
+  color: var(--dm-sc-added-ink);
+}
+.dm-sc-mk {
+  flex: none;
+  font-weight: 800;
+}
+.dm-sc-body {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.dm-sc-src {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dm-sc-cols {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.dm-sc[data-dm-sc-surface="desktop"][data-dm-sc-budget="full"] .dm-sc-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.dm-sc-word-del {
+  text-decoration: line-through;
+  background-color: rgb(113 113 122 / 0.16);
+}
+/* No second tint: the + lane already carries --dm-sc-added-bg, and a
+   stacked layer drops the ink under 4.5:1. Weight + underline mark the word. */
+.dm-sc-word-ins {
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.dm-sc-nothing {
+  font-style: italic;
+  color: var(--dm-sc-removed-ink);
+}
+.dm-sc-edge {
+  display: inline-block;
+  margin: 0 2px;
+  padding: 0 3px;
+  border: 1px dashed currentColor;
+  border-radius: 3px;
+  font-size: 11px;
+  line-height: 1.2;
+}
+.dm-sc-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.dm-sc-img {
+  font-style: italic;
+  color: var(--dm-sc-removed-ink);
+}
+/* #1172 Unit 3: a change on a table's rows draws as a small table — the
+   header, a − row and a + row. Only the changed cells are struck or tinted;
+   the others are muted so the eye lands on what Accept changes. A table wider
+   than the card scrolls inside its own wrapper, never the card. */
+.dm-sc-twrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+/* The card budget: the header and two rows are three of its six lines, so a
+   cell that wraps far past that is cut and faded like a lane (TableLane
+   measures the overflow); Show full change has the rest. */
+.dm-sc[data-dm-sc-budget="card"] .dm-sc-twrap {
+  max-height: 10.5em;
+  overflow-y: hidden;
+}
+.dm-sc[data-dm-sc-budget="card"] .dm-sc-twrap[data-dm-sc-clipped] {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5em), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 1.5em), transparent);
+}
+/* Two classes: `.prose-comment table` (the wrapper's comment styles) would
+   otherwise set its own margin and display. */
+.dm-sc-twrap .dm-sc-table {
+  display: table;
+  width: auto;
+  margin: 0;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.4;
+}
+/* Cells wrap between words only: an inherited overflow-wrap:anywhere split a
+   narrow column's "R2" into "R / 2" (the #1187 trap on the phone). A word
+   wider than the card scrolls the wrapper instead. */
+.dm-sc-table th,
+.dm-sc-table td {
+  padding: 3px 6px;
+  border: 1px solid rgb(113 113 122 / 0.25);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.dm-sc-table th {
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--dm-sc-removed-ink);
+}
+.dm-sc-table td.dm-sc-mk {
+  padding: 3px 4px;
+  border: 0;
+  font-weight: 800;
+}
+/* `.prose-comment` (the lane's FragmentMarkdown wrapper) sets
+   overflow-wrap:anywhere for long URLs in comments; inside a cell that is
+   what split "R2". */
+.dm-sc-twrap .dm-sc-md {
+  overflow-wrap: normal;
+}
+.dm-sc-tcell-same {
+  color: var(--dm-sc-removed-ink);
+}
+.dm-sc-trow-del .dm-sc-tcell-changed,
+.dm-sc-trow-del .dm-sc-mk {
+  color: var(--dm-sc-removed-ink);
+}
+.dm-sc-tdel {
+  text-decoration: line-through;
+}
+.dm-sc-trow-ins .dm-sc-tcell-changed {
+  background-color: var(--dm-sc-added-bg);
+  color: var(--dm-sc-added-ink);
+}
+.dm-sc-trow-ins .dm-sc-mk {
+  color: var(--dm-sc-added-ink);
+}
+.dm-sc-tins {
+  text-decoration: none;
+  font-weight: 600;
+}
+.dm-sc-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+/* Headings inside a fragment render at card scale — a payload's `## 13.` must
+   never out-shout the card it sits in. */
+.dm-sc h1,
+.dm-sc h2,
+.dm-sc h3,
+.dm-sc h4,
+.dm-sc h5,
+.dm-sc h6 {
+  margin: 4px 0 2px;
+  font-size: 1em;
+  font-weight: 700;
+  line-height: 1.4;
+}
+.dm-sc-reason {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+.dm-sc-reason-body {
+  align-self: stretch;
+  min-width: 0;
+}
+.dm-sc-reason-body[data-dm-sc-collapsed] {
+  max-height: 4.35em;
+  overflow: hidden;
+}
+.dm-sc-more {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dm-accent-700);
+  cursor: pointer;
+}
+.dm-sc-more:focus-visible {
+  outline: 2px solid var(--dm-accent);
+  outline-offset: 2px;
+}
+/* Inset: the toggle's own overflow would clip an outset ring. */
+.dm-sc-toggle button:focus-visible {
+  outline: 2px solid var(--dm-accent);
+  outline-offset: -2px;
+}
+.dm-sc-toggle {
+  display: inline-flex;
+  border: 1px solid var(--color-zinc-200);
+  border-radius: var(--dm-radius-control);
+  overflow: hidden;
+}
+.dm-sc-toggle button {
+  padding: 2px 10px;
+  border: 0;
+  background: none;
+  font-size: 12px;
+  color: var(--color-zinc-600);
+  cursor: pointer;
+}
+.dm-sc-toggle button + button {
+  border-left: 1px solid var(--color-zinc-200);
+}
+.dm-sc-toggle button[aria-pressed="true"] {
+  background-color: var(--color-zinc-100);
+  color: var(--color-zinc-900);
+  font-weight: 600;
+}
+.dm-sc-toggle-phone {
+  display: flex;
+}
+.dm-sc-toggle-phone button {
+  flex: 1 1 0;
+  min-height: 44px;
+  font-size: 14px;
+}

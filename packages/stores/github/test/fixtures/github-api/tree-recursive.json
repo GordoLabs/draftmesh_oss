@@ -1,0 +1,6 @@
+{ "sha": "4444444444444444444444444444444444444444", "url": "https://api.github.com/repos/acme/docs/git/trees/4444444444444444444444444444444444444444", "tree": [
+  { "path": "README.md", "mode": "100644", "type": "blob", "sha": "3333333333333333333333333333333333333333", "size": 12, "url": "u" },
+  { "path": "notes", "mode": "040000", "type": "tree", "sha": "5555555555555555555555555555555555555555", "url": "u" },
+  { "path": "notes/deep/plan.md", "mode": "100644", "type": "blob", "sha": "2222222222222222222222222222222222222222", "size": 40, "url": "u" },
+  { "path": "bin/run.sh", "mode": "100755", "type": "blob", "sha": "1111111111111111111111111111111111111111", "size": 3, "url": "u" }
+], "truncated": true }

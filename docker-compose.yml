@@ -1,0 +1,36 @@
+# DraftMesh team server: the DraftMesh host plus Caddy for automatic TLS. No database service.
+# 1. Point a DNS name at this machine.  2. DRAFTMESH_DOMAIN=docs.example.com docker compose up -d
+# 3. docker compose logs draftmesh  → open the one-time setup link it prints.
+#
+# Until the image is published, build it from a clone of this repository first:
+#   docker build -t ghcr.io/draftmesh/draftmesh .
+#
+# Documents and the SQLite meta database live on the draftmesh-data volume. Only
+# Caddy publishes ports; DraftMesh is reachable only through it, over TLS.
+services:
+  draftmesh:
+    image: ghcr.io/draftmesh/draftmesh:${DRAFTMESH_VERSION:-latest}
+    restart: unless-stopped
+    environment:
+      DRAFTMESH_PUBLIC_ORIGIN: https://${DRAFTMESH_DOMAIN:?set DRAFTMESH_DOMAIN to the public hostname}
+      # Every request arrives from Caddy's address; Caddy replaces a client's X-Forwarded-For with
+      # the real client address, so the sign-in rate limits key on that client, not on Caddy (which
+      # would let anyone lock a member out of password sign-in for everyone).
+      DRAFTMESH_TRUSTED_PROXY: "true"
+    volumes:
+      - draftmesh-data:/data
+  caddy:
+    image: caddy:2@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    restart: unless-stopped
+    depends_on: [draftmesh]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DRAFTMESH_DOMAIN: ${DRAFTMESH_DOMAIN:?set DRAFTMESH_DOMAIN to the public hostname}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+volumes:
+  draftmesh-data:
+  caddy-data:
+  caddy-config:

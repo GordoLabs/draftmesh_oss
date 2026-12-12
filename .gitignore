@@ -1,0 +1,59 @@
+# macOS
+.DS_Store
+
+# Editor
+.vscode/
+*.swp
+
+# Spike throwaway run artifacts (keep the scripts + FINDINGS, drop generated output)
+context/requirements/spikes/**/work/
+context/requirements/spikes/**/node_modules/
+context/requirements/spikes/**/*_results.json
+context/requirements/spikes/**/package-lock.json
+
+# Claude Code (commit settings.json + hooks/; ignore runtime/local state)
+.claude/worktrees/
+.claude/agent-memory-local/
+.claude/settings.local.json
+
+# draftmesh-storage build artifacts
+node_modules/
+dist/
+# apps/daemon/test/cli-bundled-undici.test.ts bundles here (#1030); a killed run leaves it behind
+.bundled-undici-test-*/
+*.log
+.drizzle/
+
+# Playwright output
+apps/web/test-results/
+apps/web/playwright-report/
+.env
+.terraform/
+# Module-level provider locks are a side effect of `terraform init` inside a
+# module directory; the real locks live under infra/terraform/envs/*.
+infra/terraform/modules/**/.terraform.lock.hcl
+
+.ds-sync/
+ds-bundle/
+.design-sync/.cache/
+.design-sync/learnings/
+.design-sync/node_modules
+
+# Operator deploy secrets (issue #95) — the .example file is committed, this one is not
+scripts/deploy-dev.env
+
+# Help/marketing screenshot capture scratch output (e2e-shots/help-screenshots.spec.ts)
+apps/web/e2e-shots/out/
+
+# Local pnpm content-addressed cache
+.pnpm-store/
+
+# Video scene recordings + rendered videos (e2e-video/, scripts/video/)
+apps/web/e2e-video/out/
+
+# Load-test suite outputs: seeded credentials (0600) and the local host handle
+loadtest/.out/
+
+# locust suite
+__pycache__/
+.pytest_cache/

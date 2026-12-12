@@ -1,0 +1,3 @@
+# Sign-off on a doc with no final newline
+
+The final paragraph ends right here and the approval marker is glued directly to it with no newline in between.<!-- @draftmesh{ "type":"approval", "id":"a-glued-1", "author":"Priya Shah", "principalId":"01HPRIYA", "principalKind":"user", "timestamp":"2026-07-16T12:00:00.000Z", "status":"open", "payload":{ "decision":"approved", "contentHash":"sha256:0000000000000000000000000000000000000000000000000000000000000000" } } -->

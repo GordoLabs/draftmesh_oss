@@ -1,0 +1,12 @@
+# DraftMesh documentation
+
+Start with the [project README](../README.md) for installing and running DraftMesh.
+
+- [configuration.md](configuration.md): `draftmesh.config.yml` and the environment variables that
+  override it. Read it before you run a server for more than one person.
+- [agents.md](agents.md): adding agents, their roles and tokens, and connecting them over `/mcp`.
+  Read it before you hand an agent access to your documents.
+- [adapters.md](adapters.md): the stores a workspace's documents can live in.
+  Read it when your documents should live somewhere other than a local folder.
+- [../examples/mcp-agent/](../examples/mcp-agent/): a small MCP client that connects to a server with
+  an agent token. Run it to check that an agent can reach your documents.

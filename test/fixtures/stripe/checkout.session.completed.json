@@ -1,0 +1,20 @@
+{
+  "id": "evt_test_checkout_completed_0001",
+  "object": "event",
+  "api_version": "2024-06-20",
+  "created": 1757980800,
+  "livemode": false,
+  "type": "checkout.session.completed",
+  "data": {
+    "object": {
+      "id": "cs_test_a1checkoutsession0001",
+      "object": "checkout.session",
+      "customer": "cus_test_0001",
+      "mode": "subscription",
+      "payment_status": "paid",
+      "status": "complete",
+      "subscription": "sub_test_0001",
+      "metadata": { "draftmesh_tenant_id": "01JTEST0000000000000TENANT" }
+    }
+  }
+}

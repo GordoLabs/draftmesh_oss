@@ -1,0 +1,53 @@
+# Keep the commit-SHA pins on every `uses:` current: Dependabot bumps the SHA
+# and its `# vX.Y.Z` comment together, one weekly grouped PR. The npm and
+# Docker dependencies too, so a CVE in a production dependency or the base
+# image surfaces as a PR. Security updates arrive as they are published; the
+# version bumps below are weekly.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 10
+    # The markdown serializer moves only with a parity harness and an exact
+    # pin; a weekly bump would bypass both. Remove a line here in the change
+    # that lifts its pin.
+    ignore:
+      - dependency-name: mdast-util-to-markdown
+      # The types track the Node floor (24.11.0, NODE_FLOOR in
+      # apps/daemon/publish-manifest.mjs), not the newest Node: a newer major
+      # types APIs a floor user does not have. Move it with the floor.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+    groups:
+      # The SDK, its api and the 0.x exporters share one release train and
+      # peer range; split across PRs, none of them installs on its own.
+      opentelemetry:
+        patterns: ["@opentelemetry/*"]
+      npm-minor-patch:
+        update-types: [minor, patch]
+        # node-diff3 is the web's three-way regions and conflict diff and the
+        # CLI's file-content diff. Its bumps arrive as their own PR, gated by
+        # apps/web/test/diff3-parity.test.ts's golden; never inside a batch.
+        exclude-patterns: ["node-diff3"]
+
+  # The Dockerfile's base image, pinned by tag and digest.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+
+  # The compose file's upstream images.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
