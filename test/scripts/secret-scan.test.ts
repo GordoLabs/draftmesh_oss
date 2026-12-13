@@ -114,10 +114,13 @@ describe("identifier rules", () => {
     expect(rules(ORG.toLowerCase(), "src/a.ts")).toEqual(["org-name"]);
   });
 
-  it("private-repo, internal-workspace-id and infra-vendor fire anywhere", () => {
+  it("private-repo and internal-workspace-id fire anywhere; infra-vendor outside the Terraform templates and their two pointers", () => {
     expect(rules("draftmesh" + "_storage/apps", "test/a.ts")).toEqual(["private-repo"]);
     expect(rules("ws " + "01M03351" + "BGZ4EFZ0CARE8HGEJ4", "README.md")).toEqual(["internal-workspace-id"]);
     expect(rules("Digital" + "Ocean droplet", "docs/a.md")).toEqual(["infra-vendor"]);
+    expect(rules("Digital" + "Ocean droplet", "apps/daemon/src/a.ts")).toEqual(["infra-vendor"]);
+    expect(rules("Digital" + "Ocean droplet", "deploy/terraform/README.md")).toEqual([]);
+    expect(rules("Digital" + "Ocean droplet", "README.md")).toEqual([]);
     expect(rules("draftmesh-storage", "src/a.ts")).toEqual([]);
   });
 

@@ -1,0 +1,8 @@
+# Caddy in front of DraftMesh (docker-compose.yml): automatic TLS for
+# DRAFTMESH_DOMAIN. Caddy forwards the original Host (the publicOrigin host, which
+# the host allowlists) and Origin (which matches the https publicOrigin), and it
+# proxies WebSocket upgrades.
+{$DRAFTMESH_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy draftmesh:4400
+}

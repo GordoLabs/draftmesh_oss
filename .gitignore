@@ -57,3 +57,9 @@ loadtest/.out/
 # locust suite
 __pycache__/
 .pytest_cache/
+
+# Terraform templates (deploy/terraform): a user's own settings, state and provider locks
+deploy/terraform/**/terraform.tfvars
+deploy/terraform/**/.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
