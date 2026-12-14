@@ -1,0 +1,28 @@
+# The DraftMesh team server as Terraform deploys it: the repository's docker-compose.yml with the
+# documents, the SQLite meta database and Caddy's certificates on DRAFTMESH_DATA_DIR, so they sit on
+# the data disk and outlive the machine. The values come from .env beside this file, which
+# bootstrap.sh also reads; extra settings come from draftmesh.env.
+services:
+  draftmesh:
+    image: ${DRAFTMESH_IMAGE:?}
+    restart: unless-stopped
+    env_file: [draftmesh.env]
+    # These win over draftmesh.env, so an extra setting cannot move the server off its public origin.
+    environment:
+      DRAFTMESH_PUBLIC_ORIGIN: https://${DRAFTMESH_DOMAIN:?}
+      # Every request arrives from Caddy's address; Caddy replaces a client's X-Forwarded-For with
+      # the real client address, so the sign-in rate limits key on that client, not on Caddy.
+      DRAFTMESH_TRUSTED_PROXY: "true"
+    volumes:
+      - ${DRAFTMESH_DATA_DIR:?}/data:/data
+  caddy:
+    image: caddy:2@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    restart: unless-stopped
+    depends_on: [draftmesh]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      DRAFTMESH_DOMAIN: ${DRAFTMESH_DOMAIN:?}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${DRAFTMESH_DATA_DIR:?}/caddy/data:/data
+      - ${DRAFTMESH_DATA_DIR:?}/caddy/config:/config
