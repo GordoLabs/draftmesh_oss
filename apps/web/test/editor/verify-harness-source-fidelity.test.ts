@@ -1963,36 +1963,74 @@ describe("#760 verify LENS — adversarial byte-fidelity fuzz (1100 seeds + sing
       expect(summarize(failures)).toEqual([]);
     });
 
-    it("I7 + I8 syntax-token inserts anywhere in every lens doc keep structure and never touch another block", () => {
-      lensExercised.syntaxInserts = 0;
-      lensExercised.crossBlockChecks = 0;
-      const failures = lensGenerated.flatMap(({ seed, src }) => {
-        const rng = new Rng(seed * 15485863);
-        return checkSyntaxInserts(src, parseMarkdownToPm(src, schema), (positions) =>
-          Array.from({ length: 8 }, () => ({ pos: rng.pick(positions), token: rng.pick(SYNTAX_TOKENS) }))
-        ).map((f) => `seed ${seed}: ${f}`);
+    // I7 and I9 are the two expensive passes over the lens corpus (each tries
+    // every edit against every block of every doc). As one test apiece they
+    // ran 68–87 s and 44–57 s on a 2-vCPU CI runner, against the 60 s test
+    // timeout. So each runs over the SAME seeds in fixed-size slices, one
+    // test per slice, and a last test checks the totals the whole corpus must
+    // reach. A seed's edits depend only on that seed (`new Rng(seed * …)`), so
+    // slicing changes neither which docs run nor what is tried on them; and
+    // the slice size is fixed, so widening with DM_760_LENS_SEEDS adds slices
+    // instead of lengthening one.
+    const LENS_SLICE = 100;
+    const lensSlices = Array.from({ length: Math.ceil(lensGenerated.length / LENS_SLICE) }, (_, i) =>
+      lensGenerated.slice(i * LENS_SLICE, (i + 1) * LENS_SLICE)
+    );
+    const sliceName = (slice: typeof lensGenerated): string => `seeds ${slice[0]!.seed}–${slice[slice.length - 1]!.seed}`;
+
+    describe("I7 + I8 syntax-token inserts anywhere in every lens doc keep structure and never touch another block", () => {
+      // Counted from zero for this pass alone: the single constructs above reach the same counters.
+      let sliced = 0;
+      beforeAll(() => {
+        lensExercised.syntaxInserts = 0;
+        lensExercised.crossBlockChecks = 0;
       });
-      expect(summarize(failures)).toEqual([]);
-      expect(lensExercised.syntaxInserts).toBeGreaterThan(2000);
-      expect(lensExercised.syntaxStrict).toBeGreaterThan(1000);
-      expect(lensExercised.crossBlockChecks).toBeGreaterThan(2000);
+      for (const slice of lensSlices) {
+        it(sliceName(slice), () => {
+          const failures = slice.flatMap(({ seed, src }) => {
+            const rng = new Rng(seed * 15485863);
+            return checkSyntaxInserts(src, parseMarkdownToPm(src, schema), (positions) =>
+              Array.from({ length: 8 }, () => ({ pos: rng.pick(positions), token: rng.pick(SYNTAX_TOKENS) }))
+            ).map((f) => `seed ${seed}: ${f}`);
+          });
+          expect(summarize(failures)).toEqual([]);
+          sliced += slice.length;
+        });
+      }
+      it("every seed ran, and the pass is not vacuous", () => {
+        expect(sliced).toBe(LENS_SEEDS.length);
+        expect(lensExercised.syntaxInserts).toBeGreaterThan(2000);
+        expect(lensExercised.syntaxStrict).toBeGreaterThan(1000);
+        expect(lensExercised.crossBlockChecks).toBeGreaterThan(2000);
+      });
     });
 
-    it("I9 + I8 bold/italic over random ranges in every lens doc keep structure (D6) and never touch another block", () => {
-      lensExercised.markStrict = 0;
-      lensExercised.markWeak = 0;
-      const failures = lensGenerated.flatMap(({ seed, src }) => {
-        const rng = new Rng(seed * 32452843);
-        return checkMarkApplications(src, parseMarkdownToPm(src, schema), (positions) =>
-          Array.from({ length: 6 }, () => {
-            const a = rng.pick(positions);
-            const b = rng.pick(positions);
-            return { from: Math.min(a, b), to: Math.max(a, b), markName: rng.chance(0.5) ? "bold" : "italic" };
-          })
-        ).map((f) => `seed ${seed}: ${f}`);
+    describe("I9 + I8 bold/italic over random ranges in every lens doc keep structure (D6) and never touch another block", () => {
+      let sliced = 0;
+      beforeAll(() => {
+        lensExercised.markStrict = 0;
+        lensExercised.markWeak = 0;
       });
-      expect(summarize(failures)).toEqual([]);
-      expect(lensExercised.markStrict).toBeGreaterThan(800);
+      for (const slice of lensSlices) {
+        it(sliceName(slice), () => {
+          const failures = slice.flatMap(({ seed, src }) => {
+            const rng = new Rng(seed * 32452843);
+            return checkMarkApplications(src, parseMarkdownToPm(src, schema), (positions) =>
+              Array.from({ length: 6 }, () => {
+                const a = rng.pick(positions);
+                const b = rng.pick(positions);
+                return { from: Math.min(a, b), to: Math.max(a, b), markName: rng.chance(0.5) ? "bold" : "italic" };
+              })
+            ).map((f) => `seed ${seed}: ${f}`);
+          });
+          expect(summarize(failures)).toEqual([]);
+          sliced += slice.length;
+        });
+      }
+      it("every seed ran, and the pass is not vacuous", () => {
+        expect(sliced).toBe(LENS_SEEDS.length);
+        expect(lensExercised.markStrict).toBeGreaterThan(800);
+      });
     });
   });
 
