@@ -6,10 +6,15 @@
  * readers that never surface `contextChanged` (the map sweep, the semantic
  * path job) parse nowhere at all.
  */
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { DocPrincipal, DocStore } from "@draftmesh/engine/docs/doc-store";
 import { anchoredBlockHash, anchoredBlockParses, resetAnchoredBlockCache } from "@draftmesh/engine/docs/anchored-block";
-import { blockTableWorkerStats, setBlockTableWorkerEnabled, stopBlockTableWorker } from "@draftmesh/engine/docs/block-table-pool";
+import {
+  blockTableWorkerStats,
+  configureBlockTableWorker,
+  setBlockTableWorkerEnabled,
+  stopBlockTableWorker,
+} from "@draftmesh/engine/docs/block-table-pool";
 import { placementOutlineStats, resetPlacementOutlines } from "@draftmesh/engine/docs/placement-outline";
 import { buildReadResult } from "@draftmesh/engine/docs/read-result";
 import { refreshWorkspaceMap } from "@draftmesh/engine/docs/workspace-map";
@@ -21,8 +26,25 @@ import { createTestVersionBackend, seedSnapshot } from "../helpers/version-store
 const PRINCIPAL: DocPrincipal = { principalId: "p-1642", displayName: "Worker Tester", email: null, principalKind: "user" };
 
 // The worker path is off by default (DRAFTMESH_BLOCK_TABLE_WORKER); these are its tests.
+//
+// These tests pin ROUTING: a parse the worker can take is done there, never on
+// the main thread. The pool also has a wall-clock way out — a caller waits
+// 1 s + 10 ms/KiB (~2.2 s for these documents) and then parses synchronously,
+// and a request whose expected wait is over that budget is not queued at all.
+// That is by design and has its own tests (packages/engine/test/docs/
+// block-table-worker.test.ts), but on a loaded 2-vCPU CI runner a 120 KB parse
+// can take longer than 2.2 s, and "zero main-thread parses" then failed for a
+// reason that is the machine's, not the store's. So the budget is taken out of
+// play here, and `workerFallbacks` names the cause if the worker ever does
+// hand a parse back.
 beforeAll(() => {
   setBlockTableWorkerEnabled(true);
+  // Half the 60 s test timeout: a worker that truly stalls still reports `timedOut`.
+  configureBlockTableWorker({ timeoutBaseMs: 30_000 });
+});
+
+afterAll(() => {
+  configureBlockTableWorker({ timeoutBaseMs: undefined });
 });
 
 beforeEach(() => {
@@ -71,6 +93,13 @@ function stamped(base: string, quote: string, against: string): string {
   return `${base.slice(0, lineEnd + 1)}${envelope}\n${base.slice(lineEnd + 1)}`;
 }
 
+/** Every way the pool answers "parse it yourself", counted; all zero means the worker took everything. */
+function workerFallbacks(): Record<string, number> {
+  const { unavailable, queueFull, tooLarge, failed, timedOut, crashed, startFailed, cancelled, heapExceeded } =
+    blockTableWorkerStats();
+  return { unavailable, queueFull, tooLarge, failed, timedOut, crashed, startFailed, cancelled, heapExceeded };
+}
+
 async function ticksDuring<T>(fn: () => Promise<T>): Promise<{ ticks: number; value: T }> {
   let ticks = 0;
   let on = true;
@@ -114,8 +143,10 @@ describe("the hosted store parses a stamped document off the loop (#1642)", () =
     const { store } = await harness({ "big.md": DOC, "other.md": other });
     await warmWorker(store, "other.md");
     const before = anchoredBlockParses();
+    const fallbacks = workerFallbacks();
     const parsed = blockTableWorkerStats().parsed;
     const { ticks, value: read } = await ticksDuring(() => store.read("big.md"));
+    expect(workerFallbacks()).toEqual(fallbacks);
     expect(anchoredBlockParses() - before).toBe(0);
     expect(blockTableWorkerStats().parsed - parsed).toBe(1);
     expect(ticks).toBeGreaterThanOrEqual(20);
@@ -172,6 +203,7 @@ describe("the hosted store parses a stamped document off the loop (#1642)", () =
     const { store, tip } = await harness({ "big.md": plain, "other.md": other });
     await warmWorker(store, "other.md");
     const before = anchoredBlockParses();
+    const fallbacks = workerFallbacks();
     const placement = placementOutlineStats();
     const quote = "Clause 9 applies here.";
     const { ticks, value: added } = await ticksDuring(() =>
@@ -187,6 +219,7 @@ describe("the hosted store parses a stamped document off the loop (#1642)", () =
       )
     );
     if (!added.ok) throw new Error(`add failed: ${added.error.code}`);
+    expect(workerFallbacks()).toEqual(fallbacks);
     expect(anchoredBlockParses() - before).toBe(0);
     // The list-placement parse came from the worker's outline as well.
     expect(placementOutlineStats().misses).toBe(placement.misses);
@@ -204,6 +237,7 @@ describe("the hosted store parses a stamped document off the loop (#1642)", () =
       PRINCIPAL
     );
     if (!replied.ok) throw new Error(`reply failed: ${replied.error.code}`);
+    expect(workerFallbacks()).toEqual(fallbacks);
     expect(anchoredBlockParses() - replyBefore).toBe(0);
     expect((replied.value.marker.payload as { blockHash?: string }).blockHash).toBe(blockHash);
   });

@@ -172,9 +172,21 @@ function normalise(v: unknown): unknown {
   return v;
 }
 
+/**
+ * An optional assertion message as the trailing arguments to pass on: none
+ * when it is absent. Node 26's `node:assert` takes the message as rest
+ * arguments and throws a `TypeError` (`ERR_INVALID_ARG_TYPE`) on a failing
+ * assertion that was handed an explicit `undefined`, where earlier versions
+ * treated it as "no message" — so a failed case would stop being an
+ * `AssertionError`.
+ */
+function given(message: string | undefined): [] | [string] {
+  return message === undefined ? [] : [message];
+}
+
 /** Deep equality with `toEqual` semantics (prototype-blind, undefined keys dropped, bytes by value). */
 function assertEqual(actual: unknown, expected: unknown, message?: string): void {
-  assert.deepStrictEqual(normalise(actual), normalise(expected), message);
+  assert.deepStrictEqual(normalise(actual), normalise(expected), ...given(message));
 }
 
 /** `toMatchObject`: deep-equal on the keys of `partial` only; arrays element by element. */
@@ -199,10 +211,10 @@ async function assertCode(p: Promise<unknown>, code: string, message?: string): 
   await assert.rejects(
     p,
     (err: unknown) => {
-      assert.equal((err as { code?: unknown } | null)?.code, code, message);
+      assert.equal((err as { code?: unknown } | null)?.code, code, ...given(message));
       return true;
     },
-    message
+    ...given(message)
   );
 }
 

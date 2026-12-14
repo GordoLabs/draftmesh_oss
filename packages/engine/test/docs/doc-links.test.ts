@@ -291,18 +291,46 @@ describe("extractDocLinks — pins (D3, AC 2)", () => {
 });
 
 describe("extractDocLinks — linear on adversarial input (the #1051 bar)", () => {
-  it("a 64 KB pathological line and a long run of [ finish fast", () => {
-    const cases = [
-      "[".repeat(65_536),
-      `| ${"a|".repeat(32_768)}\n| --- |\n| ${"b|".repeat(32_768)}`,
-      "[x](".repeat(16_384),
-      `${"[a](".repeat(8_192)}${")".repeat(8_192)}`,
-      "](".repeat(32_768),
-    ];
-    for (const doc of cases) {
+  // The bar is "no quadratic blow-up", so it is measured as scaling, not as a
+  // wall-clock ceiling: a ceiling is a statement about the machine (a shared
+  // CI runner took 3.2 s over a 3 s one), while the ratio between two sizes is
+  // not — load slows both. Each shape runs at 8 KB and at 64 KB, eight times
+  // the input: linear work costs ~8x, quadratic work ~64x. The best of a few
+  // runs is taken at each size (a GC pause or a cold JIT only ever adds time).
+  // At the large size each shape is the document this bar has always used.
+  //
+  // Measured here: 8x–12x. Nearly all of it is the Markdown parse (micromark),
+  // which is slightly worse than linear on unclosed `[x](` (~2.2x per
+  // doubling); the extraction over it adds under a tenth. MAX_RATIO sits
+  // between that and quadratic's 64x with room on both sides: over three times
+  // the measured worst, and a quadratic pass still fails by more than half.
+  const SMALL = 8_192;
+  const FACTOR = 8;
+  const MAX_RATIO = 40;
+  /** A measurement below this is timer noise; the small size is floored to it. */
+  const FLOOR_MS = 2;
+  const shapes: Array<[name: string, build: (chars: number) => string]> = [
+    ["a long run of [", (n) => "[".repeat(n)],
+    ["a table row of one-character cells", (n) => `| ${"a|".repeat(n / 2)}\n| --- |\n| ${"b|".repeat(n / 2)}`],
+    ["unclosed [x](", (n) => "[x](".repeat(n / 4)],
+    ["nested [a]( closed late", (n) => `${"[a](".repeat(n / 8)}${")".repeat(n / 8)}`],
+    ["a run of ](", (n) => "](".repeat(n / 2)],
+  ];
+  const bestMs = (doc: string): number => {
+    let best = Number.POSITIVE_INFINITY;
+    for (let run = 0; run < 3; run += 1) {
       const t0 = performance.now();
       facts("a.md", doc);
-      expect(performance.now() - t0).toBeLessThan(3_000);
+      best = Math.min(best, performance.now() - t0);
     }
+    return best;
+  };
+
+  it.each(shapes)("a 64 KB pathological line costs what its length does: %s", (_name, build) => {
+    const small = build(SMALL);
+    const large = build(SMALL * FACTOR);
+    const smallMs = Math.max(bestMs(small), FLOOR_MS);
+    const largeMs = bestMs(large);
+    expect(largeMs / smallMs, `${smallMs.toFixed(1)} ms at 8 KB, ${largeMs.toFixed(1)} ms at 64 KB`).toBeLessThan(MAX_RATIO);
   });
 });
