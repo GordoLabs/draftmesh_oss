@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as net from "node:net";
+import { REPOSITORY_URL } from "../../apps/daemon/publish-manifest.mjs";
 import {
   ALLOWED_FILE,
   ENGINES_NODE,
@@ -33,6 +34,7 @@ function manifest(over: Record<string, unknown> = {}): Record<string, unknown> {
     name: "draftmesh",
     version: "1.0.0",
     license: "Apache-2.0",
+    repository: { type: "git", url: REPOSITORY_URL },
     type: "module",
     bin: { draftmesh: "bin/draftmesh.js" },
     engines: { node: ENGINES_NODE },
@@ -143,13 +145,6 @@ describe("packageViolations (the packed draftmesh contract)", () => {
   it("does not flag support@ in web/x.js, but does outside web/", () => {
     expect(violations([...clean(), file("web/x.js", `"${SUPPORT}"`)])).toEqual([]);
     expect(violations([...clean(), file("draftmesh-cli-ZZZ.mjs", `"${SUPPORT}"`)]).join("\n")).toContain("support-address");
-  });
-
-  it("allows the organisation name in NOTICE only", () => {
-    const org = "Gor" + "do" + "Labs";
-    const notice = file("NOTICE", `Copyright 2026 ${org}\n`);
-    expect(violations([...clean().filter((f) => f.path !== "NOTICE"), notice])).toEqual([]);
-    expect(violations([...clean(), file("fonts/README.md", `${org}\n`)]).join("\n")).toContain("org-name");
   });
 
   it("flags the tarball, the unpacked size and the file count over budget", () => {

@@ -112,7 +112,6 @@ export const FORBIDDEN_CONTENT = Object.freeze([
   "BEGIN " + "PRIVATE KEY",
   "01M033" + "51BGZ4EF" + "Z0CARE8HGEJ4",
   "draftmesh" + "_storage",
-  "Gor" + "do" + "Labs",
 ]);
 
 const CONTENT_RULE_FILE = /\.(mjs|js|json|html|css|svg)$/u;

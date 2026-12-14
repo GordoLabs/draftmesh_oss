@@ -4,7 +4,7 @@ export type Channel = "dev" | "latest";
 export declare const PACKAGES: readonly ["draftmesh"];
 export declare const MANIFEST_PATHS: Record<PackageName, string>;
 /** The GitHub repository (owner/name) that publishes draftmesh. */
-export declare const REPO_SLUG: "draftmesh/draftmesh";
+export declare const REPO_SLUG: "GordoLabs/draftmesh_oss";
 /** Every plan refuses a manifest below this version. */
 export declare const FIRST_OSS_VERSION: "1.0.0";
 /** Why this checkout must not build or publish (a git worktree, or under .claude/worktrees/), or null. */

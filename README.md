@@ -12,7 +12,7 @@ editor, keeps review threads beside the text, and gives agents the same door thr
 |---|---|---|
 | Try it | `npx draftmesh start` | Serves the current folder at http://127.0.0.1:4400, no sign-in, local folder store. |
 | Keep it | `npm i -g draftmesh` then `draftmesh init` | Writes `draftmesh.config.yml` after three questions: where documents live, who signs in, which port. |
-| Container | `docker run -p 4400:4400 -v "$PWD:/data" ghcr.io/draftmesh/draftmesh` | Same host, folder store on the mounted volume, builtin sign-in because the bind is not loopback. |
+| Container | `docker run -p 4400:4400 -v "$PWD:/data" ghcr.io/gordolabs/draftmesh_oss` | Same host, folder store on the mounted volume, builtin sign-in because the bind is not loopback. |
 | Team server | [`docker-compose.yml`](docker-compose.yml) in this repo | Host plus Caddy for TLS. No database service; SQLite on the volume. |
 | Throwaway | `DRAFTMESH_STORE=temp: draftmesh start` | Documents are held in memory and lost when the server stops, for previews and demos. |
 
@@ -21,7 +21,7 @@ Needs Node ≥ 24.11.
 - **The image.** Until the image is published, build it from this repo:
 
   ```sh
-  docker build -t ghcr.io/draftmesh/draftmesh .
+  docker build -t ghcr.io/gordolabs/draftmesh_oss .
   ```
 
 - **Container safety.** On a shared network, publish on loopback only with

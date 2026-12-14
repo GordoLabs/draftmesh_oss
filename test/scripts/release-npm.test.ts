@@ -122,14 +122,13 @@ describe("release-npm.sh: the bump PR", () => {
     expect(body).not.toContain("draftmesh" + "-mcp");
     expect(body).not.toContain("--deprecate-mcp");
   });
-  it("opens the bump PR and its merge-hold comment against REPO_SLUG, draftmesh/draftmesh", () => {
-    expect(REPO_SLUG).toBe("draftmesh/draftmesh");
+  it("opens the bump PR and its merge-hold comment against REPO_SLUG, GordoLabs/draftmesh_oss", () => {
+    expect(REPO_SLUG).toBe("GordoLabs/draftmesh_oss");
     const f = fixture({ DAEMON_VERSION: "0.3.26" }); const r = f.run(["1.0.0"]);
     expect(r.status, r.stderr).toBe(0);
     expect(r.calls).toContain("git commit -m Bump draftmesh to 1.0.0");
-    expect(r.calls).toMatch(/^gh pr create -R draftmesh\/draftmesh --base main --head release\/v1\.0\.0 /mu);
-    expect(r.calls).toMatch(/^gh pr comment \S+ -R draftmesh\/draftmesh --body Human merge hold/mu);
-    expect(r.calls).not.toContain("Gordo" + "Labs");
+    expect(r.calls).toMatch(/^gh pr create -R GordoLabs\/draftmesh_oss --base main --head release\/v1\.0\.0 /mu);
+    expect(r.calls).toMatch(/^gh pr comment \S+ -R GordoLabs\/draftmesh_oss --body Human merge hold/mu);
     const body = readFileSync(join(f.root, "body"), "utf8");
     expect(body).not.toContain("draftmesh" + "-mcp");
     expect(body).not.toContain("deprecat");

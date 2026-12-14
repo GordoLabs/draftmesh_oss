@@ -3,7 +3,7 @@ export declare const NODE_FLOOR: "24.11.0";
 /** Release lines above NODE_FLOOR that still lack what it needs: [major, first working minor]. */
 export declare const NODE_FLOOR_GAPS: Array<[number, number]>;
 /** The repository npm trusted publishing checks (p7-interfaces §1). */
-export declare const REPOSITORY_URL: "git+https://github.com/draftmesh/draftmesh.git";
+export declare const REPOSITORY_URL: "git+https://github.com/GordoLabs/draftmesh_oss.git";
 /** The repository's browsable https URL (`git+https://…/<repo>.git` → `https://…/<repo>`). */
 export declare function repositoryWebUrl(repositoryUrl?: string): string;
 /** The README as published: relative links and images made absolute to the repository at `ref` (default `main`). */

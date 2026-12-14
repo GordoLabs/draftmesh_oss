@@ -23,8 +23,6 @@ export declare const IDENTIFIER_RULES: readonly ScanRule[];
 export declare const HUMAN_CONTACT_FILES: readonly string[];
 /** Files where a hosted DraftMesh hostname may appear: README and SECURITY only. */
 export declare const HOSTNAME_ALLOWED_FILES: readonly string[];
-/** Files where the organisation name may appear (copyright). */
-export declare const ORG_NAME_ALLOWED_FILES: readonly string[];
 
 /**
  * Findings for `text` as if it were the file `opts.file` (repo-relative; allow lists apply to it).

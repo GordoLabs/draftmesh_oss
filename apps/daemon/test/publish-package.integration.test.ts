@@ -120,7 +120,7 @@ describe("the published draftmesh package (p7-interfaces §2)", () => {
   it("ships the root README with its relative links absolute to the repository at the build commit", async () => {
     const readme = await readDist("README.md");
     expect(readme).toBe(publishedReadme(await fs.readFile(join(repoRoot, "README.md"), "utf8"), { ref: COMMIT }));
-    expect(readme).toContain(`https://github.com/draftmesh/draftmesh/blob/${COMMIT}/docs/configuration.md`);
+    expect(readme).toContain(`https://github.com/GordoLabs/draftmesh_oss/blob/${COMMIT}/docs/configuration.md`);
     expect(readme).not.toMatch(/\]\((?:\.\/)?(?:docs|examples)\//u);
   });
 

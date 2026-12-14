@@ -53,9 +53,6 @@ export const HUMAN_CONTACT_FILES = Object.freeze([
 /** Files where a hosted hostname may appear. */
 export const HOSTNAME_ALLOWED_FILES = Object.freeze(["README.md", "SECURITY.md"]);
 
-/** Files where the organisation name may appear (copyright). */
-export const ORG_NAME_ALLOWED_FILES = Object.freeze(["NOTICE"]);
-
 /** Paths this scanner never reads (its own rule table, the lockfile). */
 const SELF_PATHS = Object.freeze(["scripts/secret-scan.mjs"]);
 
@@ -127,12 +124,6 @@ export const IDENTIFIER_RULES = Object.freeze([
     kind: "identifier",
     pattern: new RegExp("(?<![A-Za-z0-9._%+-])" + SUPPORT_LOCAL + "@" + HOST_DOMAIN + "\\b", "gi"),
     description: "the support address outside a human-contact surface",
-  },
-  {
-    id: "org-name",
-    kind: "identifier",
-    pattern: new RegExp("Gor" + "do" + "Labs", "gi"),
-    description: "the organisation name outside the copyright notice",
   },
   {
     id: "private-repo",
@@ -227,8 +218,6 @@ function allowedIn(ruleId, file) {
       return matchesAny(file, HOSTNAME_ALLOWED_FILES);
     case "support-address":
       return isTestPath(file) || matchesAny(file, HUMAN_CONTACT_FILES) || matchesAny(file, HOSTNAME_ALLOWED_FILES);
-    case "org-name":
-      return matchesAny(file, ORG_NAME_ALLOWED_FILES);
     default:
       return false;
   }

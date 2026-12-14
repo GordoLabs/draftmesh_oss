@@ -304,8 +304,8 @@ describe("tagReady", () => {
 });
 
 describe("the OSS release constants and CLI", () => {
-  it("publishes from the draftmesh/draftmesh repository", () => {
-    expect(REPO_SLUG).toBe("draftmesh/draftmesh");
+  it("publishes from the GordoLabs/draftmesh_oss repository", () => {
+    expect(REPO_SLUG).toBe("GordoLabs/draftmesh_oss");
   });
 
   it("names no hosted DraftMesh host and no retired package", () => {
@@ -380,7 +380,6 @@ describe("npm-publish.yml", () => {
   });
 
   it("names no private repository, retired package or DraftMesh host", () => {
-    expect(text).not.toContain("Gordo" + "Labs");
     expect(text).not.toContain("draftmesh" + "_storage");
     expect(text).not.toContain("draftmesh" + "-mcp");
     expect(text).not.toMatch(new RegExp("[\\w.-]*\\.draftmesh\\.com", "u"));

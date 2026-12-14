@@ -39,7 +39,7 @@ export const MANIFEST_PATHS = {
  * publishing names this exact repository; `release-npm.sh` opens its bump PR
  * against it.
  */
-export const REPO_SLUG = "draftmesh/draftmesh";
+export const REPO_SLUG = "GordoLabs/draftmesh_oss";
 
 /**
  * The first open-source draftmesh version. Every plan, on every channel and

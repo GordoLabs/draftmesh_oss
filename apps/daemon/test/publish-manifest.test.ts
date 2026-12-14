@@ -74,7 +74,7 @@ describe("publishedManifest (p7-interfaces §2)", () => {
       dependencies: {},
     });
     expect(manifest.repository).toEqual({ type: "git", url: REPOSITORY_URL, directory: "apps/daemon" });
-    expect(REPOSITORY_URL).toBe("git+https://github.com/draftmesh/draftmesh.git");
+    expect(REPOSITORY_URL).toBe("git+https://github.com/GordoLabs/draftmesh_oss.git");
     expect(manifest.bin).toEqual({ draftmesh: "bin/draftmesh.js" });
     expect(manifest.peerDependencies).toEqual(PEER.peerDependencies);
     for (const name of Object.keys(manifest.peerDependencies)) {
@@ -105,7 +105,6 @@ describe("publishedManifest (p7-interfaces §2)", () => {
   it("names no hosted DraftMesh hostname", () => {
     const json = JSON.stringify(publishedManifest({ version: "1.0.0", files: FILES, gitHead: SHA, peer: peerDependencyRanges(repoRoot) }));
     expect(json).not.toMatch(new RegExp(`[a-z0-9-]+\\.draftmesh\\.(?:com|dev|app)`, "iu"));
-    expect(json).not.toContain("Gordo" + "Labs");
   });
 });
 

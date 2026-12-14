@@ -11,7 +11,7 @@
 #      `npm-latest`. A job that names an environment its ref is not
 #      allowed into never starts, so it never mints an OIDC token.
 #   2. npm → draftmesh → Settings → Trusted publishing: one GitHub Actions
-#      entry per environment (owner draftmesh, repository draftmesh,
+#      entry per environment (owner GordoLabs, repository draftmesh_oss,
 #      workflow npm-publish.yml, environment npm-dev; and the same with
 #      npm-latest). npm allows up to 10 trusted publishers per package and an
 #      entry's environment field is optional (docs.npmjs.com/trusted-publishers):
@@ -27,8 +27,8 @@
 # stays frozen until the 1.0.0 release PR, which the owner merges.
 #
 # INERT until the owner sets it up. npm accepts a publish from this file only
-# once draftmesh names it as a trusted publisher (owner draftmesh, repo
-# draftmesh, workflow npm-publish.yml, environment npm-dev or npm-latest), and
+# once draftmesh names it as a trusted publisher (owner GordoLabs, repo
+# draftmesh_oss, workflow npm-publish.yml, environment npm-dev or npm-latest), and
 # there is no NPM_TOKEN secret to fall back on. A push to main starts this
 # workflow only when it touches the published manifest (no Actions minutes
 # spent on merges that cannot release),

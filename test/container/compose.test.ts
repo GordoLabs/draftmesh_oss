@@ -55,7 +55,7 @@ describe("docker-compose.yml", () => {
 
   it("draftmesh: the published image, no ports, a named volume at /data, the https public origin", () => {
     const dm = compose.services.draftmesh!;
-    expect(dm.image).toMatch(/^ghcr\.io\/draftmesh\/draftmesh:/);
+    expect(dm.image).toMatch(/^ghcr\.io\/gordolabs\/draftmesh_oss:/);
     expect(dm.ports).toBeUndefined();
     const data = mounts(dm).find((m) => m.target === "/data");
     expect(data).toBeDefined();
