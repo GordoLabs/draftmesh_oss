@@ -61,7 +61,7 @@ size, disk size, SSH access).
 | Variable | Default | Meaning |
 |---|---|---|
 | `domain` | (required) | The public host name, such as `docs.example.com`. |
-| `image` | `ghcr.io/draftmesh/draftmesh:latest` | The image to run. Pin a version tag on a server you keep. |
+| `image` | `ghcr.io/gordolabs/draftmesh_oss:latest` | The image to run. Pin a version tag on a server you keep. |
 | `build_from_git` | empty | Build the image on the server from this https git URL (optional `#ref`) instead of pulling it. |
 | `extra_env` | `{}` | Extra settings from [docs/configuration.md](../../docs/configuration.md) for the server, such as the `oidc` sign-in variables. |
 

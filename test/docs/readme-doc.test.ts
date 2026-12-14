@@ -143,7 +143,7 @@ const CLAIMS: Claim[] = [
     doc: "README.md",
     source: "Dockerfile ENV; apps/daemon/src/oss/config.ts loadOssConfig (provider by bind)",
     check: async () => {
-      expect(README).toContain('docker run -p 4400:4400 -v "$PWD:/data" ghcr.io/draftmesh/draftmesh');
+      expect(README).toContain('docker run -p 4400:4400 -v "$PWD:/data" ghcr.io/gordolabs/draftmesh_oss');
       expect(README).toContain("builtin sign-in because the bind is not loopback");
       const env = dockerfileEnv();
       expect(env.DRAFTMESH_BIND).toBe("0.0.0.0");
@@ -156,11 +156,11 @@ const CLAIMS: Claim[] = [
     },
   },
   {
-    claim: "Container: until published, `docker build -t ghcr.io/draftmesh/draftmesh .` builds the image",
+    claim: "Container: until published, `docker build -t ghcr.io/gordolabs/draftmesh_oss .` builds the image",
     doc: "README.md",
     source: "Dockerfile (repo root, runtime stage ENTRYPOINT draftmesh)",
     check: () => {
-      expect(README).toContain("docker build -t ghcr.io/draftmesh/draftmesh .");
+      expect(README).toContain("docker build -t ghcr.io/gordolabs/draftmesh_oss .");
       expect(existsSync(join(REPO_ROOT, "Dockerfile"))).toBe(true);
       expect(readRepoFile("Dockerfile")).toMatch(/ENTRYPOINT \["draftmesh"\]/);
     },

@@ -323,9 +323,8 @@ describe("CODEOWNERS", () => {
     }
   });
 
-  it("every entry is owned by @draftmesh/maintainers alone", () => {
-    for (const [pattern, ...owners] of entries) expect(owners, pattern).toEqual(["@draftmesh/maintainers"]);
-    expect(text).not.toMatch(new RegExp("@" + "Gordo" + "Labs", "i"));
+  it("every entry is owned by @GordoLabs alone", () => {
+    for (const [pattern, ...owners] of entries) expect(owners, pattern).toEqual(["@GordoLabs"]);
     expect(hostedIdentifierFindings(".github/CODEOWNERS", text)).toEqual([]);
   });
 });

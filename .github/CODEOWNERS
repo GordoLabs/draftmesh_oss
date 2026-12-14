@@ -1,23 +1,23 @@
 # Review owners for the files that control CI, releases, the published package
-# and the container image. A change to any of them asks the maintainers.
+# and the container image. A change to any of them asks the owner.
 
-/.github/                                      @draftmesh/maintainers
+/.github/                                      @GordoLabs
 
-/scripts/release-npm.sh                        @draftmesh/maintainers
-/scripts/npm-release-plan.mjs                  @draftmesh/maintainers
-/scripts/npm-package-smoke.mjs                 @draftmesh/maintainers
+/scripts/release-npm.sh                        @GordoLabs
+/scripts/npm-release-plan.mjs                  @GordoLabs
+/scripts/npm-package-smoke.mjs                 @GordoLabs
 
-/apps/daemon/build.mjs                         @draftmesh/maintainers
-/apps/daemon/bundle-options.mjs                @draftmesh/maintainers
-/apps/daemon/publish-manifest.mjs              @draftmesh/maintainers
-/apps/daemon/optional-packages.mjs             @draftmesh/maintainers
-/apps/daemon/package-bundle.mjs                @draftmesh/maintainers
-/apps/daemon/bundle-graph.mjs                  @draftmesh/maintainers
+/apps/daemon/build.mjs                         @GordoLabs
+/apps/daemon/bundle-options.mjs                @GordoLabs
+/apps/daemon/publish-manifest.mjs              @GordoLabs
+/apps/daemon/optional-packages.mjs             @GordoLabs
+/apps/daemon/package-bundle.mjs                @GordoLabs
+/apps/daemon/bundle-graph.mjs                  @GordoLabs
 
-/Dockerfile                                    @draftmesh/maintainers
-/docker-compose.yml                            @draftmesh/maintainers
-/Caddyfile                                     @draftmesh/maintainers
+/Dockerfile                                    @GordoLabs
+/docker-compose.yml                            @GordoLabs
+/Caddyfile                                     @GordoLabs
 
-/SECURITY.md                                   @draftmesh/maintainers
-/.gitleaks.toml                                @draftmesh/maintainers
-/.gitleaksignore                               @draftmesh/maintainers
+/SECURITY.md                                   @GordoLabs
+/.gitleaks.toml                                @GordoLabs
+/.gitleaksignore                               @GordoLabs

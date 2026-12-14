@@ -11,16 +11,16 @@ variable "domain" {
 variable "image" {
   description = "The DraftMesh container image to run."
   type        = string
-  default     = "ghcr.io/draftmesh/draftmesh:latest"
+  default     = "ghcr.io/gordolabs/draftmesh_oss:latest"
 
   validation {
     condition     = can(regex("^[A-Za-z0-9][A-Za-z0-9._/:@-]*$", var.image))
-    error_message = "image must be a container image reference such as ghcr.io/draftmesh/draftmesh:1.2.3."
+    error_message = "image must be a container image reference such as ghcr.io/gordolabs/draftmesh_oss:1.2.3."
   }
 }
 
 variable "build_from_git" {
-  description = "Build the image on the server instead of pulling it: an https git URL the server can clone without credentials, with an optional #ref (https://github.com/draftmesh/draftmesh.git#main). The result is tagged as var.image. Empty pulls var.image."
+  description = "Build the image on the server instead of pulling it: an https git URL the server can clone without credentials, with an optional #ref (https://github.com/GordoLabs/draftmesh_oss.git#main). The result is tagged as var.image. Empty pulls var.image."
   type        = string
   default     = ""
 

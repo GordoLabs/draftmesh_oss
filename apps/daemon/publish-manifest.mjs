@@ -25,7 +25,7 @@ export const NODE_FLOOR = "24.11.0";
 export const NODE_FLOOR_GAPS = [];
 
 /** npm trusted publishing refuses a package whose repository.url does not name the publishing repo exactly. */
-export const REPOSITORY_URL = "git+https://github.com/draftmesh/draftmesh.git";
+export const REPOSITORY_URL = "git+https://github.com/GordoLabs/draftmesh_oss.git";
 
 /**
  * The repository's browsable https URL, from REPOSITORY_URL's npm form

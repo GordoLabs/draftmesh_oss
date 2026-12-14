@@ -239,7 +239,7 @@ No provider is named, so the non-loopback bind means `builtin` sign-in. The work
 `/data`, so the meta database lives on the volume too, at `/data/.draftmesh/meta.db`.
 
 ```sh
-docker run -p 127.0.0.1:4400:4400 -v "$PWD:/data" ghcr.io/draftmesh/draftmesh
+docker run -p 127.0.0.1:4400:4400 -v "$PWD:/data" ghcr.io/gordolabs/draftmesh_oss
 ```
 
 - Publish the port on `127.0.0.1` as above: the image's public origin is http on this computer.

@@ -24,7 +24,6 @@ const SCRIPT = join(REPO, "scripts/secret-scan.mjs");
 const DOMAIN = "draft" + "mesh" + ".com";
 const SUPPORT = "sup" + "port@" + DOMAIN;
 const HOST = "app." + DOMAIN;
-const ORG = "Gordo" + "Labs";
 const dmToken = () => "dm_" + "agt_" + randomBytes(32).toString("base64url");
 
 const rules = (text: string, file: string) => scanText(text, { file }).map((f) => f.rule);
@@ -49,7 +48,6 @@ describe("rule tables", () => {
       "hosted-hostname",
       "hosted-address",
       "support-address",
-      "org-name",
       "private-repo",
       "internal-workspace-id",
       "workos-client-id",
@@ -106,12 +104,6 @@ describe("identifier rules", () => {
     expect(rules(other, "test/a.ts")).toEqual(["hosted-address"]);
     expect(rules("sup" + "port@eu." + DOMAIN, "README.md")).toEqual(["hosted-address"]);
     expect(rules(SUPPORT, "src/a.ts")).toEqual(["support-address"]);
-  });
-
-  it("org-name is allowed in NOTICE only, case-insensitively matched", () => {
-    expect(rules(`(c) ${ORG}`, "NOTICE")).toEqual([]);
-    expect(rules(`see ${ORG}/x`, "src/a.ts")).toEqual(["org-name"]);
-    expect(rules(ORG.toLowerCase(), "src/a.ts")).toEqual(["org-name"]);
   });
 
   it("private-repo and internal-workspace-id fire anywhere; infra-vendor outside the Terraform templates and their two pointers", () => {

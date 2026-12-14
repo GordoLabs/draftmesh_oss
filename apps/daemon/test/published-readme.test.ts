@@ -9,8 +9,8 @@ import { describe, expect, it } from "vitest";
 import { REPOSITORY_URL, publishedReadme, repositoryWebUrl } from "../publish-manifest.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-const WEB = "https://github.com/draftmesh/draftmesh";
-const RAW = "https://raw.githubusercontent.com/draftmesh/draftmesh";
+const WEB = "https://github.com/GordoLabs/draftmesh_oss";
+const RAW = "https://raw.githubusercontent.com/GordoLabs/draftmesh_oss";
 
 describe("repositoryWebUrl", () => {
   it("turns the npm repository URL into the browsable one", () => {

@@ -4,8 +4,8 @@
 # folder store on the mounted volume and builtin sign-in because the bind is not
 # loopback.
 #
-#   docker build -t ghcr.io/draftmesh/draftmesh .
-#   docker run -p 127.0.0.1:4400:4400 -v "$PWD:/data" ghcr.io/draftmesh/draftmesh
+#   docker build -t ghcr.io/gordolabs/draftmesh_oss .
+#   docker run -p 127.0.0.1:4400:4400 -v "$PWD:/data" ghcr.io/gordolabs/draftmesh_oss
 #
 # On Linux, add --user "$(id -u):$(id -g)" so files written to the bind mount
 # belong to you. Builtin sign-in over plain http is meant for http://localhost
@@ -35,7 +35,7 @@ RUN pnpm install --offline --frozen-lockfile \
  && mkdir /out && npm pack ./apps/daemon/dist --pack-destination /out
 
 FROM ${NODE_IMAGE} AS runtime
-LABEL org.opencontainers.image.source="https://github.com/draftmesh/draftmesh" \
+LABEL org.opencontainers.image.source="https://github.com/GordoLabs/draftmesh_oss" \
       org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.title="DraftMesh"
 COPY --from=build /out/ /tmp/pkg/

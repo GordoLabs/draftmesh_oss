@@ -5,10 +5,10 @@ region  = "us-central1"
 zone    = "us-central1-a"
 
 # Pin the version you run:
-# image = "ghcr.io/draftmesh/draftmesh:1.2.3"
+# image = "ghcr.io/gordolabs/draftmesh_oss:1.2.3"
 
 # Or build the image on the server (pick a machine_type with 4 GB of memory or more):
-# build_from_git = "https://github.com/draftmesh/draftmesh.git#main"
+# build_from_git = "https://github.com/GordoLabs/draftmesh_oss.git#main"
 # machine_type   = "e2-medium"
 
 # Let Terraform create the DNS record in a Cloud DNS zone you own:

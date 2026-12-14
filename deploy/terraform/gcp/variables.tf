@@ -12,7 +12,7 @@ variable "name" {
 variable "image" {
   description = "The DraftMesh container image to run. Pin a version tag for a server you keep."
   type        = string
-  default     = "ghcr.io/draftmesh/draftmesh:latest"
+  default     = "ghcr.io/gordolabs/draftmesh_oss:latest"
 }
 
 variable "build_from_git" {
