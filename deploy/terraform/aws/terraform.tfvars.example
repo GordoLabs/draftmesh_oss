@@ -1,0 +1,23 @@
+# Copy to terraform.tfvars and edit.
+domain            = "docs.example.com"
+region            = "us-east-1"
+ssh_public_key    = "ssh-ed25519 AAAA... you@example.com"
+ssh_allowed_cidrs = ["203.0.113.7/32"] # your own address
+
+# Pin the version you run:
+# image = "ghcr.io/gordolabs/draftmesh_oss:1.2.3"
+
+# Or build the image on the server (pick an instance_type with 4 GB of memory or more):
+# build_from_git = "https://github.com/GordoLabs/draftmesh_oss.git#main"
+# instance_type  = "t3.medium"
+
+# Let Terraform create the DNS record in a Route 53 zone you own:
+# route53_zone_id = "Z0123456789ABCDEFGHIJ"
+
+# Extra server settings (docs/configuration.md):
+# extra_env = {
+#   DRAFTMESH_AUTH_PROVIDER      = "oidc"
+#   DRAFTMESH_OIDC_ISSUER        = "https://id.example.com"
+#   DRAFTMESH_OIDC_CLIENT_ID     = "draftmesh"
+#   DRAFTMESH_OIDC_CLIENT_SECRET = "..."
+# }

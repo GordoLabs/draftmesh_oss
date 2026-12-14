@@ -14,6 +14,7 @@ editor, keeps review threads beside the text, and gives agents the same door thr
 | Keep it | `npm i -g draftmesh` then `draftmesh init` | Writes `draftmesh.config.yml` after three questions: where documents live, who signs in, which port. |
 | Container | `docker run -p 4400:4400 -v "$PWD:/data" ghcr.io/gordolabs/draftmesh_oss` | Same host, folder store on the mounted volume, builtin sign-in because the bind is not loopback. |
 | Team server | [`docker-compose.yml`](docker-compose.yml) in this repo | Host plus Caddy for TLS. No database service; SQLite on the volume. |
+| A cloud server | [`deploy/terraform`](deploy/terraform/README.md) | Terraform for the team server on AWS, Google Cloud, DigitalOcean or a Linux server you already have. |
 | Throwaway | `DRAFTMESH_STORE=temp: draftmesh start` | Documents are held in memory and lost when the server stops, for previews and demos. |
 
 Needs Node ≥ 24.11.

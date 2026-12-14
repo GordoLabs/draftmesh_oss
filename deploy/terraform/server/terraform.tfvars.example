@@ -1,0 +1,19 @@
+# Copy to terraform.tfvars and edit.
+domain   = "docs.example.com"
+host     = "203.0.113.10"
+ssh_user = "root"
+# ssh_private_key_path = "~/.ssh/id_ed25519" # empty uses your SSH agent
+
+# Pin the version you run:
+# image = "ghcr.io/gordolabs/draftmesh_oss:1.2.3"
+
+# Or build the image on the server (wants 4 GB of memory or more):
+# build_from_git = "https://github.com/GordoLabs/draftmesh_oss.git#main"
+
+# Extra server settings (docs/configuration.md):
+# extra_env = {
+#   DRAFTMESH_AUTH_PROVIDER      = "oidc"
+#   DRAFTMESH_OIDC_ISSUER        = "https://id.example.com"
+#   DRAFTMESH_OIDC_CLIENT_ID     = "draftmesh"
+#   DRAFTMESH_OIDC_CLIENT_SECRET = "..."
+# }

@@ -1,0 +1,76 @@
+variable "domain" {
+  description = "The public host name people open, such as docs.example.com."
+  type        = string
+}
+
+variable "name" {
+  description = "The name given to the resources this configuration creates."
+  type        = string
+  default     = "draftmesh"
+}
+
+variable "image" {
+  description = "The DraftMesh container image to run. Pin a version tag for a server you keep."
+  type        = string
+  default     = "ghcr.io/gordolabs/draftmesh_oss:latest"
+}
+
+variable "build_from_git" {
+  description = "Build the image on the server instead of pulling it: an https git URL with an optional #ref. Empty pulls var.image."
+  type        = string
+  default     = ""
+}
+
+variable "extra_env" {
+  description = "Extra DRAFTMESH_* settings for the server, as documented in docs/configuration.md (for example the oidc sign-in settings)."
+  type        = map(string)
+  default     = {}
+  sensitive   = true
+}
+
+variable "project" {
+  description = "The Google Cloud project id. The Compute Engine API must be enabled in it."
+  type        = string
+}
+
+variable "region" {
+  description = "The region for the static address."
+  type        = string
+  default     = "us-central1"
+}
+
+variable "zone" {
+  description = "The zone for the VM and its data disk; it must be in var.region."
+  type        = string
+  default     = "us-central1-a"
+}
+
+variable "machine_type" {
+  description = "The VM's machine type. Building the image on the server (build_from_git) wants 4 GB of memory or more."
+  type        = string
+  default     = "e2-small"
+}
+
+variable "data_disk_gb" {
+  description = "The size of the data disk, in GB. It holds the documents, the meta database and the certificates, and outlives the VM."
+  type        = number
+  default     = 20
+}
+
+variable "network" {
+  description = "The VPC network the VM joins."
+  type        = string
+  default     = "default"
+}
+
+variable "ssh_allowed_cidrs" {
+  description = "The address ranges allowed to reach SSH. The default is Google's Identity-Aware Proxy range, which is what `gcloud compute ssh --tunnel-through-iap` comes from. An empty list closes SSH."
+  type        = list(string)
+  default     = ["35.235.240.0/20"]
+}
+
+variable "dns_managed_zone" {
+  description = "The name of a Cloud DNS managed zone to create the DNS record for var.domain in. Empty leaves DNS to you."
+  type        = string
+  default     = ""
+}

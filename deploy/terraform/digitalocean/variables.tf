@@ -1,0 +1,63 @@
+variable "domain" {
+  description = "The public host name people open, such as docs.example.com."
+  type        = string
+}
+
+variable "name" {
+  description = "The name given to the resources this configuration creates."
+  type        = string
+  default     = "draftmesh"
+}
+
+variable "image" {
+  description = "The DraftMesh container image to run. Pin a version tag for a server you keep."
+  type        = string
+  default     = "ghcr.io/gordolabs/draftmesh_oss:latest"
+}
+
+variable "build_from_git" {
+  description = "Build the image on the server instead of pulling it: an https git URL with an optional #ref. Empty pulls var.image."
+  type        = string
+  default     = ""
+}
+
+variable "extra_env" {
+  description = "Extra DRAFTMESH_* settings for the server, as documented in docs/configuration.md (for example the oidc sign-in settings)."
+  type        = map(string)
+  default     = {}
+  sensitive   = true
+}
+
+variable "region" {
+  description = "The DigitalOcean region slug."
+  type        = string
+  default     = "nyc3"
+}
+
+variable "size" {
+  description = "The Droplet size slug. Building the image on the server (build_from_git) wants 4 GB of memory or more."
+  type        = string
+  default     = "s-1vcpu-2gb"
+}
+
+variable "data_disk_gb" {
+  description = "The size of the data volume, in GB. It holds the documents, the meta database and the certificates, and outlives the Droplet."
+  type        = number
+  default     = 20
+}
+
+variable "ssh_key_fingerprints" {
+  description = "The fingerprints (or ids) of SSH keys already in your DigitalOcean account, allowed to sign in as root. You need SSH once, to read the setup link."
+  type        = list(string)
+}
+
+variable "ssh_allowed_cidrs" {
+  description = "The address ranges allowed to reach SSH, such as [\"203.0.113.7/32\"]. An empty list closes SSH."
+  type        = list(string)
+}
+
+variable "dns_zone" {
+  description = "A domain managed in DigitalOcean DNS (example.com) to create the record for var.domain in. Empty leaves DNS to you."
+  type        = string
+  default     = ""
+}

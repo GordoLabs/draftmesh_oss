@@ -1,0 +1,75 @@
+variable "domain" {
+  description = "The public host name people open, such as docs.example.com. Its DNS record must point at the server before Caddy can get a certificate."
+  type        = string
+
+  validation {
+    condition     = can(regex("^([a-z0-9]([a-z0-9-]*[a-z0-9])?\\.)+[a-z]{2,}$", var.domain))
+    error_message = "domain must be a lower-case DNS name such as docs.example.com, with no scheme, port or path."
+  }
+}
+
+variable "image" {
+  description = "The DraftMesh container image to run."
+  type        = string
+  default     = "ghcr.io/gordolabs/draftmesh_oss:latest"
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9][A-Za-z0-9._/:@-]*$", var.image))
+    error_message = "image must be a container image reference such as ghcr.io/gordolabs/draftmesh_oss:1.2.3."
+  }
+}
+
+variable "build_from_git" {
+  description = "Build the image on the server instead of pulling it: an https git URL the server can clone without credentials, with an optional #ref (https://github.com/GordoLabs/draftmesh_oss.git#main). The result is tagged as var.image. Empty pulls var.image."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.build_from_git == "" || can(regex("^https://[A-Za-z0-9._~/:#-]+$", var.build_from_git))
+    error_message = "build_from_git must be empty or an https git URL, optionally ending in #<ref>."
+  }
+}
+
+variable "data_device" {
+  description = "The block device of a dedicated data disk, mounted at var.data_dir (and formatted as ext4 when it is empty). Empty keeps the data in var.data_dir on the machine's own disk."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.data_device == "" || can(regex("^/dev/[A-Za-z0-9._/-]+$", var.data_device))
+    error_message = "data_device must be empty or a path under /dev."
+  }
+}
+
+variable "data_dir" {
+  description = "The folder on the server that holds the documents, the meta database and Caddy's certificates."
+  type        = string
+  default     = "/var/lib/draftmesh"
+
+  validation {
+    condition     = can(regex("^/[A-Za-z0-9._/-]+$", var.data_dir))
+    error_message = "data_dir must be an absolute path of letters, digits, dots, dashes, underscores and slashes."
+  }
+}
+
+variable "extra_env" {
+  description = "Extra DRAFTMESH_* settings (and credentials a store needs, such as AWS_ACCESS_KEY_ID) for the DraftMesh container, as documented in docs/configuration.md."
+  type        = map(string)
+  default     = {}
+  sensitive   = true
+
+  validation {
+    condition     = alltrue([for k in keys(var.extra_env) : can(regex("^[A-Za-z_][A-Za-z0-9_]*$", k))])
+    error_message = "extra_env names must be environment variable names."
+  }
+  validation {
+    condition = length(setintersection(keys(var.extra_env), [
+      "DRAFTMESH_BIND", "DRAFTMESH_PORT", "DRAFTMESH_PUBLIC_ORIGIN", "DRAFTMESH_TRUSTED_PROXY",
+    ])) == 0
+    error_message = "extra_env may not set DRAFTMESH_BIND, DRAFTMESH_PORT, DRAFTMESH_PUBLIC_ORIGIN or DRAFTMESH_TRUSTED_PROXY: the deployment sets them."
+  }
+  validation {
+    condition     = alltrue([for v in values(var.extra_env) : !can(regex("['\\r\\n]", v))])
+    error_message = "extra_env values may not contain a single quote or a line break."
+  }
+}

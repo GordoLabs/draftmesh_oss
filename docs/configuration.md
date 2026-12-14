@@ -260,6 +260,10 @@ The compose file sets `DRAFTMESH_PUBLIC_ORIGIN` to `https://` plus `DRAFTMESH_DO
 `DRAFTMESH_VERSION` picks the image tag (default `latest`). Documents and the meta database live on
 the `draftmesh-data` volume.
 
+**On a cloud server**, [`deploy/terraform`](../deploy/terraform/README.md) holds Terraform that
+creates the machine and starts this same team server on it: one configuration each for AWS, Google
+Cloud and DigitalOcean, and one that sets up a Linux server you already have over SSH.
+
 ## `draftmesh start`
 
 ```sh
