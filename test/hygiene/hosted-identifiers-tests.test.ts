@@ -49,7 +49,7 @@ describe("hosted identifiers in test files (outside apps/web)", () => {
     expect(findings).toEqual([]);
   });
 
-  // ci.yml's test job runs `node scripts/secret-scan.mjs --kinds identifier` over every tracked
+  // .woodpecker/test.yml runs `node scripts/secret-scan.mjs --kinds identifier` over every tracked
   // file; PENDING_OWNER above only narrows THIS guard, so the CI step must pass on its own too.
   it("the CI identifier scan (`secret-scan.mjs --kinds identifier`) exits 0 on the repository", () => {
     let stdout = "";

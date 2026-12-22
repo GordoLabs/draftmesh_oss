@@ -1,0 +1,21 @@
+# Builds the container image and runs the container suite against it. The image stays in the step's
+# own Docker daemon: nothing logs in or pushes. Privileged for the same reason as docker-suites.yml.
+when:
+  - event: pull_request
+  - event: push
+    branch: main
+  - event: manual
+
+steps:
+  - name: install
+    image: node:24.11.0-trixie@sha256:a75ed9c7becfe811193585ef566d7b21e09141ad6377613e39236a1b22135a49
+    commands:
+      - scripts/ci/run.sh pnpm install --frozen-lockfile
+
+  - name: build-and-test
+    image: node:24.11.0-trixie@sha256:a75ed9c7becfe811193585ef566d7b21e09141ad6377613e39236a1b22135a49
+    privileged: true
+    environment:
+      DM_TEST_CONTAINER_IMAGE: draftmesh:ci
+    commands:
+      - scripts/ci/run.sh --docker sh -c 'docker build -t draftmesh:ci --build-arg DRAFTMESH_BUILD_COMMIT="$CI_COMMIT_SHA" . && pnpm exec vitest run test/container/container.docker.test.ts'

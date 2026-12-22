@@ -1,0 +1,37 @@
+# The `.docker.test.ts` files, grouped by the container they start (testcontainers). Every such file
+# belongs to exactly one group here or to container.yml; test/ci/pipelines.test.ts checks the
+# grouping is complete and disjoint.
+#
+# The test step is privileged because it runs its own Docker daemon (scripts/ci/run.sh). That needs
+# the repository's Trusted → Security setting, and it means a pipeline can take over the agent's
+# host: see "Who may run a pipeline" in deploy/ci/README.md.
+when:
+  - event: pull_request
+  - event: push
+    branch: main
+  - event: manual
+
+matrix:
+  include:
+    - SUITE: postgres
+      FILES: >-
+        test/stores/postgres-store.docker.test.ts
+        test/stores/postgres.contract.docker.test.ts
+        test/stores/portability.docker.test.ts
+        test/stores/registry-real-loaders.docker.test.ts
+    - SUITE: s3
+      FILES: test/stores/s3.contract.docker.test.ts
+    - SUITE: keycloak
+      FILES: apps/daemon/test/oss/oidc-keycloak.docker.test.ts
+
+steps:
+  - name: install
+    image: node:24.11.0-trixie@sha256:a75ed9c7becfe811193585ef566d7b21e09141ad6377613e39236a1b22135a49
+    commands:
+      - scripts/ci/run.sh pnpm install --frozen-lockfile
+
+  - name: test
+    image: node:24.11.0-trixie@sha256:a75ed9c7becfe811193585ef566d7b21e09141ad6377613e39236a1b22135a49
+    privileged: true
+    commands:
+      - scripts/ci/run.sh --docker pnpm exec vitest run ${FILES}

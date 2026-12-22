@@ -106,12 +106,14 @@ describe("identifier rules", () => {
     expect(rules(SUPPORT, "src/a.ts")).toEqual(["support-address"]);
   });
 
-  it("private-repo and internal-workspace-id fire anywhere; infra-vendor outside the Terraform templates and their two pointers", () => {
+  it("private-repo and internal-workspace-id fire anywhere; infra-vendor outside deploy/ and the documents about deploying", () => {
     expect(rules("draftmesh" + "_storage/apps", "test/a.ts")).toEqual(["private-repo"]);
     expect(rules("ws " + "01M03351" + "BGZ4EFZ0CARE8HGEJ4", "README.md")).toEqual(["internal-workspace-id"]);
     expect(rules("Digital" + "Ocean droplet", "docs/a.md")).toEqual(["infra-vendor"]);
     expect(rules("Digital" + "Ocean droplet", "apps/daemon/src/a.ts")).toEqual(["infra-vendor"]);
     expect(rules("Digital" + "Ocean droplet", "deploy/terraform/README.md")).toEqual([]);
+    expect(rules("Digital" + "Ocean droplet", "docs/deployment.md")).toEqual([]);
+    expect(rules("Digital" + "Ocean droplet", "scripts/ci/run.sh")).toEqual(["infra-vendor"]);
     expect(rules("Digital" + "Ocean droplet", "README.md")).toEqual([]);
     expect(rules("draftmesh-storage", "src/a.ts")).toEqual([]);
   });
@@ -337,7 +339,7 @@ describe("gitleaks config", () => {
     }
   });
 
-  // CI (pr-checks.yml) runs gitleaks in GIT mode over the PR's commits: the path allowlist must not
+  // CI (.woodpecker/security.yml) runs gitleaks in GIT mode over the PR's commits: the path allowlist must not
   // hide a committed token under .claude/ (settings.json is shared), .draftmesh/ or a stray dist/.
   it.skipIf(!hasGitleaks)("git mode: tokens committed under .claude/, .draftmesh/ and a non-build dist/ are found", () => {
     const dir = tmp("dm-gitleaks-git-");

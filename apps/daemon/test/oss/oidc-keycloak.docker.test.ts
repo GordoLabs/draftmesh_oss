@@ -29,7 +29,10 @@ async function containerRuntimeAvailable(): Promise<boolean> {
     return false;
   }
 }
+/** CI's Docker suites set this: a suite that would skip itself fails instead. */
+const requireDocker = process.env.DM_TEST_REQUIRE_DOCKER === "1";
 const dockerUp = await containerRuntimeAvailable();
+if (requireDocker && !dockerUp) throw new Error("DM_TEST_REQUIRE_DOCKER=1, but no container runtime answered");
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REALM_JSON = path.join(HERE, "fixtures", "keycloak-realm.json");
@@ -163,6 +166,7 @@ describe.skipIf(!dockerUp)("oidc against Keycloak (docker)", () => {
     const kcHost = started.getHost();
     if (!LOOPBACK.has(kcHost)) {
       skipReason = `the container host "${kcHost}" is not loopback; an http issuer is only allowed on loopback`;
+      if (requireDocker) throw new Error(skipReason);
       return;
     }
     const hostPart = kcHost.includes(":") && !kcHost.startsWith("[") ? `[${kcHost}]` : kcHost;

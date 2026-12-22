@@ -11,9 +11,13 @@ const PROBE_TIMEOUT_MS = 3_000;
 let probe: Promise<boolean> | undefined;
 
 /** true iff a container runtime answers within 3 s (testcontainers getContainerRuntimeClient).
- *  Memoised per process. Never throws. */
+ *  Memoised per process. Throws only under DM_TEST_REQUIRE_DOCKER=1 (CI's Docker suites), where a
+ *  skipped suite would pass without testing anything. */
 export function dockerAvailable(): Promise<boolean> {
-  probe ??= detect();
+  probe ??= detect().then((available) => {
+    if (!available && process.env.DM_TEST_REQUIRE_DOCKER === "1") throw new Error("DM_TEST_REQUIRE_DOCKER=1, but no container runtime answered");
+    return available;
+  });
   return probe;
 }
 

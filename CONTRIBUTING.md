@@ -58,7 +58,8 @@ const docker = await dockerAvailable();
 describe.skipIf(!docker)("…", () => { /* … */ });
 ```
 
-The default suite must pass with Docker stopped; CI checks that.
+The default suite must pass with Docker stopped; CI checks that. The pipelines are in `.woodpecker/`
+and run on Woodpecker CI; [deploy/ci/README.md](deploy/ci/README.md) shows how to run them yourself.
 
 ## 4. Building the package
 
@@ -70,7 +71,7 @@ node scripts/npm-package-smoke.mjs --tgz /tmp/packs/draftmesh-<version>.tgz --ve
 
 `<version>` is the `version` in `apps/daemon/package.json`, which a local build stamps unchanged: a
 stable `X.Y.Z`, so the channel is `latest`. (`--channel dev` expects the `X.Y.Z-dev.N.g<sha7>`
-version only the release workflow writes.) Add `--commit <sha>` only when you built from a clean
+version only CI writes.) Add `--commit <sha>` only when you built from a clean
 tree at that commit: the build records the commit only then.
 
 Maintainers publish; contributors never run `npm publish`.

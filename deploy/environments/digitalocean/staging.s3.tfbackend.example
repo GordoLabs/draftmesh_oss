@@ -1,0 +1,14 @@
+# deploy/environments/digitalocean/staging.s3.tfbackend: staging's Terraform state in a Spaces bucket.
+# The bucket must exist and be private. `key` must differ for every environment. Credentials: a
+# Spaces access key in AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY. There is no state lock here, so
+# never run two applies for one environment at once (the deploy pipeline runs one at a time).
+bucket    = "example-terraform-state"
+key       = "draftmesh/staging.tfstate"
+region    = "us-east-1" # required by the backend, ignored by Spaces
+endpoints = { s3 = "https://nyc3.digitaloceanspaces.com" }
+
+skip_credentials_validation = true
+skip_requesting_account_id  = true
+skip_metadata_api_check     = true
+skip_region_validation      = true
+skip_s3_checksum            = true

@@ -1,0 +1,46 @@
+# The default suite on the supported Node range: the floor in apps/daemon/publish-manifest.mjs, plus
+# the Active LTS. scripts/ci/run.sh fails the step if a Docker daemon is reachable, so a test that
+# needs a container runtime and lacks the `.docker.test.ts` skip guard fails here instead of passing
+# by accident.
+#
+# Every pipeline in this folder: publishes nothing, reads no secret, and pins its images by digest.
+# How to run them on your own Woodpecker server: deploy/ci/README.md.
+when:
+  - event: pull_request
+  - event: push
+    branch: main
+  - event: manual
+
+matrix:
+  include:
+    - NODE_VERSION: "24.11.0"
+      NODE_IMAGE: node:24.11.0-trixie@sha256:a75ed9c7becfe811193585ef566d7b21e09141ad6377613e39236a1b22135a49
+    - NODE_VERSION: "26"
+      NODE_IMAGE: node:26-trixie@sha256:92161bd46fb90ae229ff170d73c37f231bb152f52d2264b72b8ac5d00c760f21
+
+steps:
+  - name: install
+    image: ${NODE_IMAGE}
+    commands:
+      - scripts/ci/run.sh pnpm install --frozen-lockfile
+
+  - name: typecheck
+    image: ${NODE_IMAGE}
+    commands:
+      - scripts/ci/run.sh pnpm typecheck
+    when:
+      - event: [pull_request, push, manual]
+        matrix:
+          NODE_VERSION: "24.11.0"
+
+  - name: test
+    image: ${NODE_IMAGE}
+    environment:
+      VITEST_MAX_WORKERS: "2"
+    commands:
+      - scripts/ci/run.sh pnpm test
+
+  - name: identifier-scan
+    image: ${NODE_IMAGE}
+    commands:
+      - scripts/ci/run.sh node scripts/secret-scan.mjs --kinds identifier

@@ -1,0 +1,46 @@
+# A small Woodpecker CI server (https://woodpecker-ci.org, Apache-2.0): the server, one agent and
+# Caddy for TLS. Setup, forges and security: README.md beside this file.
+#
+#   cp .env.example .env && $EDITOR .env && docker compose up -d
+#
+# Run it on a machine of its own, never on a DraftMesh server: the agent holds the Docker socket, so
+# whoever controls a pipeline controls this machine.
+services:
+  server:
+    image: woodpeckerci/woodpecker-server:v3.21.0@sha256:54000bd06b022dcac0b8fd987072c43766ed10b7643cf25ad9ff70af51196f08
+    restart: unless-stopped
+    env_file: [.env]
+    environment:
+      WOODPECKER_HOST: https://${CI_DOMAIN:?set CI_DOMAIN to the public host name}
+      WOODPECKER_AGENT_SECRET: ${WOODPECKER_AGENT_SECRET:?run openssl rand -hex 32}
+      WOODPECKER_ADMIN: ${WOODPECKER_ADMIN:?set your user name on the code host}
+      # Only the people WOODPECKER_ADMIN names, and those an admin adds, may sign in.
+      WOODPECKER_OPEN: "false"
+      # A pull request from a fork waits for a maintainer's approval before anything runs.
+      WOODPECKER_DEFAULT_APPROVAL_MODE: ${WOODPECKER_DEFAULT_APPROVAL_MODE:-forks}
+    volumes:
+      - woodpecker-server:/var/lib/woodpecker
+  agent:
+    image: woodpeckerci/woodpecker-agent:v3.21.0@sha256:9cf65859a977c20b44f27d4a1d69a5d1fcb2dfae21d2f6a08711f2b3cfac4e72
+    command: agent
+    restart: unless-stopped
+    depends_on: [server]
+    environment:
+      WOODPECKER_SERVER: server:9000
+      WOODPECKER_AGENT_SECRET: ${WOODPECKER_AGENT_SECRET:?run openssl rand -hex 32}
+      WOODPECKER_MAX_WORKFLOWS: ${WOODPECKER_MAX_WORKFLOWS:-2}
+    volumes:
+      - woodpecker-agent:/etc/woodpecker
+      - /var/run/docker.sock:/var/run/docker.sock
+  caddy:
+    image: caddy:2@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7
+    restart: unless-stopped
+    depends_on: [server]
+    ports: ["80:80", "443:443"]
+    command: caddy reverse-proxy --from ${CI_DOMAIN:?set CI_DOMAIN to the public host name} --to server:8000
+    volumes:
+      - caddy-data:/data
+volumes:
+  woodpecker-server:
+  woodpecker-agent:
+  caddy-data:

@@ -2,6 +2,9 @@
 # and the container image. A change to any of them asks the owner.
 
 /.github/                                      @GordoLabs
+/.woodpecker/                                  @GordoLabs
+/scripts/ci/                                   @GordoLabs
+/deploy/                                       @GordoLabs
 
 /scripts/release-npm.sh                        @GordoLabs
 /scripts/npm-release-plan.mjs                  @GordoLabs

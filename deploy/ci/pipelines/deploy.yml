@@ -1,0 +1,41 @@
+# OPT-IN: copy to .woodpecker/deploy.yml in your fork and set the cloud and image name below.
+#
+# Deploys the image built from a commit to one environment. Nothing deploys on its own: open a
+# finished pipeline in Woodpecker, choose Deploy and name the environment (staging, production). To
+# promote a build, deploy the same pipeline to the next environment. The repository setting "Allow
+# deployments" must be on.
+#
+# The name you type picks everything: deploy/environments/<cloud>/<name>.tfvars, its state file, and
+# the secrets <name>_digitalocean_token, <name>_state_access_key_id, <name>_state_secret_access_key
+# and <name>_extra_env (event: deployment). An environment with a missing file or secret fails.
+when:
+  - event: deployment
+
+# One deployment per environment at a time.
+concurrency:
+  group: deploy-${CI_PIPELINE_DEPLOY_TARGET}
+  limit: 1
+
+steps:
+  - name: check-image
+    image: docker:29-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439
+    environment:
+      IMAGE: registry.example.com/draftmesh # the same as in image.yml
+    commands:
+      - scripts/ci/check-image.sh "$IMAGE:$CI_COMMIT_SHA"
+
+  - name: deploy
+    image: hashicorp/terraform:1.14@sha256:1d10ec4073f4ddbdf34a28540a3b9250852ab500cb1c53f68c8bd17d82f474d8
+    environment:
+      CLOUD: digitalocean # or aws
+      IMAGE: registry.example.com/draftmesh # the same as in image.yml
+      DIGITALOCEAN_TOKEN: # on AWS, delete these two lines
+        from_secret: ${CI_PIPELINE_DEPLOY_TARGET}_digitalocean_token
+      AWS_ACCESS_KEY_ID: # the state bucket's key; on AWS, also the key that manages the server
+        from_secret: ${CI_PIPELINE_DEPLOY_TARGET}_state_access_key_id
+      AWS_SECRET_ACCESS_KEY:
+        from_secret: ${CI_PIPELINE_DEPLOY_TARGET}_state_secret_access_key
+      TF_VAR_extra_env: # a JSON object of server settings; {} when you have none
+        from_secret: ${CI_PIPELINE_DEPLOY_TARGET}_extra_env
+    commands:
+      - deploy/terraform/env.sh "$CLOUD" "$CI_PIPELINE_DEPLOY_TARGET" deploy -var "image=$IMAGE:$CI_COMMIT_SHA"

@@ -66,6 +66,7 @@ printf 'npm %s\\n' "$*" >> "$CALLS"
 # #1088: after publishing, print_integrity reads the tarball back.
 if [[ "$1" == view && "$3" == dist.integrity ]]; then echo 'sha512-stub'; exit 0; fi
 if [[ "$1" == whoami && -n "\${TAMPER_ON_WHOAMI:-}" ]]; then for f in "$(cat "$FIXTURE/packdest")"/*.tgz; do printf 'late' >> "$f"; done; exit 0; fi
+if [[ "$1" == pack && "$2" == draftmesh@* && -n "\${NOT_SERVED_YET:-}" ]]; then exit 1; fi
 if [[ "$1" == pack ]]; then
  dest=.; [[ "\${3:-}" == --pack-destination ]] && dest="$4" && echo "$dest" > "$FIXTURE/packdest"
  version="$(node -p 'require("./apps/daemon/dist/package.json").version' 2>/dev/null || echo x)"
@@ -116,9 +117,13 @@ describe("release-npm.sh: the bump PR", () => {
     // The shim's workspace version is internal now: neither read nor bumped.
     expect(JSON.parse(readFileSync(join(f.root, "packages/mcp/package.json"), "utf8")).version).toBe("0.3.19");
     const body = readFileSync(join(f.root, "body"), "utf8");
-    expect(body).toContain("Human merge hold"); expect(body).toContain("unarmed");
+    expect(body).toContain("Human merge hold");
+    expect(body).toContain("Merging this does not publish.");
+    expect(body).toContain("`scripts/release-npm.sh --publish`");
+    expect(r.stdout).toContain("merging does not publish");
     expect(body).toContain("the self-hosted server, CLI and web app");
-    expect(body).toContain("when NPM_LATEST_PUBLISH_ENABLED is true");
+    // The retired GitHub Actions publish path.
+    expect(body).not.toMatch(/npm-publish\.yml|PUBLISH_ENABLED|trusted publish/iu);
     expect(body).not.toContain("draftmesh" + "-mcp");
     expect(body).not.toContain("--deprecate-mcp");
   });
@@ -236,6 +241,19 @@ describe("release-npm.sh --publish", () => {
     expect(r.stdout).toContain("draftmesh@1.0.0 sha256 ");
     expect(r.stdout).not.toContain("draftmesh-mcp@");
     expect(r.stdout).toContain("integrity sha512-stub");
+  });
+  it.each([{}, { PUBLISHED_SHA: "head" }])("prints the tag commands for the published commit without running them %j", env => {
+    const r = released(env).run(["--publish"], "y\ny\n");
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain('git tag -a v1.0.0 head -m "draftmesh 1.0.0"\n  git push origin v1.0.0\n');
+    expect(r.calls).not.toMatch(/git (tag|push)/u);
+    // A dry run published nothing, so there is nothing to tag.
+    expect(released(env).run(["--publish", "--dry-run"], "").stdout).not.toContain("git tag");
+  });
+  it("still prints the tag commands when npm does not serve the new version yet", () => {
+    const r = released({ NOT_SERVED_YET: "1" }).run(["--publish"], "y\ny\n");
+    expect(r.calls).toContain("npm publish");
+    expect(r.stdout).toContain("git push origin v1.0.0");
   });
   it("resumes a release already published from the same commit without publishing again", () => {
     const r = released({ PUBLISHED_SHA: "head" }).run(["--publish"], "y\ny\n");

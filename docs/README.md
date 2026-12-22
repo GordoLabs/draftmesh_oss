@@ -4,6 +4,8 @@ Start with the [project README](../README.md) for installing and running DraftMe
 
 - [configuration.md](configuration.md): `draftmesh.config.yml` and the environment variables that
   override it. Read it before you run a server for more than one person.
+- [deployment.md](deployment.md): putting a server on AWS or DigitalOcean, separate staging and
+  production environments, and deploying from CI. Read it when a team will use your server.
 - [agents.md](agents.md): adding agents, their roles and tokens, and connecting them over `/mcp`.
   Read it before you hand an agent access to your documents.
 - [adapters.md](adapters.md): the stores a workspace's documents can live in.

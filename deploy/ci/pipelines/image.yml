@@ -1,0 +1,26 @@
+# OPT-IN: copy to .woodpecker/image.yml in your fork and set the image name below.
+#
+# Every push to main builds the container image and pushes it to your registry as
+# <image>:<commit sha>, which is what deploy.yml deploys. A git tag vX.Y.Z names the image already built
+# from that commit <image>:X.Y.Z. Needs an x86-64 agent: that is what the servers are.
+#
+# Repository secrets: registry_user, registry_password (events: push, tag). The push step is
+# privileged, like .woodpecker/docker-suites.yml, and needs Trusted → Security.
+when:
+  - event: push
+    branch: main
+  - event: tag
+    ref: refs/tags/v*
+
+steps:
+  - name: build-and-push
+    image: node:24.11.0-trixie@sha256:a75ed9c7becfe811193585ef566d7b21e09141ad6377613e39236a1b22135a49
+    privileged: true
+    environment:
+      IMAGE: registry.example.com/draftmesh # your registry; keep deploy.yml the same
+      REGISTRY_USER:
+        from_secret: registry_user
+      REGISTRY_PASSWORD:
+        from_secret: registry_password
+    commands:
+      - scripts/ci/run.sh --docker scripts/ci/image.sh "$IMAGE" "$CI_COMMIT_SHA" "$CI_COMMIT_TAG"

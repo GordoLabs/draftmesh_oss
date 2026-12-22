@@ -16,6 +16,9 @@ to run. Documents, the SQLite meta database and the certificates live in one fol
 installs Docker, mounts the data disk and starts the containers. Copy `deploy/terraform` whole, so
 the configurations can find it.
 
+For a walk-through, and for running staging and production side by side with [`env.sh`](env.sh), read
+[docs/deployment.md](../../docs/deployment.md).
+
 ## Before you start
 
 - [Terraform](https://developer.hashicorp.com/terraform/install) 1.5 or later (OpenTofu works too).
