@@ -1,0 +1,25 @@
+# Security checks on every pull request: `pnpm audit` refuses a high or critical advisory in a
+# production dependency, and gitleaks scans the commits the pull request adds.
+when:
+  - event: pull_request
+
+# Full history plus the target branch, so the scan can find where the pull request started.
+clone:
+  - name: git
+    image: woodpeckerci/plugin-git:2.12.1@sha256:b8d2401997be68ec25d62bd753fe5d30236e029fe007a5e823177e0e485ae205
+    settings:
+      partial: false
+      depth: 0
+      fetch-target-branch: true
+
+steps:
+  - name: secret-scan
+    image: zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+    commands:
+      - scripts/ci/secret-scan.sh "$CI_COMMIT_TARGET_BRANCH"
+
+  # The audit needs node_modules: without it the audit runs for minutes and fails.
+  - name: audit
+    image: node:24.11.0-trixie@sha256:a75ed9c7becfe811193585ef566d7b21e09141ad6377613e39236a1b22135a49
+    commands:
+      - scripts/ci/run.sh sh -c 'pnpm install --frozen-lockfile && pnpm audit --prod --audit-level=high'

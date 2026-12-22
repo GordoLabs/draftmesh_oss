@@ -63,3 +63,6 @@ deploy/terraform/**/terraform.tfvars
 deploy/terraform/**/.terraform.lock.hcl
 *.tfstate
 *.tfstate.*
+
+# Written by deploy/terraform/env.sh.
+deploy/terraform/**/backend_override.tf

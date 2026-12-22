@@ -9,9 +9,9 @@
 //   node scripts/npm-package-smoke.mjs --version <v> [--commit <sha>] --channel dev|latest --tgz <file> [--with-optional]
 //   node scripts/npm-package-smoke.mjs --registry [--version <v>] [--tag <dist-tag>] [--commit <sha>] [--with-optional]
 //
-// The tarball this checks is the one that publishes: npm-publish.yml and
-// release-npm.sh pack ONCE, smoke that file, and publish the same bytes. Its
-// manifest carries the commit as `gitHead` when --commit is given.
+// The tarball this checks is the one that publishes: release-npm.sh packs
+// ONCE, smokes that file, and publishes the same bytes. Its manifest
+// carries the commit as `gitHead` when --commit is given.
 //
 // 1. Static: the tarball holds exactly the allow-listed files, under budget,
 //    with a manifest that installs nothing and runs no script, and with no
@@ -236,7 +236,7 @@ const USAGE =
   "       npm-package-smoke.mjs --registry [--version <v>] [--tag <dist-tag>] [--commit <sha>] [--with-optional]";
 
 /**
- * The release contract (release-npm.sh, npm-publish.yml, ci.yml). Throws
+ * The release contract (release-npm.sh, .woodpecker/package.yml). Throws
  * SmokeUsageError on anything else; never exits.
  */
 export function parseArgs(argv) {

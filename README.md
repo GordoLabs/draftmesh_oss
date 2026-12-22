@@ -89,6 +89,7 @@ PDF export needs `pdfkit`.
 - [docs/README.md](docs/README.md): the index.
 - [docs/configuration.md](docs/configuration.md): `draftmesh.config.yml`, environment variables,
   stores and sign-in.
+- [docs/deployment.md](docs/deployment.md): deploying to AWS or DigitalOcean, environments, and CI.
 - [docs/agents.md](docs/agents.md): agents, roles, tokens and the MCP door.
 - [docs/adapters.md](docs/adapters.md): the stores documents can live in.
 

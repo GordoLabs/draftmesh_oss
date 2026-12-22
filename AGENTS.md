@@ -23,7 +23,9 @@ runs from source; the published npm package is one esbuild bundle of the CLI plu
 | `packages/stores/*` | Storage adapters behind one `VersionBackend` interface: `fs`, `s3`, `github`, `postgres`, `memory`, plus the shared `kit`. |
 | `skills/` | The DraftMesh agent skill shipped to users. |
 | `examples/` | Standalone sample projects, outside the pnpm workspace (their tests run with `node --test`). |
-| `scripts/` | The dev launcher, the package smoke, release planning, the secret scan. |
+| `scripts/` | The dev launcher, the package smoke, release planning, the secret scan, and the CI steps (`scripts/ci/`). |
+| `.woodpecker/` | The CI pipelines (Woodpecker CI). |
+| `deploy/` | Terraform for self-hosting, per-environment settings, and a CI server with opt-in deploy pipelines. |
 | `test/` | Root integration tests and shared helpers (`test/helpers/`). |
 | `docs/` | User documentation. |
 
@@ -62,8 +64,8 @@ node scripts/npm-package-smoke.mjs --version <version> --channel latest --tgz <f
 ```
 
 A local build keeps the stable `version` from `apps/daemon/package.json`, so pass that and
-`--channel latest`: `--channel dev` wants the `X.Y.Z-dev.N.g<sha7>` version only the release
-workflow writes. Pass `--commit <sha>` only for a build from a clean tree at that commit.
+`--channel latest`: `--channel dev` wants the `X.Y.Z-dev.N.g<sha7>` version only CI writes
+(`scripts/ci/package.sh`). Pass `--commit <sha>` only for a build from a clean tree at that commit.
 
 **Never publish anything**: no `npm publish`, `npm dist-tag`, `docker push`, or release dispatch.
 

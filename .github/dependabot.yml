@@ -1,18 +1,9 @@
-# Keep the commit-SHA pins on every `uses:` current: Dependabot bumps the SHA
-# and its `# vX.Y.Z` comment together, one weekly grouped PR. The npm and
-# Docker dependencies too, so a CVE in a production dependency or the base
-# image surfaces as a PR. Security updates arrive as they are published; the
-# version bumps below are weekly.
+# Weekly version bumps for the npm and Docker dependencies, so a CVE in a production dependency or the
+# base image surfaces as a PR. Security updates arrive as they are published. The images .woodpecker/
+# and deploy/ci/pipelines/ pin by digest are not covered (Dependabot does not read Woodpecker files):
+# bump those by hand, together, with the Node floor and the Dockerfile.
 version: 2
 updates:
-  - package-ecosystem: github-actions
-    directory: /
-    schedule:
-      interval: weekly
-    groups:
-      github-actions:
-        patterns: ["*"]
-
   - package-ecosystem: npm
     directory: /
     schedule:
@@ -49,5 +40,11 @@ updates:
   # The compose file's upstream images.
   - package-ecosystem: docker-compose
     directory: /
+    schedule:
+      interval: weekly
+
+  # The Woodpecker CI server's images.
+  - package-ecosystem: docker-compose
+    directory: /deploy/ci
     schedule:
       interval: weekly

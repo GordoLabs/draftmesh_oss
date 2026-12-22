@@ -1,0 +1,18 @@
+# Builds the npm package, packs it and smoke-tests the tarball the way a new user installs it.
+# Publishing is by hand: scripts/release-npm.sh.
+when:
+  - event: pull_request
+  - event: push
+    branch: main
+  - event: manual
+
+steps:
+  - name: install
+    image: node:24.11.0-trixie@sha256:a75ed9c7becfe811193585ef566d7b21e09141ad6377613e39236a1b22135a49
+    commands:
+      - scripts/ci/run.sh pnpm install --frozen-lockfile
+
+  - name: build-and-smoke
+    image: node:24.11.0-trixie@sha256:a75ed9c7becfe811193585ef566d7b21e09141ad6377613e39236a1b22135a49
+    commands:
+      - scripts/ci/run.sh scripts/ci/package.sh "$CI_COMMIT_SHA" "$CI_PIPELINE_NUMBER"

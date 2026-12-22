@@ -3,13 +3,14 @@
 # server, CLI and web app), versioned by apps/daemon/package.json and built by
 # `pnpm build:package`.
 #
-#   scripts/release-npm.sh <X.Y.Z>                   open the bump PR (the owner merges it; merging publishes
-#                                                    through npm-publish.yml once its latest arm is set)
+#   scripts/release-npm.sh <X.Y.Z>                   open the bump PR (the owner merges it; merging
+#                                                    publishes nothing)
 #   scripts/release-npm.sh --publish --dry-run       build, pack and smoke merged main exactly as a publish
 #                                                    would, then stop: no npm login, no publish (the default
 #                                                    way to rehearse a release, and what the tests run)
-#   scripts/release-npm.sh --publish                 the interactive primary-checkout fallback: the same,
-#                                                    then `npm publish --tag latest` after a confirmation
+#   scripts/release-npm.sh --publish                 the release, run by the owner after the merge: the
+#                                                    same, then `npm publish --tag latest` after a
+#                                                    confirmation
 #
 # A publish runs only from the primary checkout (not a git worktree, not
 # .claude/worktrees/), clean, on main, at origin/main; every GIT_* variable is
@@ -21,20 +22,19 @@
 # from this commit is skipped, one from another commit is refused.
 # The bump PR opens against REPO_SLUG (scripts/npm-release-plan.mjs).
 #
-# Runbook: what must be true OUTSIDE this repository before CI publishes
-# (npm-publish.yml carries the same list). A branch copy of the workflow can
-# delete every check in it and be dispatched from that branch, and an old run
-# can be re-run with the workflow file of its day, so only these hold:
-#   1. GitHub Environments npm-dev and npm-latest: deployment branches
-#      restricted to main, and a required reviewer on npm-latest (#1056).
-#   2. npm trusted publishing for draftmesh: one entry per environment
-#      (draftmesh / draftmesh / npm-publish.yml / npm-dev, and npm-latest),
-#      never one with the environment left empty.
-#   3. npm "Require two-factor authentication and disallow tokens" (F6).
-#   4. NPM_DEV_PUBLISH_ENABLED / NPM_LATEST_PUBLISH_ENABLED arm each channel,
-#      for a push AND for a dispatch; unset, nothing publishes either way.
+# Runbook:
+#   1. Run the bump form; the owner reviews and merges the PR. Merging publishes
+#      nothing: no CI job publishes, and no npm token is stored anywhere.
+#   2. In the primary checkout, on updated main, rehearse with
+#      `--publish --dry-run`.
+#   3. The owner runs `--publish` and answers the npm login and OTP prompts.
+#   4. Run what the script prints under "Next, by hand": the vX.Y.Z tag and its push, and the
+#      smoke against the registry (npm can take minutes to serve a version).
+# On npm, enable two-factor authentication on the publishing account, and set
+# the package's publishing access to "Require two-factor authentication and
+# disallow tokens". Leave trusted publishing unconfigured: nothing here uses it.
 # Agents run only the bump and the --dry-run forms; the owner merges the bump
-# PR and runs (or arms) everything that publishes.
+# PR and runs everything that publishes.
 set -euo pipefail
 # Nothing in the environment may steer git to another checkout (GIT_DIR,
 # GIT_COMMON_DIR, GIT_WORK_TREE...): the guards below read this one.
@@ -204,14 +204,19 @@ JS
   else
     echo "draftmesh@$NEW_VERSION is already published from $HEAD_SHA; skipping"
   fi
+  # Printed, never run: the tag names the commit npm's version was built from.
+  # Before the integrity read-back, which fails while npm is not yet serving a
+  # version it just accepted.
+  echo "Next, by hand:"
+  echo "  git tag -a v$NEW_VERSION $HEAD_SHA -m \"draftmesh $NEW_VERSION\""
+  echo "  git push origin v$NEW_VERSION"
+  echo "  node scripts/npm-package-smoke.mjs --version $NEW_VERSION --commit $HEAD_SHA --registry"
   print_integrity "$NEW_VERSION"
-  echo "Next, by hand: node scripts/npm-package-smoke.mjs --version $NEW_VERSION --commit $HEAD_SHA --registry"
   exit 0
 fi
 command -v gh >/dev/null || fail 'gh is required to open the bump PR'
 gh auth status >/dev/null 2>&1 || fail 'gh is not authenticated'
-# The repository the bump PR opens against: the plan module's REPO_SLUG, the
-# same one npm trusted publishing names.
+# The repository the bump PR opens against: the plan module's REPO_SLUG.
 # (Imported by path through the environment: a path in argv[1] would trip the
 # module's own run-as-script check.)
 REPO_SLUG="$(PLAN_MODULE="$REPO_ROOT/scripts/npm-release-plan.mjs" node --input-type=module -e 'import { pathToFileURL } from "node:url"; const m = await import(pathToFileURL(process.env.PLAN_MODULE).href); process.stdout.write(m.REPO_SLUG)')"
@@ -259,13 +264,13 @@ BODY_FILE="$(mktemp)"
 cat > "$BODY_FILE" <<EOF_BODY
 Version bump to $NEW_VERSION. No build or npm operation was performed.
 
-Merging this publishes draftmesh@$NEW_VERSION (the self-hosted server, CLI and web app) to \`latest\` via npm-publish.yml **when NPM_LATEST_PUBLISH_ENABLED is true**. When that switch is unset or false, the workflow remains unarmed: neither merging nor a \`channel=latest\` dispatch publishes (the plan refuses an unarmed dispatch). This script does not inspect or change the switch or trusted publishers.
+**Merging this does not publish.** After the merge, the owner publishes draftmesh@$NEW_VERSION (the self-hosted server, CLI and web app) to \`latest\` by running \`scripts/release-npm.sh --publish\` from the primary checkout, on updated main. \`scripts/release-npm.sh --publish --dry-run\` rehearses it without publishing.
 
-**Human merge hold:** the owner must merge this release PR after reviewing the gates and publication setup. Agents must not merge it.
+**Human merge hold:** the owner must merge this release PR after reviewing it. Agents must not merge it.
 EOF_BODY
 PR_URL="$(gh pr create -R "$REPO_SLUG" --base main --head "$RELEASE_BRANCH" \
   --title "Bump draftmesh to $NEW_VERSION" --body-file "$BODY_FILE")"
 PR_OPENED=1
 echo "$PR_URL"
-gh pr comment "$PR_URL" -R "$REPO_SLUG" --body "Human merge hold: handing this release PR to the owner to merge after reviewing gates and publication setup. Agents must not merge it."
-echo 'Bump PR opened. Leave the merge to the owner; publication depends on the latest arm switch and publisher setup.'
+gh pr comment "$PR_URL" -R "$REPO_SLUG" --body "Human merge hold: handing this release PR to the owner to merge after reviewing it. Merging does not publish. Agents must not merge it."
+echo 'Bump PR opened. Leave the merge to the owner; merging does not publish. After the merge, the owner runs scripts/release-npm.sh --publish from the primary checkout.'

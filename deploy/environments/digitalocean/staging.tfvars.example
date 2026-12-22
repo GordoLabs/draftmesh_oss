@@ -1,0 +1,12 @@
+# deploy/environments/digitalocean/staging.tfvars: the settings of the staging server on
+# DigitalOcean. Production is a second file with its own name, domain and image. Keep secrets out of
+# this file: pass them as TF_VAR_extra_env (docs/deployment.md, "Secrets").
+name                 = "draftmesh-staging" # names the resources; unique per environment
+domain               = "docs.staging.example.com"
+region               = "nyc3"
+image                = "registry.example.com/draftmesh:1.2.3"
+size                 = "s-1vcpu-2gb"
+data_disk_gb         = 20
+ssh_key_fingerprints = ["aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99"] # doctl compute ssh-key list
+ssh_allowed_cidrs    = ["203.0.113.7/32"]
+# dns_zone = "example.com"

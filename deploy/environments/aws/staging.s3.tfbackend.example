@@ -1,0 +1,8 @@
+# deploy/environments/aws/staging.s3.tfbackend: where staging's Terraform state is kept.
+# The bucket must exist. `key` must differ for every environment. Credentials: AWS_PROFILE,
+# AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY.
+bucket       = "example-terraform-state"
+key          = "draftmesh/staging.tfstate"
+region       = "us-east-1"
+encrypt      = true
+use_lockfile = true # Terraform 1.10 or later

@@ -1,0 +1,12 @@
+# deploy/environments/aws/staging.tfvars: the settings of the staging server on AWS.
+# Production is a second file with its own name, domain and image. Keep secrets out of this file:
+# pass them as TF_VAR_extra_env (docs/deployment.md, "Secrets").
+name              = "draftmesh-staging" # names the resources; unique per environment
+domain            = "docs.staging.example.com"
+region            = "us-east-1"
+image             = "registry.example.com/draftmesh:1.2.3"
+instance_type     = "t3.small"
+data_disk_gb      = 20
+ssh_public_key    = "ssh-ed25519 AAAA... you@example.com"
+ssh_allowed_cidrs = ["203.0.113.7/32"]
+# route53_zone_id = "Z0123456789ABCDEFGHIJ"

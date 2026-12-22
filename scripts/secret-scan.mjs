@@ -54,10 +54,18 @@ export const HUMAN_CONTACT_FILES = Object.freeze([
 export const HOSTNAME_ALLOWED_FILES = Object.freeze(["README.md", "SECURITY.md"]);
 
 /**
- * Files where the hosting vendor's name may appear: the self-hosting Terraform templates offer it
- * as one of the clouds a user can deploy to, and the two documents that point at them say so.
+ * Files where the hosting vendor's name may appear: the self-hosting templates, settings and
+ * pipelines under deploy/ offer it as one of the clouds a user can deploy to, and the documents
+ * about deploying (and the test of those settings) say so.
  */
-export const INFRA_VENDOR_ALLOWED_FILES = Object.freeze(["deploy/terraform/**", "README.md", "docs/configuration.md"]);
+export const INFRA_VENDOR_ALLOWED_FILES = Object.freeze([
+  "deploy/**",
+  "test/deploy/**",
+  "README.md",
+  "docs/README.md",
+  "docs/configuration.md",
+  "docs/deployment.md",
+]);
 
 /** Paths this scanner never reads (its own rule table, the lockfile). */
 const SELF_PATHS = Object.freeze(["scripts/secret-scan.mjs"]);
