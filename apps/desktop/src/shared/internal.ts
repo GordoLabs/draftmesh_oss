@@ -1,6 +1,6 @@
 // The seams between the main-process modules, so each can be built and tested against fakes.
 import type {
-  Choice, ConnectOutcome, Credentials, DeploymentSettings, FieldErrors, SettingsInput, TargetId, TargetOptions, UserError,
+  Choice, ConnectOutcome, Credentials, DeploymentSettings, DnsCredentials, DnsProviderId, DnsZone, FieldErrors, SettingsInput, TargetId, TargetOptions, UserError,
 } from "./contract";
 
 /** Thrown by any module for a failure the user can act on; the manager turns it into a UserError. */
@@ -19,6 +19,50 @@ export class NothingFoundError extends DeployError {
     super(user);
     this.name = "NothingFoundError";
   }
+}
+
+// --- DNS providers ---------------------------------------------------------
+
+/** One value of an address record. */
+export interface AddressRecord {
+  /** What the provider's API calls it. */
+  id: string;
+  type: "A" | "AAAA" | "CNAME";
+  value: string;
+  /** Visitors get Cloudflare's addresses instead of `value`. */
+  proxied?: true;
+  /** It answers by rules the app cannot keep. */
+  routed?: true;
+}
+
+export interface DnsCall {
+  credentials: DnsCredentials;
+  signal?: AbortSignal;
+}
+
+/** The app only ever touches single A records at one name. Every method throws DeployError. */
+export interface DnsProvider {
+  /** The domains these details can change. Also how new details are checked. */
+  zones(call: DnsCall): Promise<DnsZone[]>;
+  /** The A, AAAA and CNAME records at exactly `domain`. */
+  find(call: DnsCall, zone: DnsZone, domain: string): Promise<AddressRecord[]>;
+  /** Adds an A record where find() returned none. `proxied` matters at Cloudflare only. */
+  create(call: DnsCall, zone: DnsZone, domain: string, ip: string, proxied: boolean): Promise<void>;
+  /** Points the only A record at `ip`. */
+  update(call: DnsCall, zone: DnsZone, domain: string, record: AddressRecord, ip: string, proxied: boolean): Promise<void>;
+  /** Deletes the only A record. */
+  remove(call: DnsCall, zone: DnsZone, domain: string, record: AddressRecord): Promise<void>;
+}
+
+/** An A record the app made. Kept from just before it is written until it is known to be gone. */
+export interface ManagedDns {
+  provider: DnsProviderId;
+  zone: DnsZone;
+  domain: string;
+  ip: string;
+  proxied: boolean;
+  /** The provider confirmed it. Without that, a record at the address may also be one the user added. */
+  written: boolean;
 }
 
 // --- What is on disk -------------------------------------------------------
@@ -45,6 +89,12 @@ export interface DeploymentRecord {
   deployedDns: { domain: string; dnsZone: string } | null;
   /** The addresses and zones of applies since then that did not finish: a DNS record found there may be their own. */
   attemptedDns: { domain: string; dnsZone: string }[] | null;
+  /** Address records at DNS providers (settings.dnsHost) that are this deployment's own. */
+  dnsRecords: ManagedDns[];
+  /** Where the name leads now, when the user has agreed that the app points it here instead. */
+  dnsReplaces: string | null;
+  /** The user has agreed that the app turns Cloudflare's proxy on or off for a record that is right otherwise. */
+  dnsProxyAgreed: boolean;
   /** A delete started and has not finished: only another delete (or forget) may follow. */
   removing: boolean;
   /** The first-boot install failed, so the next follow() has to run it again. */
@@ -64,6 +114,8 @@ export interface DeploymentRecord {
 export interface DeploymentSecrets {
   credentials?: StoredCredentials;
   oidcClientSecret?: string;
+  /** Kept for each provider, so that a record can still be deleted after the domain has moved to another. */
+  dns?: Partial<Record<DnsProviderId, DnsCredentials>>;
 }
 
 /** Credentials once accepted. A file's contents are read when the user connects. */
@@ -98,6 +150,7 @@ export interface DeploymentStore {
   secretsKind(id: string): Promise<"missing" | "session" | "remembered">;
   setCredentials(id: string, credentials: StoredCredentials, remember: boolean): Promise<void>;
   setClientSecret(id: string, secret: string): Promise<void>;
+  setDnsCredentials(id: string, credentials: DnsCredentials, remember: boolean): Promise<void>;
   /** Created on first use. */
   keyPair(id: string): Promise<KeyPair>;
 }
@@ -236,7 +289,7 @@ export interface ServerOnboarding {
 
 export interface FinishUpdate {
   publicIp: string;
-  dnsState: "waiting" | "resolved" | "wrong";
+  dnsState: "waiting" | "proxied" | "resolved" | "wrong";
   dnsFound: string[];
   installState: "pending" | "active" | "done" | "failed";
   installLines: string[];
@@ -249,7 +302,7 @@ export interface Site {
   domain: string;
   publicIp: string;
   /**
-   * The name must resolve to publicIp (clouds). Without it (a server the user has, perhaps behind a
+   * The name must resolve to publicIp or to Cloudflare's proxy (clouds). Without it (a server the user has, perhaps behind a
    * proxy), another address also counts once the server itself holds a certificate for the domain.
    */
   exactAddress: boolean;

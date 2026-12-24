@@ -143,7 +143,7 @@ export function announcement(view: DeploymentView): string {
     case "finishing": {
       const { dns, install, site } = view.finishing ?? {};
       const parts = [
-        dns?.state === "resolved" ? "The address works." : dns?.state === "wrong" ? "The address points somewhere else." : "Waiting for the address.",
+        dns?.state === "resolved" ? "The address works." : dns?.problem ? "The app could not write the address record." : dns?.state === "proxied" ? "Waiting for the site to open through Cloudflare." : dns?.state === "wrong" ? "The address points somewhere else." : "Waiting for the address.",
         install?.state === "done" ? "DraftMesh is installed." : "Installing DraftMesh.",
       ];
       return [...parts, site?.state === "done" ? "The site is up." : ""].join(" ").trim();
@@ -325,7 +325,7 @@ function Deployment({ api, view, info, onHome, onReplace, replacing }: {
           />
         );
       case "connect": return <Connect {...shared} info={info} back={previous("connect")} onDone={() => { setConnection((n) => n + 1); leave("connect"); }} />;
-      case "address": return <Address {...settings("address")} />;
+      case "address": return <Address {...settings("address")} info={info} />;
       case "server": return <Server {...settings("server")} />;
       case "signin": return <SignIn {...settings("signin")} />;
       case "review":
@@ -340,20 +340,20 @@ function Deployment({ api, view, info, onHome, onReplace, replacing }: {
           />
         );
       case "deploy": return <Deploying {...shared} />;
-      case "finish": return <Finish {...shared} onChange={() => go({ step: "review" })} onDelete={askDelete} onDiscard={() => void discard()} onAbandon={askAbandon} />;
+      case "finish": return <Finish {...shared} info={info} onChange={() => go({ step: "review" })} onDelete={askDelete} onDiscard={() => void discard()} onAbandon={askAbandon} />;
       case "removing": return <Removing {...shared} />;
       case "failed":
         return (
           <Failed
             {...shared} onChange={() => go({ step: "review" })} onDelete={askDelete} onAbandon={askAbandon}
-            onAllow={() => void setSsh(true)} onDiscard={() => void discard()} onConnect={() => connectFirst(null)}
+            info={info} onAllow={() => void setSsh(true)} onDiscard={() => void discard()} onConnect={() => connectFirst(null)}
             onRetry={() => (view.removalFailed ? askDelete() : view.finishing ? void runner.call("resume", () => api.resume(id)) : void plan())}
           />
         );
       case "manage":
         return (
           <Manage
-            {...shared} onChange={() => go({ step: "review" })} onDelete={askDelete} onAbandon={askAbandon}
+            {...shared} info={info} onChange={() => go({ step: "review" })} onDelete={askDelete} onAbandon={askAbandon}
             onSsh={(on) => void setSsh(on)} onUpgrade={() => void act("upgrade", () => api.upgrade(id))}
             onDiscard={() => void discard()}
           />

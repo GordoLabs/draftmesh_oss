@@ -15,25 +15,31 @@
 import { randomUUID } from "node:crypto";
 import { isIPv4 } from "node:net";
 import type {
-  AppInfo, ConnectOutcome, Credentials, DeploymentSettings, DeploymentView, FieldErrors, Finishing, Result, SettingsInput,
-  TargetId, UserError,
+  AppInfo, ConnectOutcome, Credentials, DeploymentSettings, DeploymentView, DnsHost, DnsProviderId, FieldErrors, Finishing, PlanReview, Result,
+  SettingsInput, TargetId, UserError,
 } from "../shared/contract";
+import { DNS_NAMES } from "../shared/contract";
+import { secretsOf as dnsSecretsOf } from "../dns/common";
+import { nextStep, removeOwn, sameName } from "../dns/record";
 import {
   DeployError, NothingFoundError,
-  type DeploymentRecord, type DeploymentStore, type Finisher, type PlannedChange, type ServerOnboarding, type Site,
+  type DeploymentRecord, type DeploymentStore, type DnsProvider, type Finisher, type ManagedDns, type PlannedChange, type ServerOnboarding, type Site,
   type SshTarget, type StoredCredentials, type TargetAdapter, type Terraform, type TerraformRun,
 } from "../shared/internal";
+import { isPublicIpv4 } from "../ssh/finisher";
 import type { Calls } from "./ipc";
 import { LINKS } from "./links";
 import type { Picker } from "./picker";
 import { createResourceSteps, type ResourceSteps } from "./progress";
 import { createRedactor } from "./redact";
-import { canAbandon, canDiscard, canUpgrade, isFirewallOnly, isMachine, labeller, toReview, toView, type Runtime } from "./view";
+import { canAbandon, canDiscard, canUpgrade, hasDnsLeft, isFirewallOnly, isMachine, labeller, oldRecords, toReview, toView, type Runtime } from "./view";
 
 export interface ManagerDeps {
   store: DeploymentStore;
   terraform: Terraform;
   targets: Record<TargetId, TargetAdapter>;
+  dns: Record<DnsProviderId, DnsProvider>;
+  detectDns(domain: string): Promise<DnsProviderId | "other" | null>;
   onboarding: ServerOnboarding;
   finisher: Finisher;
   validateSettings(target: TargetId, input: SettingsInput): FieldErrors;
@@ -93,6 +99,12 @@ const removalInterrupted = ({ target }: DeploymentRecord): UserError => ({
     : "What is left may still cost money. Delete it again to remove the rest.",
 });
 
+/** An address that leads to a server no longer yours can end up at somebody else's. */
+const dnsLeftError = (left: ManagedDns[], running = false): UserError => ({
+  title: running ? "The address record of the old name is still there." : "The server is deleted, but its address record is not.",
+  hint: `${left.map((own) => `The A record for ${own.domain} at ${DNS_NAMES[own.provider]} still leads to ${own.ip}.`).join(" ")} Delete it there, or connect again and let the app try once more.`,
+});
+
 type Account = { accountId: string; accountLabel: string };
 
 /** Accounts are compared by id. A record from before ids were kept has only the label to go by. */
@@ -142,13 +154,15 @@ export function createManager(deps: ManagerDeps): Manager {
   async function refreshSecretKinds(rt: Entry): Promise<void> {
     const { id, server, target } = rt.record;
     rt.credentials = target === "server" ? (server ? "remembered" : "missing") : await store.secretsKind(id);
-    rt.hasClientSecret = Boolean((await store.secrets(id)).oidcClientSecret);
+    const { oidcClientSecret, dns } = await store.secrets(id);
+    rt.hasClientSecret = Boolean(oidcClientSecret);
+    rt.dnsConnected = Object.keys(dns ?? {}) as DnsProviderId[];
   }
 
   function entryFor(record: DeploymentRecord): Entry {
     return {
       record, pending: null, planned: null, stage: "draft", progress: [], review: null, finishing: null, error: null,
-      problem: null, credentials: "missing", hasClientSecret: false, options: null, setupUrl: null, givenUp: false, busy: false, job: null,
+      problem: null, credentials: "missing", dnsConnected: [], hasClientSecret: false, options: null, setupUrl: null, givenUp: false, busy: false, job: null,
       abort: null, follow: null, saving: Promise.resolve(), secretKnown: false, secretAsked: false,
     };
   }
@@ -160,7 +174,10 @@ export function createManager(deps: ManagerDeps): Manager {
     rt.review = null;
     rt.progress = [];
     rt.error = null;
-    if (!hasResources) rt.stage = "draft";
+    if (hasDnsLeft(rt.record)) {
+      rt.stage = "failed";
+      rt.error = dnsLeftError(rt.record.dnsRecords);
+    } else if (!hasResources) rt.stage = "draft";
     else if (removing || !applied) {
       rt.stage = "failed";
       rt.error = (removing ? removalInterrupted : interrupted)(rt.record);
@@ -176,6 +193,7 @@ export function createManager(deps: ManagerDeps): Manager {
 
   function notRemoving({ record }: Entry): void {
     if (record.removing) throw refuse("This deployment is being deleted.", removalInterrupted(record).hint);
+    if (hasDnsLeft(record)) throw refuse("This deployment is deleted.", dnsLeftError(record.dnsRecords).hint);
   }
 
   /** A second installation on one server would replace the first one, over the same documents. */
@@ -215,7 +233,8 @@ export function createManager(deps: ManagerDeps): Manager {
       if (rt.setupUrl) secrets.push(rt.setupUrl);
       if (rt.pending?.clientSecret) secrets.push(rt.pending.clientSecret);
       try {
-        const { credentials, oidcClientSecret } = await store.secrets(rt.record.id);
+        const { credentials, oidcClientSecret, dns } = await store.secrets(rt.record.id);
+        for (const details of Object.values(dns ?? {})) secrets.push(...dnsSecretsOf(details));
         if (oidcClientSecret) secrets.push(oidcClientSecret);
         secrets.push((await store.keyPair(rt.record.id)).privateKey);
         if (credentials) secrets.push(...adapterOf(rt).secretsOf(credentials));
@@ -371,10 +390,12 @@ export function createManager(deps: ManagerDeps): Manager {
     domain: rt.record.settings.domain, publicIp: rt.record.outputs?.publicIp ?? "", exactAddress: isCloud(rt),
   });
 
+  const isAutomatic = ({ record: { settings } }: Entry): boolean => settings.dnsZone !== "" || settings.dnsHost !== null;
+
   function finishingFor(rt: Entry, state: "pending" | "done"): Finishing {
     return {
       publicIp: rt.record.outputs?.publicIp ?? "",
-      dns: { automatic: rt.record.settings.dnsZone !== "", state: state === "done" ? "resolved" : "waiting", found: [] },
+      dns: { automatic: isAutomatic(rt), host: rt.record.settings.dnsHost, problem: null, state: state === "done" ? "resolved" : "waiting", found: [] },
       install: { state, lines: [] },
       site: { state },
       setupLinkReady: rt.setupUrl !== null,
@@ -398,6 +419,13 @@ export function createManager(deps: ManagerDeps): Manager {
     };
     follow.done = (async () => {
       try {
+        // First, or a resolver could look too early and remember that there is no such name.
+        const dnsProblem = await syncDns(rt, abort.signal);
+        if (!current()) return;
+        if (dnsProblem) {
+          rt.finishing = { ...rt.finishing!, dns: { ...rt.finishing!.dns, problem: dnsProblem } };
+          emit(rt);
+        }
         const redact = createRedactor([(await store.keyPair(rt.record.id)).privateKey]);
         await finisher.follow({
           ...siteOf(rt),
@@ -410,7 +438,7 @@ export function createManager(deps: ManagerDeps): Manager {
             if (u.installState === "failed" || u.installState === "done") noteInstall(u.installState === "failed");
             rt.finishing = {
               publicIp: u.publicIp,
-              dns: { automatic: rt.record.settings.dnsZone !== "", state: u.dnsState, found: u.dnsFound },
+              dns: { automatic: isAutomatic(rt), host: rt.record.settings.dnsHost, problem: dnsProblem, state: u.dnsState, found: u.dnsFound },
               install: { state: u.installState, lines: u.installLines.map(redact) },
               site: { state: u.siteState },
               setupLinkReady: takeSetupUrl(rt, u.setupUrl),
@@ -440,6 +468,153 @@ export function createManager(deps: ManagerDeps): Manager {
     rt.follow = null;
     follow?.abort.abort();
     await follow?.done;
+  }
+
+  // --- Address records at a DNS provider ---------------------------------------
+
+  const dnsCredentials = async (rt: Entry, provider: DnsProviderId) => (await store.secrets(rt.record.id)).dns?.[provider] ?? null;
+
+  /** The app has made this record, for the address the server has. */
+  const isWritten = ({ record: { dnsRecords, outputs } }: Entry, host: DnsHost, domain: string): boolean =>
+    dnsRecords.some((own) => own.written && sameName(own, host, domain) && own.ip === outputs?.publicIp && own.proxied === host.proxied);
+
+  const notConnected = (provider: DnsProviderId): DeployError =>
+    refuse(`The app is not connected to ${DNS_NAMES[provider]}.`, "Go to the address step in the settings and connect again.");
+
+  /** What a deploy would do to the address record; null when nothing. */
+  async function planDns(rt: Entry, { domain, dnsHost }: DeploymentSettings, signal: AbortSignal): Promise<PlanReview["dns"]> {
+    if (!dnsHost) return null;
+    const { outputs, server, dnsRecords } = rt.record;
+    const { provider, proxied } = dnsHost;
+    const write = { provider, domain, replaces: null, proxied, proxyOnly: false };
+    try {
+      const credentials = await dnsCredentials(rt, provider);
+      if (!credentials) throw notConnected(provider);
+      const ip = outputs?.publicIp ?? (isIPv4(server?.host ?? "") ? server!.host : null);
+      const step = await nextStep(deps.dns[provider], { credentials, signal }, dnsHost, domain, ip, dnsRecords);
+      if (step.kind === "update") return { ...write, replaces: step.replaces, proxyOnly: step.proxyOnly };
+      // Terraform's own record is there now, and this plan deletes it.
+      const { settings } = rt.record;
+      return step.kind === "create" || (settings.dnsZone !== "" && settings.domain === domain) ? write : null;
+    } catch (error) {
+      signal.throwIfAborted();
+      // The record is there already: expired details must not stand in the way of an update.
+      if (isWritten(rt, dnsHost, domain)) return null;
+      throw error;
+    }
+  }
+
+  /**
+   * Makes the name lead to the server, and deletes the records of names it had before. Safe to repeat.
+   * Never fails the deployment: returns what went wrong, and the user can still add the record by hand.
+   */
+  async function syncDns(rt: Entry, signal: AbortSignal): Promise<UserError | null> {
+    const { settings: { domain, dnsHost }, outputs } = rt.record;
+    let problem: UserError | null = null;
+    if (dnsHost) {
+      try {
+        await writeDns(rt, dnsHost, domain, outputs?.publicIp ?? "", signal);
+      } catch (error) {
+        signal.throwIfAborted();
+        problem = await toUserError(rt, error);
+      }
+    }
+    for (const own of rt.record.dnsRecords.filter((o) => o.domain !== domain)) {
+      // Kept on a failure: the view shows it (oldRecords), and the user can try again.
+      await removeDns(rt, own, false, signal).catch(() => signal.throwIfAborted());
+    }
+    return problem;
+  }
+
+  async function writeDns(rt: Entry, host: DnsHost, domain: string, ip: string, signal: AbortSignal): Promise<void> {
+    const provider = deps.dns[host.provider];
+    const credentials = await dnsCredentials(rt, host.provider);
+    if (!credentials) {
+      if (isWritten(rt, host, domain)) return;
+      throw notConnected(host.provider);
+    }
+    if (!isPublicIpv4(ip)) {
+      throw refuse("The app could not find your server's public address.", "Add the record yourself, with the address people reach the server at.");
+    }
+    const call = { credentials, signal };
+    const step = await nextStep(provider, call, host, domain, ip, rt.record.dnsRecords);
+    const mine: ManagedDns = { provider: host.provider, zone: host.zone, domain, ip, proxied: host.proxied, written: false };
+    const isMine = (own: ManagedDns): boolean => sameName(own, host, domain) && own.ip === ip;
+    if (step.kind === "update" && step.replaces !== null && step.replaces !== rt.record.dnsReplaces) {
+      throw refuse(
+        `${domain} already leads to ${step.replaces}.`,
+        "That is not what the plan you agreed to said, so the app left the record alone. Choose to change the settings and check the plan again, or change the record yourself.",
+      );
+    }
+    const before = rt.record.dnsRecords;
+    /** The user agreed to one change, not to the same one again later. */
+    const settled = { dnsReplaces: null, dnsProxyAgreed: false };
+    if (step.kind === "update" && step.proxyOnly) {
+      // The address is right. Somebody may have changed the proxy on purpose, as while the site gets its certificate.
+      // The plan may not have known yet that the address it named was the server's own.
+      const agreed = rt.record.dnsProxyAgreed || rt.record.dnsReplaces === step.record.value;
+      if (agreed) await provider.update(call, host.zone, domain, step.record, ip, host.proxied);
+      // Whether the record is the app's own stays as it was.
+      const proxied = agreed ? host.proxied : !host.proxied;
+      return save(rt, { dnsRecords: before.map((own) => (isMine(own) ? { ...own, proxied } : own)), ...settled });
+    }
+    const written = { dnsRecords: [...before.filter((own) => !sameName(own, host, domain)), { ...mine, written: true }], ...settled };
+    if (step.kind === "none") {
+      // A record the user made by hand is right as it is, and stays theirs.
+      return save(rt, before.some((own) => isMine(own) && own.written) ? written : settled);
+    }
+    // Before the write: a record made just before a crash must still be known.
+    await save(rt, { dnsRecords: [...before.filter((own) => !isMine(own)), mine] });
+    if (signal.aborted) {
+      await save(rt, { dnsRecords: before });
+      signal.throwIfAborted();
+    }
+    try {
+      if (step.kind === "create") await provider.create(call, host.zone, domain, ip, host.proxied);
+      else await provider.update(call, host.zone, domain, step.record, ip, host.proxied);
+    } catch (error) {
+      signal.throwIfAborted();
+      // Only the answer may have been lost. If nothing was written, a record the user now adds by hand is theirs.
+      const now = await nextStep(provider, call, host, domain, ip, before).catch(() => null);
+      signal.throwIfAborted();
+      if (now?.kind !== "none") {
+        if (now !== null) await save(rt, { dnsRecords: before });
+        throw error;
+      }
+    }
+    await save(rt, written);
+  }
+
+  /** Another deployment is at the same name and address, as when the user deleted this one and set the server up again. */
+  const isInUse = (rt: Entry, own: ManagedDns): boolean => [...entries.values()].some(({ record, stage }) =>
+    record.id !== rt.record.id && (record.hasResources || stage === "applying") && record.settings.domain === own.domain
+    // Before its first deployment is through, only a server the user has can be known to have this address.
+    && (record.outputs ? record.outputs.publicIp === own.ip : record.server !== null && (record.server.host === own.ip || sameHost(rt.record.server, record.server))));
+
+  /** `asked`: the user wants the record that is there gone, whoever made it. */
+  async function removeDns(rt: Entry, own: ManagedDns, asked: boolean, signal?: AbortSignal): Promise<void> {
+    if (!isInUse(rt, own)) {
+      const credentials = await dnsCredentials(rt, own.provider);
+      if (!credentials) throw notConnected(own.provider);
+      const gone = await removeOwn(deps.dns[own.provider], { credentials, ...(signal ? { signal } : {}) }, own, asked);
+      if (!gone) throw refuse("The app is not sure that it made this record.", "If you don't need it any more, let the app delete it.");
+    }
+    await save(rt, { dnsRecords: rt.record.dnsRecords.filter((o) => o !== own) });
+  }
+
+  /** Deletes these records. One that cannot be deleted stays in the record, for the user to see. */
+  async function clearDns(rt: Entry, owned: ManagedDns[], asked: boolean, signal?: AbortSignal): Promise<void> {
+    let detail: string | undefined;
+    for (const own of owned) {
+      try {
+        await removeDns(rt, own, asked, signal);
+      } catch (error) {
+        const { title, hint } = await toUserError(rt, error);
+        detail = `${title} ${hint}`;
+      }
+    }
+    const left = rt.record.dnsRecords.filter((own) => owned.includes(own));
+    if (left.length > 0) throw new DeployError({ ...dnsLeftError(left, rt.record.hasResources), ...(detail ? { detail } : {}) });
   }
 
   // --- Terraform -------------------------------------------------------------
@@ -541,6 +716,10 @@ export function createManager(deps: ManagerDeps): Manager {
       throw new InvalidSettings({ title: "Some settings still need your attention.", hint: "Go back to the settings and correct them." }, fields);
     }
     await needClientSecret(rt, settings);
+    const { dnsHost, domain } = settings;
+    if (dnsHost && !isWritten(rt, dnsHost, domain) && !(await dnsCredentials(rt, dnsHost.provider))) {
+      throw new InvalidSettings(notConnected(dnsHost.provider).user, { dnsHost: `Connect to ${DNS_NAMES[dnsHost.provider]} again.` });
+    }
   }
 
   async function monthlyPrice(rt: Entry, settings: DeploymentSettings): Promise<number | null> {
@@ -573,14 +752,15 @@ export function createManager(deps: ManagerDeps): Manager {
     const sshCidr = wantsSsh ? `${await finisher.publicIpv4()}/32` : rt.record.sshCidr;
     const candidate = { settings, releaseCommit, sshCidr };
     const tfRun = await buildRun(rt, { ...rt.record, ...candidate }, rt.pending?.clientSecret ?? (await clientSecretOf(rt)), true, signal);
+    const dns = await planDns(rt, settings, signal);
 
     setSteps(rt, steps, "plan");
     const changes = await terraform.plan(tfRun, () => undefined);
-    if (changes.length === 0 && rt.record.hasResources) return adopt(rt, tfRun, candidate);
+    if (changes.length === 0 && dns === null && rt.record.hasResources) return adopt(rt, tfRun, candidate);
 
     const monthlyUsd = await monthlyPrice(rt, settings);
-    rt.planned = { run: tfRun, changes, ...candidate };
-    rt.review = toReview(changes, labeller(rt.record, adapterOf(rt)), monthlyUsd, adapterOf(rt).pricingUrl);
+    rt.planned = { run: tfRun, changes, dns, ...candidate };
+    rt.review = toReview(changes, labeller(rt.record, adapterOf(rt)), monthlyUsd, adapterOf(rt).pricingUrl, dns);
     rt.progress = [];
     rt.stage = "review";
   }
@@ -619,7 +799,7 @@ export function createManager(deps: ManagerDeps): Manager {
   }
 
   async function applyJob(rt: Entry, signal: AbortSignal): Promise<void> {
-    const { run: planRun, changes, settings, releaseCommit, sshCidr } = rt.planned!;
+    const { run: planRun, changes, settings, releaseCommit, sshCidr, dns } = rt.planned!;
     const newMachine = changes.some((c) => isMachine(c) && (c.action === "create" || c.action === "replace"));
     rt.planned = null;
     rt.review = null;
@@ -629,6 +809,8 @@ export function createManager(deps: ManagerDeps): Manager {
     emit(rt);
     await commitPending(rt, {
       settings, releaseCommit, sshCidr, hasResources: true, applied: false, ready: false, ...attempting(rt.record, settings),
+      dnsReplaces: dns?.replaces ?? null,
+      dnsProxyAgreed: dns?.proxyOnly ?? false,
       ...(newMachine ? { hostKey: null, installFailed: false } : {}),
     });
     const tfRun = { ...planRun, signal };
@@ -788,7 +970,7 @@ export function createManager(deps: ManagerDeps): Manager {
           target,
           createdAt: deps.now().toISOString(),
           settings: {
-            domain: "", name, region: "", zone: "", size: "", diskGb: 20, dnsZone: "",
+            domain: "", name, region: "", zone: "", size: "", diskGb: 20, dnsZone: "", dnsHost: null,
             signIn: { kind: "builtin" }, image: { kind: "release" },
           },
           accountLabel: null,
@@ -799,6 +981,9 @@ export function createManager(deps: ManagerDeps): Manager {
           everApplied: false,
           deployedDns: null,
           attemptedDns: null,
+          dnsRecords: [],
+          dnsReplaces: null,
+          dnsProxyAgreed: false,
           removing: false,
           installFailed: false,
           ready: false,
@@ -878,6 +1063,32 @@ export function createManager(deps: ManagerDeps): Manager {
       return toView(rt, deps.releaseCommit);
     }),
 
+    detectDns: (domain) => deps.detectDns(domain),
+
+    connectDns: (id, credentials, remember) => run(id, async (rt, submitted) => {
+      submitted.push(...dnsSecretsOf(credentials));
+      const zones = await deps.dns[credentials.provider].zones({ credentials });
+      await store.setDnsCredentials(id, credentials, remember);
+      await refreshSecretKinds(rt);
+      emit(rt);
+      return zones;
+    }),
+
+    /** As options(): read-only, whatever the deployment is doing. */
+    async dnsZones(id, provider) {
+      let rt: Entry | null = null;
+      try {
+        await loaded;
+        rt = entries.get(id) ?? null;
+        if (!rt) throw refuse("This deployment is no longer in the list.", "Go back to the list and choose another one.");
+        const credentials = await dnsCredentials(rt, provider);
+        if (!credentials) throw notConnected(provider);
+        return { ok: true, value: await deps.dns[provider].zones({ credentials }) };
+      } catch (error) {
+        return failed(rt, error);
+      }
+    },
+
     plan: (id) => start(id, checkPlan, planJob),
 
     apply: (id) => start(id, async (rt) => {
@@ -905,6 +1116,29 @@ export function createManager(deps: ManagerDeps): Manager {
       if (!rt.record.applied || rt.stage !== "failed") {
         throw refuse("There is nothing to check again.", rt.record.applied ? "Wait for the current step." : "Review and deploy first.");
       }
+      startFollow(rt);
+      return null;
+    }),
+
+    updateDns: (id) => run(id, async (rt) => {
+      if (hasDnsLeft(rt.record)) {
+        await clearDns(rt, rt.record.dnsRecords, true).catch((error: unknown) => {
+          settle(rt);
+          throw error;
+        });
+        await forgetEntry(rt);
+        return null;
+      }
+      notRemoving(rt);
+      const old = oldRecords(rt.record);
+      if (old.length > 0 && rt.follow === null) {
+        await clearDns(rt, old, true).finally(() => emit(rt));
+        return null;
+      }
+      if (!rt.record.applied || rt.record.ready || !["finishing", "failed"].includes(rt.stage)) {
+        throw refuse("There is no address record to write right now.", "Check the plan and deploy to change it.");
+      }
+      await stopFollow(rt);
       startFollow(rt);
       return null;
     }),
@@ -1044,6 +1278,7 @@ export function createManager(deps: ManagerDeps): Manager {
         hasResources: false, removing: false, ready: false, everApplied: false, deployedDns: null, attemptedDns: null,
         installFailed: false, outputs: null, ...(cloud ? { sshCidr: "", hostKey: null } : {}),
       });
+      await clearDns(rt, rt.record.dnsRecords, false, signal);
       await forgetEntry(rt);
     }),
 

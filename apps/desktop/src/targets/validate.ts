@@ -69,6 +69,14 @@ export function validateShared(s: SettingsInput): FieldErrors {
   const oidc = signIn.kind === "oidc";
   return collect({
     domain: domainError(s.domain),
+    // Two owners of one record would undo each other.
+    dnsHost: s.dnsHost && s.dnsZone
+      ? "Choose one place where the app creates the address record."
+      : s.dnsHost && s.domain !== "" && !inZone(s.domain, s.dnsHost.zone.name)
+        ? `${s.dnsHost.zone.name} cannot hold ${s.domain}. Choose the domain your address ends with.`
+        : s.dnsHost?.proxied && s.dnsHost.provider !== "cloudflare"
+          ? "Only Cloudflare can put its proxy in front of the site."
+          : null,
     image:
       image.kind === "custom" && !IMAGE.test(image.image)
         ? "Enter a container image name, such as registry.example.com/draftmesh:1.2.3."

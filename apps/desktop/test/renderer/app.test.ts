@@ -3,7 +3,7 @@ import { cleanup, configure, render, screen, waitFor, within } from "@testing-li
 import userEvent from "@testing-library/user-event";
 import { createElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { DeploymentView, SettingsInput } from "../../src/shared/contract";
+import type { DeployerApi, DeploymentView, DnsHost, SettingsInput } from "../../src/shared/contract";
 import { App } from "../../src/renderer/app";
 import { createFakeApi, FAKE_FINGERPRINT, fakeView, PREVIEWS, type FakeApi, type FakeOptions } from "../../src/renderer/fake-api";
 
@@ -239,9 +239,9 @@ describe("settings", () => {
       const box = await screen.findByRole<HTMLInputElement>("checkbox", { name: "Keep creating the address record for me" });
       expect(box.checked).toBe(true);
       expect(document.getElementById(box.getAttribute("aria-describedby")!)?.textContent).toContain("does not offer the domain");
-      expect(screen.queryByText("You will add one record")).toBeNull();
+      expect(screen.queryByRole("radio", { name: "I add it myself" })).toBeNull();
       await user.click(box);
-      expect(screen.getByText("You will add one record")).toBeTruthy();
+      expect(screen.getByRole<HTMLInputElement>("radio", { name: "I add it myself" }).checked).toBe(true);
       expect(document.activeElement).toBe(box);
       await press("Save");
       await heading("Review your choices");
@@ -264,6 +264,30 @@ describe("settings", () => {
     await press("Save");
     await heading("Change settings");
     expect(saved(api)).toMatchObject({ domain: "wiki.example.com", dnsZone: "example.com" });
+  });
+
+  it("does not bring the old address back when the page moves the focus while the field is emptied", async () => {
+    await openView(automatic({ credentials: "missing" }));
+    await press("Change settings");
+    await press("Edit address");
+    await user.type(await screen.findByLabelText("API token"), "example");
+    // As soon as the field is there, before the page has put the focus on its heading.
+    const emptied = new Promise<HTMLInputElement>((resolve) => {
+      const observer = new MutationObserver(() => {
+        const field = screen.queryByLabelText<HTMLInputElement>("Domain");
+        if (!field) return;
+        observer.disconnect();
+        field.focus();
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "");
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+        resolve(field);
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    });
+    await press("Connect");
+    const field = await emptied;
+    await waitFor(() => expect(document.activeElement).not.toBe(field));
+    expect(field.value).toBe("");
   });
 
   it("keeps the automatic record, and says so, when the address is edited without the account", async () => {
@@ -719,7 +743,8 @@ describe("after the deployment", () => {
   });
 
   it("clears an old problem once the request works", async () => {
-    await openView(preview("undeployed"));
+    // Long enough on screen to be seen on a busy computer.
+    await openView(preview("undeployed"), { tick: 60 });
     expect((await screen.findByRole("alert")).textContent).toContain("Remote access could not be changed.");
     await press("Allow this computer");
     await heading("Changing remote access");
@@ -807,5 +832,241 @@ describe("wording", () => {
       }
       cleanup();
     }
+  });
+});
+
+describe("the address record at a DNS provider", () => {
+  const dnsDraft = (change: Partial<DeploymentView> = {}): DeploymentView => ({ ...preview("draft"), ...change });
+  const toAddress = async (view: DeploymentView, options: FakeOptions = {}) => {
+    const api = await openView(view, { zones: [], ...options });
+    await press("Edit address");
+    await screen.findByRole("radio", { name: "Let the app write it" });
+    return api;
+  };
+  const host = { provider: "cloudflare" as const, zone: { id: "zone-1", name: "example.com" }, proxied: true };
+
+  it("suggests the provider of the domain, connects it and saves the zone with one press", async () => {
+    const api = await toAddress(dnsDraft(), { detected: "cloudflare" });
+    expect(await screen.findByText("Works with Cloudflare")).toBeTruthy();
+    await user.click(screen.getByRole("radio", { name: "Let the app write it" }));
+    expect(screen.getByRole<HTMLSelectElement>("combobox", { name: "DNS provider" }).value).toBe("cloudflare");
+    await press("Save");
+    expect(await screen.findByText("Paste the token.")).toBeTruthy();
+    expect(called(api, "connectDns")).toEqual([]);
+    await user.type(screen.getByLabelText("API token"), "example");
+    await press("Save");
+    await heading("Review your choices");
+    expect(called(api, "connectDns")).toEqual([["d1", { provider: "cloudflare", token: "example" }, false]]);
+    expect(saved(api)).toMatchObject({ dnsZone: "", dnsHost: host });
+    expect(screen.getByText("The app writes the address record at Cloudflare, with the proxy on")).toBeTruthy();
+    expect(wording()).not.toMatch(BANNED);
+  });
+
+  it("asks which provider when it can't tell, and warns when the domain is elsewhere", async () => {
+    const api = await toAddress(dnsDraft(), { detected: "other" });
+    await user.click(screen.getByRole("radio", { name: "Let the app write it" }));
+    await press("Save");
+    expect(await screen.findByText("Choose where your domain is managed.")).toBeTruthy();
+    await user.selectOptions(screen.getByRole("combobox", { name: "DNS provider" }), "porkbun");
+    expect(await screen.findByText(/does not use the name servers of Porkbun/)).toBeTruthy();
+    expect(screen.getByLabelText("Secret key").getAttribute("type")).toBe("password");
+    expect(called(api, "saveSettings")).toEqual([]);
+    await user.click(screen.getByRole("radio", { name: "I add it myself" }));
+    await press("Save");
+    await heading("Review your choices");
+    expect(saved(api).dnsHost).toBeNull();
+  });
+
+  it("does not save a domain that is not in the account", async () => {
+    const api = await toAddress(dnsDraft({ dnsConnected: ["cloudflare"], settings: { ...preview("draft").settings, dnsHost: host } }), {
+      dnsZones: [{ id: "z9", name: "example.org" }],
+    });
+    expect((await screen.findByText(/is not in this Cloudflare account/)).textContent).toContain("example.org");
+    await press("Save");
+    expect(called(api, "saveSettings")).toEqual([]);
+    await press("Connect with different details");
+    expect(screen.getByLabelText("API token")).toBeTruthy();
+  });
+
+  it("keeps a saved choice while the app is not connected", async () => {
+    const api = await toAddress(preview("address-dns"));
+    expect(screen.getByText(/This stays as you saved it/)).toBeTruthy();
+    await press("Save");
+    await heading("Review your choices");
+    expect(saved(api).dnsHost).toEqual(host);
+  });
+
+  it("shows whose address is replaced before anything changes", async () => {
+    await openView(preview("review-dns"));
+    await heading("Check the plan");
+    expect(screen.getByRole("heading", { name: "docs.example.com is in use" })).toBeTruthy();
+    expect(screen.getByText("198.51.100.4")).toBeTruthy();
+  });
+
+  it("shows the record to add and tries again when the app can't write it", async () => {
+    const api = await openView(preview("dns-problem"));
+    await heading("Finish setting up");
+    expect(screen.getByRole("heading", { name: /could not write the address record/ })).toBeTruthy();
+    expect(screen.getByText("203.0.113.10")).toBeTruthy();
+    expect(wording()).not.toMatch(BANNED);
+    await press("Write the record again");
+    await heading("Your server is ready");
+    expect(called(api, "updateDns")).toEqual([["d1"]]);
+  });
+
+  it("offers only to delete the record once the server is gone", async () => {
+    const api = await openView(preview("dns-left"));
+    await heading("The address record is still there");
+    expect(screen.queryByRole("button", { name: "Change settings" })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Steps" })).toBeNull();
+    await user.click(screen.getByText("Connect to Cloudflare again"));
+    await user.type(screen.getByLabelText("API token"), "example{Enter}");
+    expect(await screen.findByText(/Now try again/)).toBeTruthy();
+    expect(called(api, "updateDns")).toEqual([]);
+    expect(screen.getByLabelText("API token")).toBeTruthy();
+    await press("Try again");
+    await waitFor(() => expect(called(api, "updateDns")).toEqual([["d1"]]));
+  });
+
+  it("says in the delete dialog who deletes the record", async () => {
+    await openView({ ...preview("ready"), upgradeAvailable: false, ownsDnsRecord: true, settings: { ...preview("ready").settings, dnsHost: host } });
+    await press("Delete…");
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText(/also deletes the address record/)).toBeTruthy();
+    expect(dialog.queryByText(/remove the address record/)).toBeNull();
+  });
+
+  const connectedDraft = (dnsHost: DnsHost | null = host) => dnsDraft({ dnsConnected: ["cloudflare"], settings: { ...preview("draft").settings, dnsHost } });
+
+  it("saves nothing when the user leaves while it connects", async () => {
+    const api = await toAddress(dnsDraft(), { detected: "cloudflare" });
+    let answer = (_: Awaited<ReturnType<DeployerApi["connectDns"]>>): void => undefined;
+    api.connectDns = () => new Promise((resolve) => { answer = resolve; });
+    await screen.findByText("Works with Cloudflare");
+    await user.click(screen.getByRole("radio", { name: "Let the app write it" }));
+    await user.type(screen.getByLabelText("API token"), "example");
+    await press("Save");
+    await press("Cancel");
+    await heading("Review your choices");
+    answer({ ok: true, value: [host.zone] });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(called(api, "saveSettings")).toEqual([]);
+  });
+
+  it("turns the proxy off when asked", async () => {
+    const api = await toAddress(connectedDraft());
+    const proxy = await screen.findByRole<HTMLInputElement>("checkbox", { name: /Use Cloudflare's proxy/ });
+    expect(proxy.checked).toBe(true);
+    await user.click(proxy);
+    await screen.findByText(/The app writes the record for/);
+    await press("Save");
+    await heading("Review your choices");
+    expect(saved(api).dnsHost).toEqual({ ...host, proxied: false });
+  });
+
+  it("leaves the proxy off for a name Cloudflare has no certificate for", async () => {
+    await toAddress(connectedDraft());
+    const field = screen.getByLabelText("Domain");
+    await user.clear(field);
+    await user.type(field, "docs.team.example.com");
+    const proxy = await screen.findByRole<HTMLInputElement>("checkbox", { name: /Use Cloudflare's proxy/ });
+    expect(proxy.checked).toBe(false);
+    await user.click(proxy);
+    expect(screen.getByText(/free certificates/)).toBeTruthy();
+  });
+
+  it("asks which of two zones with one name to use", async () => {
+    const api = await toAddress(connectedDraft(null), { detected: "cloudflare", dnsZones: [{ id: "old", name: "example.com" }, { id: "live", name: "example.com" }] });
+    await screen.findByText("Works with Cloudflare");
+    await user.click(screen.getByRole("radio", { name: "Let the app write it" }));
+    const zone = await screen.findByRole("combobox", { name: "Zone" });
+    await press("Save");
+    expect(await screen.findByText("Choose one of them.")).toBeTruthy();
+    expect(called(api, "saveSettings")).toEqual([]);
+    await user.selectOptions(zone, "live");
+    await press("Save");
+    await heading("Review your choices");
+    expect(saved(api).dnsHost?.zone.id).toBe("live");
+  });
+
+  it("says why the domains could not be loaded, and looks again", async () => {
+    const api = await openView(connectedDraft(null), { zones: [], detected: "cloudflare" });
+    const { dnsZones } = api;
+    api.dnsZones = async () => ({ ok: false, error: { title: "Cloudflare cannot be reached.", hint: "Check your connection." } });
+    await press("Edit address");
+    await screen.findByText("Works with Cloudflare");
+    await user.click(screen.getByRole("radio", { name: "Let the app write it" }));
+    expect((await screen.findByText(/cannot be reached/)).textContent).toContain("Check your connection.");
+    api.dnsZones = dnsZones;
+    await press("Look again");
+    expect(await screen.findByText(/The app writes the record for/)).toBeTruthy();
+  });
+
+  it("says what has to be right in Cloudflare while the site is behind its proxy", async () => {
+    await openView(preview("proxied-dns"));
+    await heading("Finish setting up");
+    expect(screen.getByRole("heading", { name: /through Cloudflare/ })).toBeTruthy();
+    expect(screen.getByText("Full (strict)")).toBeTruthy();
+    expect(screen.getByText(/Check two settings in Cloudflare/)).toBeTruthy();
+    expect(wording()).not.toMatch(BANNED);
+  });
+
+  it("offers to delete the record of an old name", async () => {
+    const api = await openView(preview("old-dns"));
+    await heading("Your server is ready");
+    expect(screen.getByText(/wiki.example.com at Cloudflare/)).toBeTruthy();
+    await press("Delete the old record");
+    expect(called(api, "updateDns")).toEqual([["d1"]]);
+    await waitFor(() => expect(screen.queryByText(/wiki.example.com at Cloudflare/)).toBeNull());
+    await heading("Your server is ready");
+  });
+
+  it("ignores details typed into fields that are not shown any more", async () => {
+    const api = await toAddress(connectedDraft());
+    await screen.findByText(/The app writes the record for/);
+    await press("Connect with different details");
+    await user.type(screen.getByLabelText("API token"), "half");
+    const select = screen.getByRole("combobox", { name: "DNS provider" });
+    await user.selectOptions(select, "godaddy");
+    await user.selectOptions(select, "cloudflare");
+    expect(screen.queryByLabelText("API token")).toBeNull();
+    await press("Save");
+    await heading("Review your choices");
+    expect(called(api, "connectDns")).toEqual([]);
+    expect(saved(api).dnsHost).toEqual(host);
+  });
+
+  it("keeps the choice on the way back from a later step that has something missing", async () => {
+    const api = await openView({ ...preview("address"), dnsConnected: ["cloudflare"] }, { zones: [], detected: "cloudflare" });
+    api.saveSettings = async () => ({ ok: false, error: { title: "Some settings need attention.", hint: "" }, fields: { diskGb: "Enter a number." } });
+    await user.type(screen.getByLabelText("Domain"), "docs.example.com");
+    await screen.findByText("Works with Cloudflare");
+    await user.click(screen.getByRole("radio", { name: "Let the app write it" }));
+    await screen.findByText(/The app writes the record for/);
+    await user.click(screen.getByRole("checkbox", { name: /Use Cloudflare's proxy/ }));
+    await press("Continue");
+    await heading("Choose the server");
+    await press("Back");
+    await heading("Choose the web address");
+    expect(screen.getByRole<HTMLInputElement>("radio", { name: "Let the app write it" }).checked).toBe(true);
+    await screen.findByText(/The app writes the record for/);
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: /Use Cloudflare's proxy/ }).checked).toBe(false);
+  });
+
+  it("puts a failed write first, also behind the proxy", async () => {
+    const view = preview("dns-problem");
+    await openView({ ...view, finishing: { ...view.finishing!, dns: { ...view.finishing!.dns, state: "proxied" } } });
+    await heading("Finish setting up");
+    expect(screen.getByRole("heading", { name: /could not write the address record/ })).toBeTruthy();
+    expect(screen.getByText(/One part needs you/)).toBeTruthy();
+    expect(screen.getByText("Value")).toBeTruthy();
+  });
+
+  it("does not ask to change a record the app has just written", async () => {
+    const view = preview("proxied-dns");
+    await openView({ ...view, finishing: { ...view.finishing!, dns: { ...view.finishing!.dns, state: "wrong", found: ["198.51.100.4"] } } });
+    await heading("Finish setting up");
+    expect(screen.getByText(/Nothing to do for now/)).toBeTruthy();
+    expect(screen.queryByText(/Change\s+the record/)).toBeNull();
   });
 });

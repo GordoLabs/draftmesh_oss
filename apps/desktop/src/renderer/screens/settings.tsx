@@ -1,7 +1,8 @@
-import { useState } from "react";
-import type { DeployerApi, DeploymentView, FieldErrors, SettingsInput, TargetOptions, UserError } from "../../shared/contract";
+import { useLayoutEffect, useRef, useState } from "react";
+import type { AppInfo, DeployerApi, DeploymentView, FieldErrors, SettingsInput, TargetOptions, UserError } from "../../shared/contract";
 import { cleanDomain, matchZone, secretIsStale, sizeText, TARGETS, usableSizes, usd } from "../steps";
 import { Checkbox, CopyRow, Page, Panel, RadioCards, SelectField, TextField, type PageAction, type Runner } from "../ui";
+import { DnsChoice, useDnsChoice } from "./dns";
 
 export interface OptionsState {
   value: TargetOptions | null;
@@ -31,7 +32,7 @@ const Notices = ({ options }: { options: OptionsState }) =>
     <Panel tone="note">{options.value.notices.map((n) => <p key={n}>{n}</p>)}</Panel>
   ) : null;
 
-export function Address({ runner, view, form, edit, options, errors, saveLabel, back, onSave }: SettingsProps) {
+export function Address({ api, runner, view, info, form, edit, options, errors, saveLabel, back, onSave }: SettingsProps & { info: AppInfo | null }) {
   const [create, setCreate] = useState(view.settings.domain === "" || view.settings.dnsZone !== "");
   const domain = cleanDomain(form.domain);
   const zones = options.value?.dnsZones ?? [];
@@ -41,29 +42,48 @@ export function Address({ runner, view, form, edit, options, errors, saveLabel, 
   // would delete the record of a running site, so it stays until the user turns it off.
   const keeps = !zone && saved !== "" && !zones.some((z) => z.value === saved)
     && (zones.length === 0 || domain === view.settings.domain);
-  const save = () => onSave({ domain, dnsZone: create ? zone?.value ?? (keeps ? saved : "") : "" });
+  const dnsZone = create ? zone?.value ?? (keeps ? saved : "") : "";
+  const dns = useDnsChoice({
+    api, runner, view, domain, errors,
+    // A choice that is not stored yet belongs to the domain it was made with.
+    start: { dnsHost: form.dnsHost, domain: form.dnsHost === view.settings.dnsHost ? view.settings.domain : domain },
+  });
+  // Connecting takes a while, and the user can leave or change something meanwhile. Then nothing is saved.
+  const answers = JSON.stringify([domain, dnsZone, dns.key]);
+  const latest = useRef<string | null>(answers);
+  // Before the next click can come, or its answers would look out of date.
+  useLayoutEffect(() => { latest.current = answers; });
+  useLayoutEffect(() => () => { latest.current = null; }, []);
+  const save = async () => {
+    const dnsHost = dnsZone === "" ? await dns.resolve() : null;
+    if (dnsHost !== undefined && latest.current === answers) onSave(domain === "" ? { domain, dnsZone } : { domain, dnsZone, dnsHost });
+  };
+  const choice = <DnsChoice api={api} runner={runner} view={view} info={info} domain={domain} choice={dns} />;
   const provider = TARGETS[view.target].name;
   return (
     <Page
       title="Choose the web address" back={back} error={runner.error ?? options.error}
       errorAction={!runner.error && options.error ? { label: "Try again", onClick: options.retry } : undefined}
       lead="People open DraftMesh at this address. Use a domain you own, or a name in front of it."
-      primary={{ label: saveLabel, onClick: save, disabled: runner.busy !== null || options.loading }}
+      primary={{ label: saveLabel, onClick: () => void save(), disabled: runner.busy !== null || options.loading || (dnsZone === "" && dns.loading) }}
     >
       <TextField
         label="Domain" placeholder="docs.example.com" value={form.domain} error={errors.domain}
         hint="For example docs.example.com. Leave out https:// and anything after the name."
-        onChange={(value) => edit({ domain: value })} onBlur={() => edit({ domain })}
+        onChange={(value) => edit({ domain: value })} onBlur={() => { if (domain !== form.domain) edit({ domain }); }}
       />
       {errors.dnsZone && <p className="field-error" role="alert">{errors.dnsZone}</p>}
       <Notices options={options} />
       {options.loading ? (
         <p className="muted" role="status">Looking for domains in your account…</p>
       ) : zone ? (
-        <Checkbox
-          label="Create the address record for me" checked={create} onChange={setCreate}
-          hint={`${zone.label.replace(/\.$/, "")} is managed in your ${provider} account, so the app can point the address at the new server.`}
-        />
+        <>
+          <Checkbox
+            label="Create the address record for me" checked={create} onChange={setCreate}
+            hint={`${zone.label.replace(/\.$/, "")} is managed in your ${provider} account, so the app can point the address at the new server.`}
+          />
+          {!create && choice}
+        </>
       ) : domain === "" && zones.length > 0 ? (
         <Panel tone="note" title={`Domains in your ${provider} account`}>
           <p>{zones.map((z) => z.label.replace(/\.$/, "")).join(", ")}. For an address in one of these, the app can create the address record itself.</p>
@@ -78,15 +98,7 @@ export function Address({ runner, view, form, edit, options, errors, saveLabel, 
                 : `This stays as you saved it: the app can't look up the domains in your ${provider} account right now. Turn it off to add the record yourself.`}
             />
           )}
-          {!(keeps && create) && (
-            <Panel tone="note" title="You will add one record">
-              <p>
-                {view.target === "server"
-                  ? "Your domain has to point at your server. After you deploy, the app shows the exact record to add where you manage the domain."
-                  : "The new server gets its own public address. After you deploy, the app shows the exact record to add where you manage the domain."}
-              </p>
-            </Panel>
-          )}
+          {!(keeps && create) && choice}
         </>
       )}
     </Page>

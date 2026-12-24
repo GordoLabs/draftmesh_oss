@@ -15,6 +15,11 @@ import { generatePrivateKey, publicKeyLine } from "./ssh-key";
 const SKIP = /^\.terraform|\.tfstate|^terraform\.tfvars(\.json)?$|\.auto\.tfvars|(^|_)override\.tf(\.json)?$/;
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
+const cannotRemember = (): DeployError => new DeployError({
+  title: "This computer cannot store your sign-in details safely.",
+  hint: "Turn off the option to remember them, and connect again. You will be asked for them the next time you open the app.",
+});
+
 /** Windows refuses a rename for a moment while a virus scanner has the new file open. */
 function rename(from: string, to: string): void {
   for (let attempt = 0; ; attempt++) {
@@ -105,6 +110,10 @@ export function createStore(opts: { root: string; templatesDir: string; locksDir
       everApplied: saved.everApplied ?? saved.applied,
       deployedDns: saved.deployedDns ?? null,
       attemptedDns: saved.attemptedDns ?? null,
+      dnsRecords: saved.dnsRecords ?? [],
+      dnsReplaces: saved.dnsReplaces ?? null,
+      dnsProxyAgreed: saved.dnsProxyAgreed ?? false,
+      settings: { ...saved.settings, dnsHost: saved.settings.dnsHost ?? null },
       removing: saved.removing ?? false,
       installFailed: saved.installFailed ?? false,
     };
@@ -123,7 +132,7 @@ export function createStore(opts: { root: string; templatesDir: string; locksDir
   }
 
   function seal(id: string, secrets: DeploymentSecrets): void {
-    if (secrets.credentials === undefined && secrets.oidcClientSecret === undefined) {
+    if (secrets.credentials === undefined && secrets.oidcClientSecret === undefined && secrets.dns === undefined) {
       rmSync(sealedPath(id), { force: true });
       return;
     }
@@ -181,7 +190,8 @@ export function createStore(opts: { root: string; templatesDir: string; locksDir
     },
 
     async secrets(id) {
-      return { ...unseal(id), ...session.get(id) };
+      const [kept, current] = [unseal(id), session.get(id)];
+      return { ...kept, ...current, ...(kept.dns || current?.dns ? { dns: { ...kept.dns, ...current?.dns } } : {}) };
     },
 
     async secretsKind(id) {
@@ -193,12 +203,7 @@ export function createStore(opts: { root: string; templatesDir: string; locksDir
       folder(id);
       const { credentials: _old, ...others } = session.get(id) ?? {};
       if (remember) {
-        if (!box.available()) {
-          throw new DeployError({
-            title: "This computer cannot store your sign-in details safely.",
-            hint: "Turn off the option to remember them, and connect again. You will be asked for them the next time you open the app.",
-          });
-        }
+        if (!box.available()) throw cannotRemember();
         seal(id, { ...unseal(id), credentials });
         session.set(id, others);
         return;
@@ -219,6 +224,20 @@ export function createStore(opts: { root: string; templatesDir: string; locksDir
         seal(id, secret && canSeal ? { ...kept, oidcClientSecret: secret } : kept);
       }
       session.set(id, secret && !canSeal ? { ...others, oidcClientSecret: secret } : others);
+    },
+
+    async setDnsCredentials(id, credentials, remember) {
+      folder(id);
+      if (remember && !box.available()) throw cannotRemember();
+      const { provider } = credentials;
+      const without = ({ dns, ...others }: DeploymentSecrets): DeploymentSecrets => {
+        const { [provider]: _old, ...rest } = dns ?? {};
+        return Object.keys(rest).length > 0 ? { ...others, dns: rest } : others;
+      };
+      const added = (secrets: DeploymentSecrets): DeploymentSecrets => ({ ...secrets, dns: { ...secrets.dns, [provider]: credentials } });
+      const [kept, current] = [without(unseal(id)), without(session.get(id) ?? {})];
+      if (remember || existsSync(sealedPath(id))) seal(id, remember ? added(kept) : kept);
+      session.set(id, remember ? current : added(current));
     },
 
     async keyPair(id) {

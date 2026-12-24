@@ -91,7 +91,7 @@ describe("docker-compose.yml", () => {
 describe("Caddyfile", () => {
   it("serves DRAFTMESH_DOMAIN and proxies to the draftmesh service on 4400", () => {
     expect(caddyfile).toContain("{$DRAFTMESH_DOMAIN}");
-    expect(caddyfile).toMatch(/^\s*reverse_proxy draftmesh:4400\s*$/m);
+    expect(caddyfile).toMatch(/^\s*reverse_proxy draftmesh:4400 \{$/m);
   });
 });
 

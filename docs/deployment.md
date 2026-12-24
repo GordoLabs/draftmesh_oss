@@ -46,7 +46,9 @@ is created until you delete it. The app shows a monthly price when the provider 
    you have, it shows the server's fingerprint, asks you to confirm it, and then installs a key of its own so
    that it does not need your password again.
 3. **Address.** The name people will open, such as `docs.example.com`. When the domain's DNS is in the same
-   cloud account, the app can add the record itself.
+   cloud account, the app can add the record itself. It can also do that at Cloudflare, GoDaddy, Amazon
+   Route 53, DigitalOcean, Hetzner or Porkbun, wherever the server is; see
+   [Letting the app write the DNS record](#letting-the-app-write-the-dns-record).
 4. **Server.** Region, size and disk. A server you already have skips this step. The app builds DraftMesh on
    the server, which needs 4 GB of memory.
 5. **Sign-in.** Email and password, or your own identity provider (OpenID Connect).
@@ -61,6 +63,53 @@ Later, the same window can change the settings, open or close SSH on a cloud ser
 newer DraftMesh, or delete it. Deleting removes the documents too, so the app asks you to type the domain
 first. AWS keeps a last snapshot of the data disk, with your documents in it, and charges for it until you
 delete it in the AWS console. On a server you already have, the app stops DraftMesh and leaves the documents where they are.
+
+### Letting the app write the DNS record
+
+In the address step, choose **Let the app write it**, pick the provider that runs your domain's name servers,
+and paste what it asks for:
+
+| Provider | What the app needs |
+|---|---|
+| Cloudflare | An API token with **Zone > DNS > Edit** and **Zone > Zone > Read** for the domain |
+| GoDaddy | A personal access token with the scopes `domains.domain:read` and `domains.dns:update` |
+| Amazon Route 53 | An access key of an IAM user that may change the hosted zone |
+| DigitalOcean | A token that allows everything under `domain` |
+| Hetzner | A **Read & Write** token of the project that has the domain |
+| Porkbun | An API key and its secret key, with **API Access** turned on for the domain |
+
+The app writes one A record, after the server exists. If the name already leads somewhere, the review shows
+where, and nothing is replaced until you agree. It does not touch a name that has a CNAME, an IPv6 address or
+several addresses: remove those first, or add the record yourself. When you change the address or delete the
+deployment, the app deletes the record it made, unless somebody has changed it since.
+
+The app corrects the record only when you deploy; it does not watch for a changed address in the background.
+If it cannot delete a record, it says so and lets you try again.
+
+For any other provider, choose **I add it myself**.
+
+### Using Cloudflare's proxy
+
+With Cloudflare's proxy on (the orange cloud), visitors connect to Cloudflare, which filters attacks and passes
+the rest on to your server. It works with a record the app writes, where it is on unless you turn it off, and
+with one you add yourself. In Cloudflare:
+
+- Under **SSL/TLS**, set the encryption mode to **Full (strict)**. The server has its own certificate, and with
+  **Flexible** the site redirects to itself without end.
+- Use the domain itself or a name directly in front of it, such as `docs.example.com`. Cloudflare's free
+  certificates do not cover `docs.team.example.com`, so the app leaves the proxy off for such a name.
+- If the server does not get its first certificate through the proxy, turn the proxy off for the record, let
+  the app try again, and turn it back on when the site is up.
+- Cloudflare limits the size of an upload. On its free plan the limit is 100 MB.
+
+DraftMesh's sign-in limits count each visitor by address. The server takes that address from Cloudflare only
+when the request comes from [Cloudflare's own addresses](https://www.cloudflare.com/ips/), which are listed in
+the `Caddyfile`. A server set up with an older version of the app gets this with its next update in the app.
+
+The proxy does not close the direct way in: somebody who knows the server's own address can still connect to
+it without going through Cloudflare. To prevent that, limit ports 80 and 443 to Cloudflare's addresses in the
+firewall yourself. The app does not do this: it checks a cloud server at its own address, so its check would
+fail, and a later deployment opens the ports of a cloud server again.
 
 ### Where it keeps its records
 

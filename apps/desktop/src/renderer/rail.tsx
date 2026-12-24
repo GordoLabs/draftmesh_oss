@@ -1,5 +1,5 @@
 import type { DeploymentView, TargetId } from "../shared/contract";
-import { STEP_LABELS, stepsFor, type StepId } from "./steps";
+import { isDeleted, STEP_LABELS, stepsFor, type StepId } from "./steps";
 import { Logo } from "./ui";
 
 /** The numbered steps down the left side: where you are, what is done, and the way back. */
@@ -16,7 +16,7 @@ export function Rail({ target, current, view, failed, canOpen, onOpen, onHome, v
 }) {
   const steps = stepsFor(target);
   const at = current ? steps.indexOf(current) : steps.length;
-  const showSteps = (current !== null || view !== null) && view?.stage !== "removing" && !view?.removalFailed;
+  const showSteps = (current !== null || view !== null) && view?.stage !== "removing" && !view?.removalFailed && !(view && isDeleted(view));
   return (
     <aside className="rail">
       <div className="brand"><Logo /><span>DraftMesh Deployer</span></div>

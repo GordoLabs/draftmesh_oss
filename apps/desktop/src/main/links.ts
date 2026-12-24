@@ -12,4 +12,8 @@ export const LINKS: Record<LinkId, string> = {
   "gcp-compute-api": "https://console.cloud.google.com/apis/library/compute.googleapis.com",
   "gcp-pricing": "https://cloud.google.com/products/compute/pricing",
   "deployment-guide": "https://github.com/GordoLabs/draftmesh_oss/blob/main/docs/deployment.md",
+  "cloudflare-tokens": "https://dash.cloudflare.com/profile/api-tokens",
+  "godaddy-tokens": "https://developer.godaddy.com/personal-access-token",
+  "hetzner-console": "https://console.hetzner.com/projects",
+  "porkbun-keys": "https://porkbun.com/account/api",
 };

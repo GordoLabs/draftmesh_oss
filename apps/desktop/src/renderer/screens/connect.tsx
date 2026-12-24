@@ -20,7 +20,7 @@ const TITLES: Record<DeploymentView["target"], string> = {
   server: "Connect to your server",
 };
 
-const Instruction = ({ title, children }: { title: string; children: ReactNode }) => (
+export const Instruction = ({ title, children }: { title: string; children: ReactNode }) => (
   <li><h2>{title}</h2>{children}</li>
 );
 

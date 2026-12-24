@@ -1,9 +1,11 @@
 // The Electron shell: one window, our own pages only, and the manager behind a checked IPC table.
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, safeStorage, session, shell } from "electron";
 import { mkdirSync } from "node:fs";
-import { resolve4 } from "node:dns/promises";
+import { resolve4, resolveNs } from "node:dns/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import { createDnsProviders } from "../dns";
+import { detectDns } from "../dns/detect";
 import { createStore } from "../engine/store";
 import { createTerraform } from "../engine/terraform";
 import type { AppInfo } from "../shared/contract";
@@ -138,6 +140,8 @@ function buildManager(): Manager {
     }),
     terraform: createTerraform({ toolsDir: join(data, "tools"), fetchFn: (input, init) => net.fetch(input as string, init) }),
     targets: createTargets(),
+    dns: createDnsProviders(),
+    detectDns: (domain) => detectDns(resolveNs, domain),
     onboarding: createOnboarding(),
     finisher: createFinisher({ ssh }),
     validateSettings,
