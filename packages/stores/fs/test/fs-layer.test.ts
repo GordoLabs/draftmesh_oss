@@ -311,4 +311,24 @@ describe("fs layer — folder lock", () => {
     await second.close();
     expect(await readFile(lockPath(root), "utf8")).toBe(foreign);
   });
+
+  it("a layer whose folder another server took refuses to publish, and leaves the history as it is", async () => {
+    const root = await tmp();
+    const b = backendOver(await open(root), root);
+    await b.commit({ files: { "a.md": "1" }, message: "a", author: AUTHOR });
+    const before = await readFile(logPath(root), "utf8");
+    await writeFile(lockPath(root), JSON.stringify({ pid: process.pid, startedAt: 7 }));
+    await expect(b.commit({ files: { "a.md": "2" }, message: "b", author: AUTHOR })).rejects.toThrow("another DraftMesh server");
+    expect(await readFile(logPath(root), "utf8")).toBe(before);
+  });
+
+  it("a layer refuses to publish over a history another server extended and left", async () => {
+    const root = await tmp();
+    const b = backendOver(await open(root), root);
+    await b.commit({ files: { "a.md": "1" }, message: "a", author: AUTHOR });
+    await appendFile(logPath(root), "x\n");
+    const after = await readFile(logPath(root), "utf8");
+    await expect(b.commit({ files: { "a.md": "2" }, message: "b", author: AUTHOR })).rejects.toThrow("another DraftMesh server");
+    expect(await readFile(logPath(root), "utf8")).toBe(after);
+  });
 });

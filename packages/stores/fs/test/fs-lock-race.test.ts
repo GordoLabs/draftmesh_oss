@@ -51,7 +51,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
   };
 });
 
-const { acquireFolderLock, releaseFolderLock } = await import("../src/fs-layer.js");
+const { acquireFolderLock, confirmFolderLock, releaseFolderLock } = await import("../src/fs-layer.js");
 
 /** A second copy of the module: a server in another container, with the same pid and no shared memory. */
 async function otherServer(): Promise<typeof import("../src/fs-layer.js")> {
@@ -204,5 +204,36 @@ describe("fs layer — a lock naming our own pid", () => {
     await expect(acquireFolderLock(v, "/ws", FAST)).rejects.toMatchObject(inUse);
     await releaseFolderLock(v, await first);
     await releaseFolderLock(v, await acquireFolderLock(v, "/ws", FAST));
+  });
+
+  it("a holder whose lock was moved aside or copied back keeps beating it, so it is still refused to others", async () => {
+    const v = await versionsDir();
+    const lock = join(v, "lock");
+    const mine = await acquireFolderLock(v, "/ws", FAST);
+    // What a volume without hard links leaves after a put-back: the same record in a new file.
+    await rm(lock);
+    await writeFile(lock, JSON.stringify(mine));
+    const other = await otherServer();
+    await expect(other.acquireFolderLock(v, "/ws", FAST)).rejects.toMatchObject(inUse);
+    // Moved aside and not put back: the holder restores it.
+    await rm(lock);
+    expect(await confirmFolderLock(v)).toBe(true);
+    expect(JSON.parse(await readFile(lock, "utf8"))).toEqual(mine);
+    await releaseFolderLock(v, mine);
+    expect(await readdir(v)).toEqual([]);
+  });
+
+  it("a holder that finds another server's lock has lost the folder for good, and leaves that lock alone", async () => {
+    const v = await versionsDir();
+    const lock = join(v, "lock");
+    const mine = await acquireFolderLock(v, "/ws", FAST);
+    const theirs = JSON.stringify({ pid: process.pid, startedAt: 7 });
+    await writeFile(lock, theirs);
+    expect(await confirmFolderLock(v)).toBe(false);
+    expect(await readFile(lock, "utf8")).toBe(theirs);
+    await rm(lock);
+    expect(await confirmFolderLock(v)).toBe(false);
+    await releaseFolderLock(v, mine);
+    expect(await readdir(v)).toEqual([]);
   });
 });

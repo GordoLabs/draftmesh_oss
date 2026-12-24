@@ -5,8 +5,8 @@
 //   log.jsonl            one encodeStoredCommit line per commit, append-only, fsync'd.
 //                        HEAD = the last complete line; its token = the log's byte length.
 //   objects/<aa>/<sha>   content-addressed blobs (file bytes and tree manifests).
-//   lock                 {"pid","startedAt"}: one DraftMesh process per folder. Its holder touches the
-//                        file every couple of seconds (the heartbeat).
+//   lock                 {"pid","startedAt"}: one DraftMesh process per folder. Its holder rewrites
+//                        the same bytes every couple of seconds (the heartbeat) and before each publish.
 //   log.cut              present only after an append failed and could not be cut back: the byte
 //                        length the log is cut to at the next open (that append never happened).
 //
@@ -139,7 +139,7 @@ const LOCK_GRACE_MS = 5000;
 /**
  * A server in a container is always pid 1, so a lock left by a killed container names the pid of the very
  * server reading it: the pid alone cannot tell a leftover from a live server in another container on the
- * same volume. The holder therefore touches its lock every `heartbeatMs`, and a lock naming our own pid
+ * same volume. The holder therefore rewrites its lock every `heartbeatMs`, and a lock naming our own pid
  * that this process does not hold is a leftover only once it has gone untouched for `observeMs`. Watching
  * for a change, not comparing the mtime with our clock, keeps clock differences out of it.
  */
@@ -151,23 +151,77 @@ export interface LockTiming {
 const LOCK_TIMING: LockTiming = { heartbeatMs: 2000, observeMs: 8000, pollMs: 500 };
 
 interface HeldLock {
-  /** The lock file itself: beats go through it, so a lock someone else put at the path is never touched. */
-  file: FileHandle | null;
+  /** The record this process wrote. Empty while the lock is still being taken. */
+  text: string;
+  /** Another server's record was seen at the path. Permanent: what we loaded may be out of date. */
+  lost: boolean;
+  released: boolean;
   beat: ReturnType<typeof setInterval> | null;
+  /** The last check started; the next one, and the release, wait for it. */
+  checking: Promise<unknown>;
 }
 
 /** The locks this process holds or is taking, by lock path. */
 const ownLocks = new Map<string, HeldLock>();
 
-function startHeartbeat(file: FileHandle, everyMs: number): ReturnType<typeof setInterval> {
+const LOCK_SETTLE_TRIES = 40;
+const LOCK_SETTLE_MS = 25;
+
+/**
+ * Whether the lock at the path is still ours; if so, beat it. The bytes are rewritten rather than the
+ * times set, because a mount can refuse explicit times on a file it lets us write. A contender may move
+ * our lock aside for a moment (see acquireFolderLock) and put back a copy, so this goes by path, not by
+ * an open handle, and puts a missing lock back itself unless another server took the name first.
+ */
+async function checkHeldLock(own: HeldLock, versionsDir: string, lockPath: string): Promise<boolean> {
+  for (let i = 0; i < LOCK_SETTLE_TRIES; i++) {
+    if (own.lost || own.released) return false;
+    let fh: FileHandle | null = null;
+    try {
+      fh = await open(lockPath, "r+");
+      const text = await fh.readFile("utf8");
+      if (text === own.text) {
+        await fh.write(Buffer.from(text, "utf8"), 0, null, 0);
+        return true;
+      }
+      if (parseLock(text) !== null) {
+        own.lost = true;
+        return false;
+      }
+      // Half-written: someone is creating it or putting it back.
+    } catch (err) {
+      if (errCode(err) !== "ENOENT") throw err;
+      try {
+        await createLockExclusive(versionsDir, lockPath, own.text);
+        return true;
+      } catch (createErr) {
+        if (errCode(createErr) !== "EEXIST") throw createErr;
+      }
+    } finally {
+      await fh?.close().catch(() => {});
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, LOCK_SETTLE_MS));
+  }
+  throw new Error("store: the workspace folder's lock cannot be read");
+}
+
+/** Whether this process still holds the folder's lock (and beat it). Checks run one at a time. */
+export function confirmFolderLock(versionsDir: string): Promise<boolean> {
+  const lockPath = join(versionsDir, "lock");
+  const own = ownLocks.get(lockPath);
+  if (own === undefined) return Promise.resolve(false);
+  const check = own.checking.then(() => checkHeldLock(own, versionsDir, lockPath));
+  own.checking = check.catch(() => {});
+  return check;
+}
+
+function startHeartbeat(versionsDir: string, everyMs: number): ReturnType<typeof setInterval> {
   let busy = false;
   const timer = setInterval(() => {
     if (busy) return;
     busy = true;
-    const now = new Date();
-    file
-      .utimes(now, now)
-      .catch(() => {}) // the next beat tries again
+    void confirmFolderLock(versionsDir)
+      .catch(() => {}) // the next beat, or the next publish, tries again
       .finally(() => {
         busy = false;
       });
@@ -191,28 +245,25 @@ const LINK_UNSUPPORTED = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "E
 /**
  * Create `lockPath` holding exactly `text`, failing with EEXIST when it exists. The record is written and
  * fsync'd under a temp name first and link()ed into place, so no reader ever sees a half-written lock.
- * (A volume without hard links falls back to an exclusive create.) Returns the lock file, open.
+ * (A volume without hard links falls back to an exclusive create.)
  */
-async function createLockExclusive(versionsDir: string, lockPath: string, text: string): Promise<FileHandle> {
+async function createLockExclusive(versionsDir: string, lockPath: string, text: string): Promise<void> {
   const tmp = join(versionsDir, `.lock-${randomSuffix()}`);
   let fh: FileHandle | null = null;
   try {
     fh = await open(tmp, "wx", 0o644);
     await writeAll(fh, Buffer.from(text, "utf8"));
     await fh.sync();
+    await fh.close();
+    fh = null;
     try {
       await link(tmp, lockPath);
     } catch (err) {
       if (!LINK_UNSUPPORTED.has(errCode(err) ?? "")) throw err;
-      await fh.close();
-      fh = await open(lockPath, "wx", 0o644);
-      await writeAll(fh, Buffer.from(text, "utf8"));
+      await writeFile(lockPath, text, { flag: "wx", mode: 0o644 });
     }
-    return fh;
-  } catch (err) {
-    await fh?.close().catch(() => {});
-    throw err;
   } finally {
+    await fh?.close().catch(() => {});
     await unlink(tmp).catch(() => {});
   }
 }
@@ -238,12 +289,12 @@ export async function acquireFolderLock(
     );
   }
   // Claimed before the first await, so two opens in this process never judge each other's record.
-  const own: HeldLock = { file: null, beat: null };
+  const own: HeldLock = { text: "", lost: false, released: false, beat: null, checking: Promise.resolve() };
   ownLocks.set(lockPath, own);
   try {
-    const { record, file } = await takeFolderLock(versionsDir, lockPath, root, timing);
-    own.file = file;
-    own.beat = startHeartbeat(file, timing.heartbeatMs);
+    const record = await takeFolderLock(versionsDir, lockPath, root, timing);
+    own.text = JSON.stringify(record);
+    own.beat = startHeartbeat(versionsDir, timing.heartbeatMs);
     return record;
   } catch (err) {
     ownLocks.delete(lockPath);
@@ -256,12 +307,13 @@ async function takeFolderLock(
   lockPath: string,
   root: string,
   timing: LockTiming
-): Promise<{ record: LockRecord; file: FileHandle }> {
+): Promise<LockRecord> {
   const mine: LockRecord = { pid: process.pid, startedAt: Date.now() };
   const mineText = JSON.stringify(mine);
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
-      return { record: mine, file: await createLockExclusive(versionsDir, lockPath, mineText) };
+      await createLockExclusive(versionsDir, lockPath, mineText);
+      return mine;
     } catch (err) {
       if (errCode(err) !== "EEXIST") throw err;
     }
@@ -333,8 +385,12 @@ async function takeFolderLock(
 export async function releaseFolderLock(versionsDir: string, mine: LockRecord): Promise<void> {
   const lockPath = join(versionsDir, "lock");
   const own = ownLocks.get(lockPath);
-  if (own?.beat != null) clearInterval(own.beat);
-  await own?.file?.close().catch(() => {});
+  if (own !== undefined) {
+    // A check still running could put the lock back after the unlink below.
+    own.released = true;
+    if (own.beat !== null) clearInterval(own.beat);
+    await own.checking;
+  }
   try {
     const held = parseLock(await readFile(lockPath, "utf8"));
     if (held === null || held.pid !== mine.pid || held.startedAt !== mine.startedAt) return;
@@ -558,6 +614,11 @@ export async function openFsLayer(opts: FsLayerOptions): Promise<FsLayer> {
         throw new Error("store: publishHead names a commit that does not extend HEAD");
       }
       const line = Buffer.from(`${encodeStoredCommit(commit)}\n`, "utf8");
+      // Another server may have taken the folder (its lock on a shared volume, see LockTiming), and may even
+      // have written and left. Appending to a history we did not load would damage it.
+      if (!(await confirmFolderLock(versionsDir)) || (await appendFd.stat()).size !== size) {
+        throw new Error("store: another DraftMesh server has used this workspace folder; restart this one to load its changes");
+      }
       try {
         await writeAll(appendFd, line);
         await appendFd.sync();
