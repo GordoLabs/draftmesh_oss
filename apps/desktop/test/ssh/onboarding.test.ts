@@ -29,7 +29,7 @@ async function boot(options: { interactive?: boolean } = {}): Promise<FakeServer
         return { stdout: `Welcome!\r\n${Object.entries(probe).filter(([, v]) => v !== undefined).map(([k, v]) => `dm:${k}=${v}\n`).join("")}` };
       }
       const code = await new Promise<number>((resolve) =>
-        execFile("/bin/sh", ["-c", command], { env: { HOME: home, PATH: process.env.PATH } }, (error) => resolve(error ? 1 : 0)));
+        execFile("/bin/sh", ["-c", command], { env: { HOME: home, PATH: process.env.PATH, LANG: "C.UTF-8" } }, (error) => resolve(error ? 1 : 0)));
       if (acceptAppKey) {
         for (const line of (await readFile(join(home, ".ssh/authorized_keys"), "utf8")).split("\n")) {
           if (line === appKey.publicKey) server!.authorized.add(line);
@@ -187,11 +187,18 @@ test("a delete takes only the app's own key off the server", async () => {
   await mkdir(dir, { mode: 0o700 });
   const others = `# mine\n${newKey().publicKey}\nfrom="10.0.0.1" ${appKey.publicKey}\n`;
   const target = { host: "127.0.0.1", port: server!.port, user: "root", auth: { password: PASSWORD }, hostKey: server!.fingerprint };
-  for (const [before, after] of [[`${others}${appKey.publicKey}\n`, others], [`${appKey.publicKey}\n`, ""], [others, others]] as const) {
-    await writeFile(file, before);
+  const app = `${appKey.publicKey}\n`;
+  // Latin-1 and NUL bytes: in a UTF-8 locale grep takes such a line for binary data and leaves it out.
+  const odd = `${newKey().publicKey}-Jos\xe9\n# \0\n`;
+  const cases = [
+    [others + app, others], [app + others + app, others], [app, ""], [others, others], [appKey.publicKey, ""],
+    [app + others.trimEnd(), others], [others + appKey.publicKey, others], [odd + app + others, odd + others],
+  ] as const;
+  for (const [before, after] of cases) {
+    await writeFile(file, before, "latin1");
     await chmod(file, 0o640);
     await createOnboarding().stopServer(target, appKey.publicKey, async () => undefined);
-    expect(await readFile(file, "utf8")).toBe(after);
+    expect(await readFile(file, "latin1")).toBe(after);
     expect((await stat(file)).mode & 0o777).toBe(0o640);
     expect(await readdir(dir)).toEqual(["authorized_keys"]);
   }

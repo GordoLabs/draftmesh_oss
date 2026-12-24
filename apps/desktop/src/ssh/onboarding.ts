@@ -79,13 +79,23 @@ function quotedKey(publicKey: string): string {
   return quote(line);
 }
 
-/** Every other key stays. The file is replaced in one step, so a full disk cannot lock the user out. */
-const removeKey = (publicKey: string): string => sh([
+/**
+ * Every other key stays, or the user is locked out of the server. So the new file replaces the old one only
+ * when it is shorter by exactly the app's own lines, whatever grep made of the rest or the disk did.
+ */
+export const removeKey = (publicKey: string): string => sh([
   `umask 077`,
+  // Bytes, not characters: in a UTF-8 locale grep leaves out lines it cannot decode.
+  `export LC_ALL=C`,
   `f="$HOME/.ssh/authorized_keys"`,
-  `[ -f "$f" ] && [ ! -L "$f" ] && t=$(mktemp "$f.XXXXXX") || exit 0`,
-  // The copy first, for the owner and mode. grep answers 1 when no other key is left.
-  `cp -p "$f" "$t" && { grep -vxF ${quotedKey(publicKey)} "$f" > "$t"; [ $? -le 1 ]; } && mv -f "$t" "$f" || rm -f "$t"`,
+  `size() { wc -c < "$1"; }`,
+  `[ -f "$f" ] && [ ! -L "$f" ] || exit 0`,
+  `n=$(grep -acxF ${quotedKey(publicKey)} "$f") || exit 0`,
+  // grep ends the last line when the file does not.
+  `want=$(( $(size "$f") - n * ${publicKey.trim().length + 1} + 1 - $(tail -c 1 "$f" | wc -l) ))`,
+  `t=$(mktemp "$f.XXXXXX") || exit 0`,
+  // The copy first, for the owner and mode.
+  `cp -p "$f" "$t" && { grep -avxF ${quotedKey(publicKey)} "$f" > "$t"; [ "$(size "$t")" -eq "$want" ]; } && mv -f "$t" "$f" || rm -f "$t"`,
 ].join("; "));
 
 async function installKey(exec: Exec, publicKey: string): Promise<void> {

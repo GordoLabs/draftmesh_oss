@@ -85,9 +85,10 @@ templates it was created with.
   are encrypted with the operating system's own store.
 
 On a server you already had, Delete stops DraftMesh, keeps the documents in `/var/lib/draftmesh`, and removes the
-app's own key from `~/.ssh/authorized_keys`. If you connect a server and never deploy to it, or remove a deployment
-from the list without deleting it, a line ending in `draftmesh-deployer` stays in that file. The app has deleted
-its half of that key, so you can remove the line.
+app's own key from `~/.ssh/authorized_keys`. A line ending in
+`draftmesh-deployer` stays in that file if you never deployed to the server, if you removed the deployment from the
+list without deleting it, or if the app could not safely change the file, for example because it is a link. Once
+the deployment is gone from the app, so is the other half of that key, and you can remove the line.
 
 The app does not back up your documents. Take snapshots of the data disk in your provider's console, or see
 [Look after it](#look-after-it).
