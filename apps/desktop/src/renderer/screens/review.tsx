@@ -51,6 +51,8 @@ function Plan({ api, runner, view, review }: { api: DeployerApi; runner: Runner;
       </ul>
     </section>
   );
+  const { dnsHost, onlyCloudflare } = view.settings;
+  const limits = cloud && dnsHost?.proxied && onlyCloudflare && view.webLimit !== "on" && view.webLimit !== "unavailable";
   const pricing = view.target === "aws" ? "aws-pricing" as const : view.target === "gcp" ? "gcp-pricing" as const : null;
   return (
     <>
@@ -80,6 +82,11 @@ function Plan({ api, runner, view, review }: { api: DeployerApi; runner: Runner;
           </p>
         </Panel>
       ))}
+      {limits && (
+        <Panel tone="note" title="Only Cloudflare can connect">
+          <p>About five minutes after the site first opens through Cloudflare, the app closes the server's firewall to everyone else. Keep the app open until then.</p>
+        </Panel>
+      )}
       {cloud && (
         <Panel tone="note" title={review.monthlyUsd !== null ? `About ${usd(review.monthlyUsd)} a month for the server` : "This costs money"}>
           <p>
@@ -112,7 +119,7 @@ function Summary({ view, options, onEdit, disabled }: {
       <dl className="summary">
         {row("Where", "where", TARGETS[target].name, !view.hasResources)}
         {row(target === "server" ? "Server" : "Account", "connect", view.credentials === "missing" ? "Not connected" : view.accountLabel ?? "Connected")}
-        {row("Address", "address", <>{s.domain}<br /><span className="muted">{s.dnsHost ? `The app writes the address record at ${DNS_NAMES[s.dnsHost.provider]}${s.dnsHost.provider !== "cloudflare" ? "" : s.dnsHost.proxied ? ", with the proxy on" : ", with the proxy off"}` : s.dnsZone ? "The app creates the address record" : "You add the address record"}</span></>)}
+        {row("Address", "address", <>{s.domain}<br /><span className="muted">{s.dnsHost ? `The app writes the address record at ${DNS_NAMES[s.dnsHost.provider]}${s.dnsHost.provider !== "cloudflare" ? "" : s.dnsHost.proxied ? `, with the proxy on${target !== "server" && s.onlyCloudflare ? ", and only Cloudflare can connect" : ""}` : ", with the proxy off"}` : s.dnsZone ? "The app creates the address record" : "You add the address record"}</span></>)}
         {target !== "server" && row("Server", "server", (
           <>
             {size ? sizeText(size) : s.size}, {s.diskGb} GB disk<br />

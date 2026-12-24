@@ -50,6 +50,11 @@ export function cloudVars(record: DeploymentRecord): Record<string, unknown> {
     region: settings.region,
     data_disk_gb: settings.diskGb,
     ssh_allowed_cidrs: record.sshCidr ? [record.sshCidr] : [],
+    // Left out while everyone may connect: an older copy of the configuration does not know the variable.
+    ...(record.webLimit.length > 0
+      // The app checks the server at its own address, from wherever it may also sign in.
+      ? { web_allowed_cidrs: [...new Set([...record.webLimit, record.sshCidr, record.webSelf])].filter((c) => c !== "") }
+      : {}),
     ...imageVars(record),
   };
 }

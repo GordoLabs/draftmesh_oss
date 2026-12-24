@@ -1,6 +1,6 @@
 // What the renderer is shown, computed from what main knows.
 import { isDeepStrictEqual } from "node:util";
-import type { DeploymentSettings, DeploymentView, DnsProviderId, Finishing, PlanReview, ProgressStep, Stage, TargetOptions, UserError } from "../shared/contract";
+import type { DeploymentSettings, DeploymentView, DnsProviderId, Finishing, PlanReview, ProgressStep, Stage, TargetOptions, UserError, WebLimitState } from "../shared/contract";
 import type { DeploymentRecord, PlannedChange, TargetAdapter, TerraformRun } from "../shared/internal";
 import { OTHER_LABEL } from "./progress";
 
@@ -27,6 +27,8 @@ export interface Planned {
   settings: DeploymentSettings;
   releaseCommit: string;
   sshCidr: string;
+  webLimit: string[];
+  webSelf: string;
   dns: PlanReview["dns"];
 }
 
@@ -48,6 +50,27 @@ export interface Runtime {
   setupUrl: string | null;
   /** The last delete, in this run of the app, failed in a way that allows giving the deployment up. */
   givenUp: boolean;
+  /** The frozen configuration knows how to limit who reaches the site. */
+  limitable: boolean;
+  /** What this run of the app knows about the limit beyond the record. */
+  web: Extract<WebLimitState, "changing" | "stuck" | "outdated" | "bypassed"> | null;
+}
+
+export const isBehindProxy = ({ dnsHost }: DeploymentSettings): boolean => dnsHost?.provider === "cloudflare" && dnsHost.proxied;
+export const isLimited = ({ webLimit }: DeploymentRecord): boolean => webLimit.length > 0;
+/** The user wants only Cloudflare to reach the site, and the app can see to it. */
+export const wantsLimit = ({ target }: DeploymentRecord, settings: DeploymentSettings): boolean =>
+  target !== "server" && isBehindProxy(settings) && settings.onlyCloudflare;
+
+function webLimitState({ record, limitable, web, credentials }: Runtime): WebLimitState | null {
+  if (record.target === "server" || !record.hasResources) return null;
+  if (web === "changing") return web;
+  const wanted = wantsLimit(record, record.settings);
+  if (isLimited(record)) return wanted ? web ?? "on" : "opening";
+  if (!isBehindProxy(record.settings)) return null;
+  if (!limitable) return "unavailable";
+  if (!wanted) return "off";
+  return web === "stuck" ? web : credentials === "missing" ? "connect" : "waiting";
 }
 
 /** Saving a form without changing anything is not an edit. */
@@ -108,6 +131,7 @@ export function toView(rt: Runtime, appCommit: string): DeploymentView {
     canDiscard: canDiscard(rt),
     diskFixed: record.target !== "server" && record.everApplied,
     sshOpen: record.target !== "server" && record.hasResources && record.sshCidr !== "",
+    webLimit: webLimitState(rt),
     releaseCommit: record.releaseCommit,
     upgradeAvailable: canUpgrade(record, appCommit),
   });

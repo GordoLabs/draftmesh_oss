@@ -5,6 +5,7 @@ import { resolve4, resolveNs } from "node:dns/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { createDnsProviders } from "../dns";
+import { fetchCloudflareRanges } from "../dns/cloudflare-ranges";
 import { detectDns } from "../dns/detect";
 import { createStore } from "../engine/store";
 import { createTerraform } from "../engine/terraform";
@@ -149,6 +150,7 @@ function buildManager(): Manager {
     awsProfiles: listAwsProfiles,
     picker: createPicker(chooseFile),
     resolve4,
+    cloudflareRanges: () => fetchCloudflareRanges(),
     version: app.getVersion(),
     platform: process.platform as AppInfo["platform"],
     releaseCommit: RELEASE_COMMIT,

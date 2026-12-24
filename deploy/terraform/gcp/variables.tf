@@ -75,6 +75,17 @@ variable "ssh_allowed_cidrs" {
   default     = ["35.235.240.0/20"]
 }
 
+variable "web_allowed_cidrs" {
+  description = "The address ranges allowed to reach the site on ports 80 and 443. The default is everyone. Behind a proxy such as Cloudflare's, its ranges close the direct way in; Caddy also needs them to get its certificate. HTTP/3 is open only while everyone may connect. Any other value also refuses the rest, whatever the network's own rules allow."
+  type        = list(string)
+  default     = ["0.0.0.0/0"]
+
+  validation {
+    condition     = length(var.web_allowed_cidrs) > 0 && alltrue([for c in var.web_allowed_cidrs : can(cidrhost(c, 0))])
+    error_message = "web_allowed_cidrs must name at least one address range, such as [\"203.0.113.0/24\"]."
+  }
+}
+
 variable "close_other_ssh" {
   description = "Refuse SSH to this VM from everywhere but var.ssh_allowed_cidrs, also when another rule of the network allows it, as the default-allow-ssh rule of Google's `default` network does. False leaves the network's own rules in force."
   type        = bool

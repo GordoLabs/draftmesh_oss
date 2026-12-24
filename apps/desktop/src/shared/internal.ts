@@ -103,6 +103,10 @@ export interface DeploymentRecord {
   ready: boolean;
   /** The user's address SSH is open to ("203.0.113.7/32"), or "" when closed. */
   sshCidr: string;
+  /** The Cloudflare ranges the site is limited to, sorted; empty while everyone may connect. */
+  webLimit: string[];
+  /** The user's address the limit lets in as well while a deployment is checked and SSH is closed, or "". */
+  webSelf: string;
   /** `server`: how to reach it. */
   server: { host: string; port: number; user: string } | null;
   /** Pinned SSH host key fingerprint ("SHA256:..."); null means trust the next one and pin it. */
@@ -145,6 +149,8 @@ export interface DeploymentStore {
   /** Replaces the frozen template copy with this app's (on upgrade). Never touches state. */
   refreshTemplates(id: string): Promise<void>;
   folder(id: string): string;
+  /** The frozen template copy can limit who reaches the site. Terraform only warns about a variable it does not know. */
+  canLimitWeb(id: string): Promise<boolean>;
   /** Session secrets win over remembered ones. */
   secrets(id: string): Promise<DeploymentSecrets>;
   secretsKind(id: string): Promise<"missing" | "session" | "remembered">;
@@ -308,6 +314,9 @@ export interface Site {
   exactAddress: boolean;
 }
 
+/** Where a name leads: `unknown` when nobody could say. */
+export type ProxyLead = "proxy" | "elsewhere" | "unknown";
+
 export interface Finisher {
   /**
    * Follows a new machine until the site answers: DNS, boot log, setup link, certificate, health.
@@ -316,6 +325,8 @@ export interface Finisher {
    * stops on `signal`.
    */
   follow(input: Site & {
+    /** The firewall lets only Cloudflare and this computer in. */
+    limited?: boolean;
     ssh: SshTarget;
     bootLogCommand: string | null;
     /** Run the installed bootstrap.sh again first, and follow that run's log instead. */
@@ -329,6 +340,15 @@ export interface Finisher {
   serverIpv4(ssh: SshTarget): Promise<string | null>;
   /** This computer's public IPv4 address. */
   publicIpv4(): Promise<string>;
+  /** Whether the public name leads to Cloudflare's proxy and nowhere else. */
+  proxyLead(domain: string): Promise<ProxyLead>;
+  /** Whether the site answers at Cloudflare, whatever address this computer remembers. Tries for about a minute. */
+  opensThroughProxy(domain: string, signal?: AbortSignal): Promise<boolean>;
+  /**
+   * Waits, for as long as it takes, until the site has opened through Cloudflare for so long that nobody
+   * should remember an older address any more.
+   */
+  settledBehindProxy(domain: string, signal: AbortSignal): Promise<void>;
 }
 
 export type { Choice };

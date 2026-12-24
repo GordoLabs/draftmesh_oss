@@ -113,7 +113,14 @@ export function createStore(opts: { root: string; templatesDir: string; locksDir
       dnsRecords: saved.dnsRecords ?? [],
       dnsReplaces: saved.dnsReplaces ?? null,
       dnsProxyAgreed: saved.dnsProxyAgreed ?? false,
-      settings: { ...saved.settings, dnsHost: saved.settings.dnsHost ?? null },
+      settings: {
+        ...saved.settings,
+        dnsHost: saved.settings.dnsHost ?? null,
+        // A server from before keeps its open firewall until the user says otherwise.
+        onlyCloudflare: saved.settings.onlyCloudflare ?? !saved.hasResources,
+      },
+      webLimit: saved.webLimit ?? [],
+      webSelf: saved.webSelf ?? "",
       removing: saved.removing ?? false,
       installFailed: saved.installFailed ?? false,
     };
@@ -187,6 +194,12 @@ export function createStore(opts: { root: string; templatesDir: string; locksDir
       installTemplates(record);
       // A plan made from the old templates must not be applied.
       rmSync(join(folder(id), "plan.bin"), { force: true });
+    },
+
+    async canLimitWeb(id) {
+      const record = read(id);
+      const path = join(folder(id), "templates", record?.target ?? "", "variables.tf");
+      return existsSync(path) && /^variable "web_allowed_cidrs"/m.test(readFileSync(path, "utf8"));
     },
 
     async secrets(id) {

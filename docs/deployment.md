@@ -106,10 +106,29 @@ DraftMesh's sign-in limits count each visitor by address. The server takes that 
 when the request comes from [Cloudflare's own addresses](https://www.cloudflare.com/ips/), which are listed in
 the `Caddyfile`. A server set up with an older version of the app gets this with its next update in the app.
 
-The proxy does not close the direct way in: somebody who knows the server's own address can still connect to
-it without going through Cloudflare. To prevent that, limit ports 80 and 443 to Cloudflare's addresses in the
-firewall yourself. The app does not do this: it checks a cloud server at its own address, so its check would
-fail, and a later deployment opens the ports of a cloud server again.
+#### Letting only Cloudflare connect
+
+The proxy alone does not close the direct way in: somebody who knows the server's own address can still connect
+to it without going through Cloudflare. On AWS, DigitalOcean and Google Cloud, **Only let Cloudflare connect to the
+server** closes it. It needs a record the app writes at Cloudflare, with the proxy on, and is then on for a new
+server unless you turn it off.
+
+- **Closing.** The app waits until the site has opened through Cloudflare for five minutes, limits ports 80 and
+  443 to Cloudflare's addresses, and checks that the site still opens. If it does not, the app opens the firewall
+  again. Until then, everyone can connect. Keep the app open.
+- **Your own computer.** While remote access is on, and while the app checks a deployment, the server also lets
+  your computer's address in.
+- **Opening.** Before you turn the proxy off in Cloudflare itself, choose **Open to everyone** on the server's
+  page. Otherwise nobody can open the site. A change you deploy in the app does this in the right order.
+- **New addresses.** Cloudflare seldom adds addresses. The app compares the list when it starts and when you
+  deploy, and offers to update it. Visitors who come through an address that is missing cannot open the site.
+- **A server from an older version of the app** needs an update in the app first. One that runs a custom image
+  cannot get it.
+- **Your own server.** The app does not manage its firewall. Limit ports 80 and 443 to
+  [Cloudflare's addresses](https://www.cloudflare.com/ips/) there yourself.
+
+All Cloudflare customers share these addresses. The limit stops direct connections; it does not prove that a
+connection came through your own Cloudflare account.
 
 ### Where it keeps its records
 

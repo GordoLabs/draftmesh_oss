@@ -12,6 +12,9 @@
 //   before opening and until after closing, not applied while anything is being changed, "removing"
 //   from just before a delete changes anything until all of it is gone. A delete that fails earlier
 //   leaves the deployment as it was.
+//
+// The limit to Cloudflare's addresses comes last and goes first: the firewall closes only once the site
+// has opened through the proxy (watchWeb), and opens in the apply, before syncDns() touches the record.
 import { randomUUID } from "node:crypto";
 import { isIPv4 } from "node:net";
 import type {
@@ -19,20 +22,24 @@ import type {
   SettingsInput, TargetId, UserError,
 } from "../shared/contract";
 import { DNS_NAMES } from "../shared/contract";
+import { CLOUDFLARE_IPV4 } from "../dns/cloudflare-ranges";
 import { secretsOf as dnsSecretsOf } from "../dns/common";
+import { isPublicIpv4 } from "../dns/public-ip";
 import { nextStep, removeOwn, sameName } from "../dns/record";
 import {
   DeployError, NothingFoundError,
   type DeploymentRecord, type DeploymentStore, type DnsProvider, type Finisher, type ManagedDns, type PlannedChange, type ServerOnboarding, type Site,
   type SshTarget, type StoredCredentials, type TargetAdapter, type Terraform, type TerraformRun,
 } from "../shared/internal";
-import { isPublicIpv4 } from "../ssh/finisher";
 import type { Calls } from "./ipc";
 import { LINKS } from "./links";
 import type { Picker } from "./picker";
 import { createResourceSteps, type ResourceSteps } from "./progress";
 import { createRedactor } from "./redact";
-import { canAbandon, canDiscard, canUpgrade, hasDnsLeft, isFirewallOnly, isMachine, labeller, oldRecords, toReview, toView, type Runtime } from "./view";
+import {
+  canAbandon, canDiscard, canUpgrade, hasDnsLeft, isBehindProxy, isFirewallOnly, isLimited, isMachine, labeller, oldRecords, toReview, toView, wantsLimit,
+  type Runtime,
+} from "./view";
 
 export interface ManagerDeps {
   store: DeploymentStore;
@@ -47,6 +54,8 @@ export interface ManagerDeps {
   awsProfiles(): Promise<string[]>;
   picker: Picker;
   resolve4(host: string): Promise<string[]>;
+  /** The IPv4 ranges Cloudflare connects from, as it publishes them now; null when they can't be had. */
+  cloudflareRanges(): Promise<string[] | null>;
   version: string;
   platform: AppInfo["platform"];
   releaseCommit: string;
@@ -73,6 +82,8 @@ interface Entry extends Runtime {
   job: Promise<void> | null;
   abort: AbortController | null;
   follow: { abort: AbortController; done: Promise<void> } | null;
+  /** Sees to the limit to Cloudflare while the deployment is at rest (watchWeb). */
+  watch: { abort: AbortController; done: Promise<void> } | null;
   saving: Promise<void>;
   /** The user has said, in this session, what the recorded client secret is (or that there is none). */
   secretKnown: boolean;
@@ -88,6 +99,7 @@ class InvalidSettings extends DeployError {
 const refuse = (title: string, hint: string): DeployError => new DeployError({ title, hint });
 
 const ALLOW = "Allow this computer";
+const OPEN = "Open to everyone";
 const interrupted = ({ target }: DeploymentRecord): UserError => ({
   title: "The last change did not finish.",
   hint: `Some of it may already ${target === "server" ? "be on your server" : "exist in your account"}. Review and deploy again to complete it, or delete the deployment.`,
@@ -157,13 +169,14 @@ export function createManager(deps: ManagerDeps): Manager {
     const { oidcClientSecret, dns } = await store.secrets(id);
     rt.hasClientSecret = Boolean(oidcClientSecret);
     rt.dnsConnected = Object.keys(dns ?? {}) as DnsProviderId[];
+    rt.limitable = await store.canLimitWeb(id);
   }
 
   function entryFor(record: DeploymentRecord): Entry {
     return {
       record, pending: null, planned: null, stage: "draft", progress: [], review: null, finishing: null, error: null,
       problem: null, credentials: "missing", dnsConnected: [], hasClientSecret: false, options: null, setupUrl: null, givenUp: false, busy: false, job: null,
-      abort: null, follow: null, saving: Promise.resolve(), secretKnown: false, secretAsked: false,
+      limitable: false, web: null, abort: null, follow: null, watch: null, saving: Promise.resolve(), secretKnown: false, secretAsked: false,
     };
   }
 
@@ -184,6 +197,7 @@ export function createManager(deps: ManagerDeps): Manager {
     } else if (ready) {
       rt.stage = "ready";
       if (rt.setupUrl) rt.finishing ??= finishingFor(rt, "done");
+      watchWeb(rt);
     } else return startFollow(rt);
     emit(rt);
   }
@@ -264,7 +278,11 @@ export function createManager(deps: ManagerDeps): Manager {
         (ip) => (`${ip}/32` === sshCidr ? null : "Your internet address has changed since remote access was allowed."),
         () => null,
       );
-    return reason ? new DeployError({ ...error.user, hint: `${error.user.hint} ${reason} Choose "${ALLOW}", then try again.` }) : error;
+    const hints = [
+      ...(reason ? [`${reason} Choose "${ALLOW}", then try again.`] : []),
+      ...(isLimited(rt.record) ? [`The server lets only Cloudflare in. If ${rt.record.settings.domain} no longer goes through Cloudflare, choose "${OPEN}".`] : []),
+    ];
+    return hints.length > 0 ? new DeployError({ ...error.user, hint: [error.user.hint, ...hints].join(" ") }) : error;
   }
 
   // --- Operations ------------------------------------------------------------
@@ -429,6 +447,7 @@ export function createManager(deps: ManagerDeps): Manager {
         const redact = createRedactor([(await store.keyPair(rt.record.id)).privateKey]);
         await finisher.follow({
           ...siteOf(rt),
+          limited: isLimited(rt.record),
           ssh: await sshTarget(rt),
           bootLogCommand: adapterOf(rt).bootLogCommand,
           rerunInstall: rt.record.installFailed,
@@ -448,6 +467,7 @@ export function createManager(deps: ManagerDeps): Manager {
         });
         if (!current()) return;
         await save(rt, { ready: true, installFailed: false });
+        rt.limitable = await store.canLimitWeb(rt.record.id);
         if (!current()) return;
         rt.stage = "ready";
       } catch (error) {
@@ -458,6 +478,7 @@ export function createManager(deps: ManagerDeps): Manager {
         rt.error = user;
       }
       rt.follow = null;
+      if (rt.stage === "ready") watchWeb(rt, true);
       emit(rt);
     })();
     emit(rt);
@@ -468,6 +489,104 @@ export function createManager(deps: ManagerDeps): Manager {
     rt.follow = null;
     follow?.abort.abort();
     await follow?.done;
+  }
+
+  // --- The limit to Cloudflare's addresses --------------------------------------
+
+  /** Plans and makes a change of the firewall, and of nothing else. */
+  async function changeFirewall(
+    rt: Entry, patch: Partial<Pick<DeploymentRecord, "sshCidr" | "webLimit" | "webSelf">>, signal: AbortSignal, before: () => Promise<void> | void = () => undefined,
+  ): Promise<void> {
+    const tfRun = await buildRun(rt, { ...rt.record, ...patch }, await clientSecretOf(rt), false, signal);
+    const changes = await terraform.plan(tfRun, () => undefined);
+    if (!changes.every(isFirewallOnly)) {
+      await terraform.discard(tfRun.folder);
+      throw refuse(
+        "This would change more than the firewall, so nothing was changed.",
+        "The server has other changes waiting, such as an update. Review and deploy those first, then try again.",
+      );
+    }
+    await before();
+    if (changes.length > 0) await terraform.apply(tfRun, () => undefined);
+    else await terraform.discard(tfRun.folder);
+  }
+
+  /** What the user wants, in the settings the server runs with and in edits that wait. */
+  async function wishLimit(rt: Entry, onlyCloudflare: boolean): Promise<void> {
+    if (rt.pending?.settings) rt.pending = { ...rt.pending, settings: { ...rt.pending.settings, onlyCloudflare } };
+    if (rt.record.settings.onlyCloudflare !== onlyCloudflare) await save(rt, { settings: { ...rt.record.settings, onlyCloudflare } });
+  }
+
+  const EVERYONE = { webLimit: [], webSelf: "" };
+
+  /** Closes the firewall to everyone but Cloudflare, looks whether the site still opens, and opens it again if not. */
+  async function limitWeb(rt: Entry, signal: AbortSignal): Promise<void> {
+    const { domain } = rt.record.settings;
+    await needClientSecret(rt, rt.record.settings);
+    await ensureTools(() => undefined);
+    const webLimit = await deps.cloudflareRanges() ?? (isLimited(rt.record) ? rt.record.webLimit : [...CLOUDFLARE_IPV4].sort());
+    const limited = { webLimit, webSelf: "" };
+    let started = false;
+    try {
+      await changeFirewall(rt, limited, signal, () => { started = true; });
+    } catch (error) {
+      // Half of a change could keep Cloudflare out as well.
+      if (started && !signal.aborted && !isLimited(rt.record)) await changeFirewall(rt, EVERYONE, signal).catch(() => undefined);
+      throw error;
+    }
+    // Saved only now: after a crash before this, the app does it all again.
+    if (await finisher.opensThroughProxy(domain, signal)) return save(rt, limited);
+    await save(rt, limited);
+    await changeFirewall(rt, EVERYONE, signal);
+    await save(rt, EVERYONE);
+    await wishLimit(rt, false);
+    throw refuse(
+      "The site did not open with only Cloudflare let in, so everyone can connect to the server again.",
+      `Check that ${domain} goes through Cloudflare's proxy and opens in your browser, then turn the limit on again.`,
+    );
+  }
+
+  /** limitWeb() as an operation of its own. Never rejects. The caller has made sure that nothing else runs. */
+  function startLimit(rt: Entry): Promise<void> {
+    const abort = new AbortController();
+    Object.assign(rt, { busy: true, abort, web: "changing", problem: null });
+    emit(rt);
+    rt.job = limitWeb(rt, abort.signal)
+      .then(() => { rt.web = null; }, async (error: unknown) => {
+        rt.web = "stuck";
+        if (!abort.signal.aborted) rt.problem = await toUserError(rt, error);
+      })
+      .finally(() => {
+        Object.assign(rt, { busy: false, abort: null, job: null });
+        emit(rt);
+      });
+    return rt.job;
+  }
+
+  /** `deployed`: a limit that is on must be checked again, and this computer's own address goes from it. */
+  function watchWeb(rt: Entry, deployed = false): void {
+    rt.watch?.abort.abort();
+    rt.watch = null;
+    rt.web = null;
+    const limited = isLimited(rt.record);
+    if (closing || !wantsLimit(rt.record, rt.record.settings) || !(limited || rt.limitable)) return;
+    const { domain } = rt.record.settings;
+    const abort = new AbortController();
+    const { signal } = abort;
+    const done = (async () => {
+      if (limited && !deployed && rt.record.webSelf === "") {
+        const [lead, ranges] = await Promise.all([finisher.proxyLead(domain), deps.cloudflareRanges()]);
+        if (signal.aborted || rt.web !== null) return;
+        rt.web = lead === "elsewhere" ? "bypassed" : ranges?.some((range) => !rt.record.webLimit.includes(range)) ? "outdated" : null;
+        return emit(rt);
+      }
+      if (!limited) await finisher.settledBehindProxy(domain, signal);
+      // A request of the user goes first. If it leaves the deployment at rest elsewhere, settle() starts another watch.
+      while (rt.busy && !signal.aborted) await (rt.job ?? new Promise((later) => setTimeout(later, 100)));
+      if (signal.aborted || rt.stage !== "ready" || rt.credentials === "missing") return;
+      await startLimit(rt);
+    })().catch(() => undefined);
+    rt.watch = { abort, done };
   }
 
   // --- Address records at a DNS provider ---------------------------------------
@@ -750,7 +869,11 @@ export function createManager(deps: ManagerDeps): Manager {
     // SSH is needed until the first deployment has finished; afterwards it stays as the user left it.
     const wantsSsh = isCloud(rt) && (!rt.record.outputs || rt.record.sshCidr !== "");
     const sshCidr = wantsSsh ? `${await finisher.publicIpv4()}/32` : rt.record.sshCidr;
-    const candidate = { settings, releaseCommit, sshCidr };
+    // Under a new name, or without the proxy, the site must open the usual way first.
+    const staysLimited = isLimited(rt.record) && wantsLimit(rt.record, settings) && settings.domain === rt.record.settings.domain;
+    const webLimit = staysLimited ? await deps.cloudflareRanges() ?? rt.record.webLimit : [];
+    const webSelf = staysLimited && sshCidr === "" ? `${await finisher.publicIpv4()}/32` : "";
+    const candidate = { settings, releaseCommit, sshCidr, webLimit, webSelf };
     const tfRun = await buildRun(rt, { ...rt.record, ...candidate }, rt.pending?.clientSecret ?? (await clientSecretOf(rt)), true, signal);
     const dns = await planDns(rt, settings, signal);
 
@@ -799,7 +922,7 @@ export function createManager(deps: ManagerDeps): Manager {
   }
 
   async function applyJob(rt: Entry, signal: AbortSignal): Promise<void> {
-    const { run: planRun, changes, settings, releaseCommit, sshCidr, dns } = rt.planned!;
+    const { run: planRun, changes, settings, releaseCommit, sshCidr, webLimit, webSelf, dns } = rt.planned!;
     const newMachine = changes.some((c) => isMachine(c) && (c.action === "create" || c.action === "replace"));
     rt.planned = null;
     rt.review = null;
@@ -808,7 +931,7 @@ export function createManager(deps: ManagerDeps): Manager {
     rt.givenUp = false;
     emit(rt);
     await commitPending(rt, {
-      settings, releaseCommit, sshCidr, hasResources: true, applied: false, ready: false, ...attempting(rt.record, settings),
+      settings, releaseCommit, sshCidr, webLimit, webSelf, hasResources: true, applied: false, ready: false, ...attempting(rt.record, settings),
       dnsReplaces: dns?.replaces ?? null,
       dnsProxyAgreed: dns?.proxyOnly ?? false,
       ...(newMachine ? { hostKey: null, installFailed: false } : {}),
@@ -943,6 +1066,7 @@ export function createManager(deps: ManagerDeps): Manager {
 
   async function forgetEntry(rt: Entry): Promise<void> {
     const { id } = rt.record;
+    rt.watch?.abort.abort();
     await store.remove(id);
     entries.delete(id);
     deps.onRemoved(id);
@@ -970,7 +1094,7 @@ export function createManager(deps: ManagerDeps): Manager {
           target,
           createdAt: deps.now().toISOString(),
           settings: {
-            domain: "", name, region: "", zone: "", size: "", diskGb: 20, dnsZone: "", dnsHost: null,
+            domain: "", name, region: "", zone: "", size: "", diskGb: 20, dnsZone: "", dnsHost: null, onlyCloudflare: true,
             signIn: { kind: "builtin" }, image: { kind: "release" },
           },
           accountLabel: null,
@@ -988,6 +1112,8 @@ export function createManager(deps: ManagerDeps): Manager {
           installFailed: false,
           ready: false,
           sshCidr: "",
+          webLimit: [],
+          webSelf: "",
           server: null,
           hostKey: null,
           outputs: null,
@@ -1019,6 +1145,8 @@ export function createManager(deps: ManagerDeps): Manager {
       if (outcome.kind === "connected") {
         await refreshSecretKinds(rt);
         await afterEdit(rt);
+        // It may have stopped for want of these details.
+        if (rt.stage === "ready" && !isLimited(rt.record)) watchWeb(rt);
       }
       return outcome;
     }),
@@ -1179,49 +1307,49 @@ export function createManager(deps: ManagerDeps): Manager {
     }, true),
 
     setSsh: (id, open) => run(id, async (rt) => {
-      notRemoving(rt);
-      if (!isCloud(rt)) throw refuse("This server's firewall is yours to manage.", "The app does not change it.");
-      if (!rt.record.applied || !["ready", "finishing", "failed"].includes(rt.stage)) {
-        throw refuse("Remote access cannot be changed right now.", rt.stage === "review" ? "Carry out or leave the reviewed changes first." : "Finish the deployment first.");
-      }
+      firewallAtRest(rt);
       if (!open && !rt.record.ready) throw refuse("Remote access is still needed to finish setting up the server.", "Turn it off once the site is up.");
-      await needCredentials(rt);
-      await needClientSecret(rt, rt.record.settings);
-
-      const wasFollowing = rt.follow !== null;
-      await stopFollow(rt);
-      const before = { stage: rt.stage, error: rt.error, progress: rt.progress };
-      const steps: [string, string][] = [["check", "Checking the firewall"], ["firewall", open ? "Allowing remote access from this computer" : "Turning off remote access"]];
-      const abort = new AbortController();
-      rt.abort = abort;
-      let done = false;
-      try {
-        rt.stage = "applying";
-        rt.error = null;
-        setSteps(rt, steps, "check");
-        await ensureTools(() => undefined);
+      await atFirewall(rt, open ? "Allowing remote access from this computer" : "Turning off remote access", async (signal, changing) => {
         const sshCidr = open ? `${await finisher.publicIpv4()}/32` : "";
-        const tfRun = await buildRun(rt, { ...rt.record, sshCidr }, await clientSecretOf(rt), false, abort.signal);
-        const changes = await terraform.plan(tfRun, () => undefined);
-        if (!changes.every(isFirewallOnly)) {
-          await terraform.discard(tfRun.folder);
-          throw refuse(
-            "This would change more than the firewall, so nothing was changed.",
-            "The server has other changes waiting, such as an update. Review and deploy those first, then try again.",
-          );
+        await changeFirewall(rt, { sshCidr, webSelf: "" }, signal, async () => {
+          changing();
+          if (open) await save(rt, { sshCidr });
+        });
+        if (!open || rt.record.webSelf !== "") await save(rt, { sshCidr, webSelf: "" });
+      });
+      return null;
+    }, true),
+
+    setWebLimit: (id, on) => run(id, async (rt) => {
+      firewallAtRest(rt);
+      if (on) {
+        if (rt.stage !== "ready") throw refuse("The site has to be up first.", "Finish the deployment, then turn the limit on.");
+        if (!isBehindProxy(rt.record.settings)) {
+          throw refuse("The site does not go through Cloudflare's proxy.", "Let the app write the address record at Cloudflare, with the proxy on. Then try again.");
         }
-        setSteps(rt, steps, "firewall");
-        if (open) await save(rt, { sshCidr });
-        if (changes.length > 0) await terraform.apply(tfRun, () => undefined);
-        else await terraform.discard(tfRun.folder);
-        if (!open) await save(rt, { sshCidr });
-        done = true;
-      } finally {
-        rt.abort = null;
-        Object.assign(rt, before);
-        if (wasFollowing || (done && !rt.record.ready)) startFollow(rt);
-        else emit(rt);
+        rt.limitable = await store.canLimitWeb(id);
+        if (!rt.limitable) throw refuse("This server needs an update before it can be limited.", "Install the update first, then try again.");
+        await needCredentials(rt);
+        await needClientSecret(rt, rt.record.settings);
+        await wishLimit(rt, true);
+        // Goes on once this request is over, without keeping the user waiting.
+        watchWeb(rt, true);
+        emit(rt);
+        return null;
       }
+      rt.watch?.abort.abort();
+      // Nothing was limited yet, as far as the app knows. It can only make sure while it is connected.
+      if (!isLimited(rt.record) && rt.credentials === "missing") await wishLimit(rt, false);
+      else {
+        await atFirewall(rt, "Letting everyone connect", async (signal, changing) => {
+          await wishLimit(rt, false);
+          if (!isLimited(rt.record) && !rt.limitable) return;
+          await changeFirewall(rt, EVERYONE, signal, changing);
+          await save(rt, EVERYONE);
+        });
+      }
+      rt.web = null;
+      emit(rt);
       return null;
     }, true),
 
@@ -1231,6 +1359,7 @@ export function createManager(deps: ManagerDeps): Manager {
       await checkPlan(rt);
     }, (rt, signal) => planJob(rt, signal, async () => {
       await store.refreshTemplates(id);
+      rt.limitable = await store.canLimitWeb(id);
       rt.pending = { ...rt.pending, releaseCommit: deps.releaseCommit };
     })),
 
@@ -1276,7 +1405,7 @@ export function createManager(deps: ManagerDeps): Manager {
       if (cloud) await cleanup(rt);
       await save(rt, {
         hasResources: false, removing: false, ready: false, everApplied: false, deployedDns: null, attemptedDns: null,
-        installFailed: false, outputs: null, ...(cloud ? { sshCidr: "", hostKey: null } : {}),
+        installFailed: false, outputs: null, ...(cloud ? { sshCidr: "", hostKey: null, ...EVERYONE } : {}),
       });
       await clearDns(rt, rt.record.dnsRecords, false, signal);
       await forgetEntry(rt);
@@ -1309,21 +1438,57 @@ export function createManager(deps: ManagerDeps): Manager {
       if (entries.has(id)) await deps.revealFolder(store.folder(id));
     },
 
-    critical: () => [...entries.values()].some((rt) => rt.stage === "applying" || rt.stage === "removing"),
+    critical: () => [...entries.values()].some((rt) => rt.stage === "applying" || rt.stage === "removing" || rt.web === "changing"),
 
     async shutdown() {
       closing = true;
       await Promise.all([...entries.values()].map(async (rt) => {
         rt.abort?.abort();
-        await Promise.all([stopFollow(rt), rt.job]);
+        rt.watch?.abort.abort();
+        await Promise.all([stopFollow(rt), rt.job, rt.watch?.done]);
       }));
     },
 
     async idle(id) {
       await loaded;
       for (let rt = entries.get(id); rt && (rt.job || rt.follow); rt = entries.get(id)) await (rt.job ?? rt.follow?.done);
+      await entries.get(id)?.watch?.done;
     },
   };
+
+  function firewallAtRest(rt: Entry): void {
+    notRemoving(rt);
+    if (!isCloud(rt)) throw refuse("This server's firewall is yours to manage.", "The app does not change it.");
+    if (!rt.record.applied || !["ready", "finishing", "failed"].includes(rt.stage)) {
+      throw refuse("The firewall cannot be changed right now.", rt.stage === "review" ? "Carry out or leave the reviewed changes first." : "Finish the deployment first.");
+    }
+  }
+
+  /** Shows a change of the firewall as steps, and puts the deployment back where it was. */
+  async function atFirewall(rt: Entry, label: string, work: (signal: AbortSignal, changing: () => void) => Promise<void>): Promise<void> {
+    await needCredentials(rt);
+    await needClientSecret(rt, rt.record.settings);
+    const wasFollowing = rt.follow !== null;
+    await stopFollow(rt);
+    const before = { stage: rt.stage, error: rt.error, progress: rt.progress };
+    const steps: [string, string][] = [["check", "Checking the firewall"], ["firewall", label]];
+    const abort = new AbortController();
+    rt.abort = abort;
+    let done = false;
+    try {
+      rt.stage = "applying";
+      rt.error = null;
+      setSteps(rt, steps, "check");
+      await ensureTools(() => undefined);
+      await work(abort.signal, () => setSteps(rt, steps, "firewall"));
+      done = true;
+    } finally {
+      rt.abort = null;
+      Object.assign(rt, before);
+      if (wasFollowing || (done && !rt.record.ready)) startFollow(rt);
+      else emit(rt);
+    }
+  }
 
   /** Removes what prepare() registered outside Terraform. Best effort. */
   async function cleanup(rt: Entry): Promise<void> {

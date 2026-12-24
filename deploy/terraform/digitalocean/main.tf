@@ -1,6 +1,11 @@
 # DraftMesh on DigitalOcean: one Droplet, a separate block-storage volume for the data and a
 # reserved IP. Changing the image or a setting replaces the Droplet; the volume and the address stay.
 
+locals {
+  # Everyone may connect, not only the ranges of a proxy in front of the site.
+  web_open = contains(var.web_allowed_cidrs, "0.0.0.0/0")
+}
+
 resource "digitalocean_reserved_ip" "this" {
   region = var.region
 }
@@ -46,21 +51,24 @@ resource "digitalocean_firewall" "this" {
   name        = var.name
   droplet_ids = [digitalocean_droplet.this.id]
 
-  # HTTP (redirect and certificate challenge), HTTPS and HTTP/3 from anywhere.
+  # HTTP (redirect and certificate challenge), HTTPS and HTTP/3 from var.web_allowed_cidrs.
   inbound_rule {
     protocol         = "tcp"
     port_range       = "80"
-    source_addresses = ["0.0.0.0/0", "::/0"]
+    source_addresses = var.web_allowed_cidrs
   }
   inbound_rule {
     protocol         = "tcp"
     port_range       = "443"
-    source_addresses = ["0.0.0.0/0", "::/0"]
+    source_addresses = var.web_allowed_cidrs
   }
-  inbound_rule {
-    protocol         = "udp"
-    port_range       = "443"
-    source_addresses = ["0.0.0.0/0", "::/0"]
+  dynamic "inbound_rule" {
+    for_each = local.web_open ? [1] : []
+    content {
+      protocol         = "udp"
+      port_range       = "443"
+      source_addresses = var.web_allowed_cidrs
+    }
   }
   dynamic "inbound_rule" {
     for_each = length(var.ssh_allowed_cidrs) > 0 ? [1] : []

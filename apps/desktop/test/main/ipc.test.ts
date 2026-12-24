@@ -36,6 +36,7 @@ describe("arguments", () => {
     ["dnsZones", [ID, "godaddy"]],
     ["updateDns", [ID]],
     ["setSsh", [ID, true]],
+    ["setWebLimit", [ID, true]],
     ["destroy", [ID, "docs.example.com"]],
     ["forget", [ID, true]],
     ["openLink", ["do-token"]],
@@ -73,6 +74,7 @@ describe("arguments", () => {
     ["an unknown DNS provider", "dnsZones", [ID, "namecheap"]],
     ["the token form for a provider with two keys", "connectDns", [ID, { provider: "porkbun", token: "t" }, true]],
     ["a DNS host with more in it", "saveSettings", [ID, { ...input(), dnsHost: { provider: "cloudflare", zone: { id: "1", name: "a.b" }, url: "x" } }]],
+    ["no word on the limit", "saveSettings", [ID, { ...input(), onlyCloudflare: undefined }]],
     ["a missing DNS host", "saveSettings", [ID, { ...input(), dnsHost: undefined }]],
     ["an array for settings", "saveSettings", [ID, []]],
   ])("refuses %s", (_what, name, args) => {

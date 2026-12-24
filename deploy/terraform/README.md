@@ -108,6 +108,11 @@ and `data/.draftmesh/` with the meta database and version history) and `caddy/` 
   every VM to everyone, and an empty `ssh_allowed_cidrs` does not change that. Set
   `close_other_ssh = true` to refuse SSH to this VM from everywhere but `ssh_allowed_cidrs`, whatever
   the network's other rules allow at the usual priority (1000) or below. It is off by default.
+- **Behind a proxy.** Set `web_allowed_cidrs` to the proxy's address ranges, such as
+  [Cloudflare's](https://www.cloudflare.com/ips-v4), to close the direct way in to the site. Do it once the
+  site opens through the proxy, and set it back before the DNS record stops using the proxy. Keep the list
+  current: visitors who come through a range that is missing cannot connect. `server/` has no such variable,
+  because its firewall is yours.
 - **One machine.** DraftMesh keeps its meta database in SQLite on local disk, so these run one
   server, not a cluster. Pick a bigger machine rather than more of them.
 - **Docker's installer.** When the machine has no Docker, the script installs it with Docker's
