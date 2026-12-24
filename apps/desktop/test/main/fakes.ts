@@ -117,7 +117,7 @@ export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDep
     connect: async ({ credentials: c }) => c.acceptedFingerprint
       ? { kind: "connected", accountLabel: `${c.user}@${c.host}`, hostKey: c.acceptedFingerprint }
       : { kind: "confirmHostKey", fingerprint: "SHA256:shown" },
-    stopServer: async (_target, beforeChange) => (await beforeChange(), void log.push("stop server")),
+    stopServer: async (_target, _key, beforeChange) => (await beforeChange(), void log.push("stop server")),
   };
   const released: string[] = [];
   const deps: ManagerDeps = {

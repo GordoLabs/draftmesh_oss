@@ -228,10 +228,10 @@ export interface ServerOnboarding {
     appKey: KeyPair;
   }): Promise<ConnectOutcome & { hostKey?: string }>;
   /**
-   * Stops the DraftMesh containers and leaves the documents. Awaits `beforeChange` once signed in,
-   * before anything is stopped.
+   * Stops the DraftMesh containers and leaves the documents, then takes the app's public key off the
+   * server again. Awaits `beforeChange` once signed in, before anything is stopped.
    */
-  stopServer(target: SshTarget, beforeChange: () => Promise<void>): Promise<void>;
+  stopServer(target: SshTarget, publicKey: string, beforeChange: () => Promise<void>): Promise<void>;
 }
 
 export interface FinishUpdate {

@@ -73,10 +73,23 @@ async function preflight(exec: Exec): Promise<void> {
   }
 }
 
-async function installKey(exec: Exec, publicKey: string): Promise<void> {
+function quotedKey(publicKey: string): string {
   const line = publicKey.trim();
   if (!/^ssh-[a-z0-9-]+ [A-Za-z0-9+/]+=*( [\w.@-]+)?$/.test(line)) throw new Error("Malformed app public key");
-  const key = quote(line);
+  return quote(line);
+}
+
+/** Every other key stays. The file is replaced in one step, so a full disk cannot lock the user out. */
+const removeKey = (publicKey: string): string => sh([
+  `umask 077`,
+  `f="$HOME/.ssh/authorized_keys"`,
+  `[ -f "$f" ] && [ ! -L "$f" ] && t=$(mktemp "$f.XXXXXX") || exit 0`,
+  // The copy first, for the owner and mode. grep answers 1 when no other key is left.
+  `cp -p "$f" "$t" && { grep -vxF ${quotedKey(publicKey)} "$f" > "$t"; [ $? -le 1 ]; } && mv -f "$t" "$f" || rm -f "$t"`,
+].join("; "));
+
+async function installKey(exec: Exec, publicKey: string): Promise<void> {
+  const key = quotedKey(publicKey);
   const { code, stderr } = await exec(sh([
     `umask 077`,
     `d="$HOME/.ssh"`,
@@ -126,14 +139,17 @@ export function createOnboarding(): ServerOnboarding {
       return { kind: "connected", accountLabel: `${user}@${host}`, hostKey: acceptedFingerprint };
     },
 
-    async stopServer(target, beforeChange) {
+    async stopServer(target, publicKey, beforeChange) {
       // The folder is written before Docker is installed, so an early failure leaves nothing to stop.
       const { code, stdout, stderr } = await withConnection(target, async (exec) => {
         await beforeChange();
-        return exec(
+        const stopped = await exec(
           rootSh(`[ -f ${INSTALL_DIR}/docker-compose.yml ] || exit 0; command -v docker >/dev/null 2>&1 || exit 0; ${COMPOSE} down`),
           { timeoutMs: 180_000 },
         );
+        // Last, because a repeated delete signs in with it. A key left behind opens nothing: the app deletes its half.
+        if (stopped.code === 0) await exec(removeKey(publicKey)).catch(() => undefined);
+        return stopped;
       });
       if (code !== 0) {
         throw new DeployError({

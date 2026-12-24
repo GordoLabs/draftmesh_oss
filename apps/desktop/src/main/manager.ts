@@ -1023,7 +1023,7 @@ export function createManager(deps: ManagerDeps): Manager {
           await withResourceSteps(rt, [], (onEvent) => terraform.destroy(tfRun, onEvent, markRemoving));
         } else {
           setSteps(rt, [["stop", "Stopping DraftMesh on the server"]], "stop");
-          await deps.onboarding.stopServer(await sshTarget(rt), markRemoving);
+          await deps.onboarding.stopServer(await sshTarget(rt), (await store.keyPair(id)).publicKey, markRemoving);
         }
       } catch (error) {
         // There is nothing to go back to when all of it is gone.

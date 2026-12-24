@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
@@ -163,15 +163,36 @@ test("stopServer stops the containers, keeps the volumes, and reports a failure"
   const target = { host: "127.0.0.1", port: server.port, user: "root", auth: { password: PASSWORD }, hostKey: server.fingerprint };
   const seen: number[] = [];
   const beforeChange = async (): Promise<void> => void seen.push(server!.commands.length);
-  await createOnboarding().stopServer(target, beforeChange);
+  await createOnboarding().stopServer(target, appKey.publicKey, beforeChange);
   expect(seen).toEqual([0]);
   expect(server.commands[0]).toContain("docker compose --project-directory /opt/draftmesh down");
   expect(server.commands[0]).not.toMatch(/down\s+(-v|--volumes)/);
+  expect(server.commands).toHaveLength(2);
   code = 1;
-  expect((await failure(createOnboarding().stopServer(target, beforeChange))).detail).toBe("boom");
+  expect((await failure(createOnboarding().stopServer(target, appKey.publicKey, beforeChange))).detail).toBe("boom");
   expect(seen).toHaveLength(2);
 
+  // The key stays for the next try.
+  expect(server.commands).toHaveLength(3);
+
   // Signing in failed, so nothing was about to change.
-  await failure(createOnboarding().stopServer({ ...target, auth: { password: "nope" } }, beforeChange));
+  await failure(createOnboarding().stopServer({ ...target, auth: { password: "nope" } }, appKey.publicKey, beforeChange));
   expect(seen).toHaveLength(2);
+});
+
+test("a delete takes only the app's own key off the server", async () => {
+  await boot();
+  const dir = join(home, ".ssh");
+  const file = join(dir, "authorized_keys");
+  await mkdir(dir, { mode: 0o700 });
+  const others = `# mine\n${newKey().publicKey}\nfrom="10.0.0.1" ${appKey.publicKey}\n`;
+  const target = { host: "127.0.0.1", port: server!.port, user: "root", auth: { password: PASSWORD }, hostKey: server!.fingerprint };
+  for (const [before, after] of [[`${others}${appKey.publicKey}\n`, others], [`${appKey.publicKey}\n`, ""], [others, others]] as const) {
+    await writeFile(file, before);
+    await chmod(file, 0o640);
+    await createOnboarding().stopServer(target, appKey.publicKey, async () => undefined);
+    expect(await readFile(file, "utf8")).toBe(after);
+    expect((await stat(file)).mode & 0o777).toBe(0o640);
+    expect(await readdir(dir)).toEqual(["authorized_keys"]);
+  }
 });

@@ -245,7 +245,7 @@ export function AbandonDialog({ api, runner, view, onClose }: Props & { onClose:
     <Dialog title={`Remove ${liveDomain(view)} from the list?`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); void runner.call("forget", () => api.forget(view.id, true)); }}>
         {view.target === "server" ? (
-          <p>Nothing on the server is touched. If the server still runs, DraftMesh and your documents stay on it, but this app can't change or delete them any more.</p>
+          <p>Nothing on the server is touched. If the server still runs, DraftMesh and your documents stay on it, but this app can't change or delete them any more. The key the app added for itself stays there too, and no longer opens anything.</p>
         ) : (
           <p>
             The app found nothing of this deployment in the connected account. Check your provider's console first: anything that is still there keeps

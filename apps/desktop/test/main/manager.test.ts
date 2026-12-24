@@ -713,7 +713,7 @@ describe("a delete that stopped part-way", () => {
   it("can be given up for the user's own server only, and only after it failed", async () => {
     const s = setup([record(OWN)]);
     expect(problem(await s.manager.forget("one", true))).toContain("still has a server");
-    s.deps.onboarding.stopServer = async (_target, beforeChange) => {
+    s.deps.onboarding.stopServer = async (_target, _key, beforeChange) => {
       await beforeChange();
       throw boom("DraftMesh could not be stopped.");
     };

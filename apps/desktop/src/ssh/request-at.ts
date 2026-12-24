@@ -21,6 +21,6 @@ export function requestAt(url: string, address: string, signal: AbortSignal): Pr
           reject(error as Error);
         }
       });
-    }).on("error", reject).end();
+    }).on("error", reject).on("close", () => reject(new Error("The connection closed without an answer."))).end();
   });
 }
