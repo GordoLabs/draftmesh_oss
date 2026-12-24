@@ -1,8 +1,8 @@
 // The calls the renderer may make: one table of argument validators, used by the preload script (for
 // the method names) and by main (for the checks). Pure, because the preload script is sandboxed.
 import {
-  LINK_IDS, TARGET_IDS,
-  type Credentials, type DeployerApi, type FieldErrors, type Result, type SettingsInput,
+  DNS_PROVIDER_IDS, LINK_IDS, TARGET_IDS,
+  type Credentials, type DeployerApi, type DnsCredentials, type DnsHost, type FieldErrors, type Result, type SettingsInput,
 } from "../shared/contract";
 import { APP_ORIGIN } from "./origin";
 
@@ -81,6 +81,15 @@ const credentials: Check<Credentials> = any(
   }),
 );
 
+const dnsProvider = oneOf(...DNS_PROVIDER_IDS);
+const dnsCredentials: Check<DnsCredentials> = any(
+  obj({ provider: oneOf("cloudflare", "godaddy", "digitalocean", "hetzner"), token: secret }),
+  obj({ provider: oneOf("route53"), accessKeyId: text, secretAccessKey: secret }),
+  obj({ provider: oneOf("porkbun"), apiKey: secret, secretKey: secret }),
+);
+const none: Check<null> = (v) => (v === null ? null : invalid());
+const dnsHost: Check<DnsHost | null> = any(none, obj({ provider: dnsProvider, zone: obj({ id: str(300), name: str(253) }), proxied: bool }));
+
 const settings: Check<SettingsInput> = obj({
   domain: text,
   name: text,
@@ -89,6 +98,7 @@ const settings: Check<SettingsInput> = obj({
   size: text,
   diskGb: num,
   dnsZone: text,
+  dnsHost,
   signIn: any(obj({ kind: oneOf("builtin") }), obj({ kind: oneOf("oidc"), issuer: text, clientId: text, name: text })),
   image: any(obj({ kind: oneOf("release") }), obj({ kind: oneOf("custom"), image: text })),
   clientSecret: optional(secret),
@@ -103,10 +113,14 @@ const ARGUMENTS: { [K in CallName]: Check<unknown>[] } = {
   connect: [id, credentials, bool],
   options: [id, optional(text)],
   saveSettings: [id, settings],
+  detectDns: [text],
+  connectDns: [id, dnsCredentials, bool],
+  dnsZones: [id, dnsProvider],
   plan: [id],
   apply: [id],
   discardPlan: [id],
   resume: [id],
+  updateDns: [id],
   openSite: [id],
   openSetupLink: [id],
   renewSetupLink: [id],
@@ -120,7 +134,7 @@ const ARGUMENTS: { [K in CallName]: Check<unknown>[] } = {
 };
 
 /** The calls that answer with a Result rather than a bare value. */
-const PLAIN: ReadonlySet<CallName> = new Set(["appInfo", "list", "pickFile", "awsProfiles", "copyText", "openLink", "revealFolder"]);
+const PLAIN: ReadonlySet<CallName> = new Set(["appInfo", "list", "pickFile", "awsProfiles", "copyText", "openLink", "revealFolder", "detectDns"]);
 
 export const CALL_NAMES = Object.keys(ARGUMENTS) as CallName[];
 

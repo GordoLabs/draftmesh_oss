@@ -1,7 +1,7 @@
 // An in-memory DeployerApi for tests and for looking at the screens in a browser (?preview=1). It
 // keeps the contract's rules: stages move on their own, and calls are refused in the wrong stage.
 import type {
-  Choice, Credentials, DeployerApi, DeploymentSettings, DeploymentView, FieldErrors, Finishing, LinkId, ProgressStep,
+  Choice, Credentials, DeployerApi, DeploymentSettings, DeploymentView, DnsHost, DnsProviderId, DnsZone, FieldErrors, Finishing, LinkId, ProgressStep,
   Result, SettingsInput, Stage, TargetId, TargetOptions, UserError,
 } from "../shared/contract";
 
@@ -13,7 +13,13 @@ export interface FakeOptions {
   canRemember?: boolean;
   zones?: Choice[];
   /** What the finishing step finds for DNS. */
-  dns?: "resolved" | "waiting" | "wrong";
+  dns?: "resolved" | "waiting" | "proxied" | "wrong";
+  /** The domains at every DNS provider the app connects to. */
+  dnsZones?: DnsZone[];
+  /** Whose name servers a domain uses. */
+  detected?: DnsProviderId | "other" | null;
+  /** The next write, or delete, of the address record at a DNS provider fails with this error. */
+  dnsError?: UserError;
   /** Fails the next apply with this error. */
   applyError?: UserError;
   /** Stops the next delete part-way with this error. */
@@ -115,7 +121,7 @@ const LOG = [
 ];
 const finishing = (change: Partial<Finishing> = {}): Finishing => ({
   publicIp: IP,
-  dns: { automatic: false, state: "waiting", found: [] },
+  dns: { automatic: false, host: null, problem: null, state: "waiting", found: [] },
   install: { state: "active", lines: LOG.slice(0, 2) },
   site: { state: "pending" },
   setupLinkReady: false,
@@ -123,7 +129,7 @@ const finishing = (change: Partial<Finishing> = {}): Finishing => ({
 });
 
 const BLANK: DeploymentSettings = {
-  domain: "", name: "draftmesh", region: "", zone: "", size: "", diskGb: 20, dnsZone: "",
+  domain: "", name: "draftmesh", region: "", zone: "", size: "", diskGb: 20, dnsZone: "", dnsHost: null,
   signIn: { kind: "builtin" }, image: { kind: "release" },
 };
 
@@ -131,6 +137,7 @@ export function fakeView(change: Partial<DeploymentView> = {}): DeploymentView {
   return {
     id: "d1", target: "digitalocean", stage: "draft", createdAt: "2026-01-15T10:00:00.000Z",
     settings: BLANK, hasClientSecret: false, credentials: "missing", accountLabel: null, hasResources: false,
+    dnsConnected: [], ownsDnsRecord: false, dnsLeft: [],
     url: "", progress: [], review: null, finishing: null, error: null, problem: null, removalFailed: false,
     canAbandon: false, canDiscard: false, diskFixed: false, sshOpen: false,
     releaseCommit: COMMIT, upgradeAvailable: false, ...change,
@@ -146,6 +153,16 @@ const FAILURE: UserError = {
   hint: "This region has no servers of that size left right now. Choose another region or size, then try again.",
   detail: "Error: creating Droplet: 422 size is not available in this region",
 };
+export const DNS_FAILURE: UserError = {
+  title: "Cloudflare did not accept these sign-in details.",
+  hint: "Check that you copied all of it and that it has not expired, or create a new one and connect again.",
+};
+const CLOUDFLARE: DnsHost = { provider: "cloudflare", zone: { id: "zone-1", name: "example.com" }, proxied: true };
+const withDns: Partial<DeploymentView> = { settings: { ...settled.settings!, dnsHost: CLOUDFLARE }, dnsConnected: ["cloudflare"] };
+const dnsLeftError = (domain: string): UserError => ({
+  title: "The server is deleted, but its address record is not.",
+  hint: `The A record for ${domain} at Cloudflare still leads to ${IP}. Delete it there, or connect again and let the app try once more.`,
+});
 const REMOVAL_FAILURE: UserError = {
   title: "Not everything could be deleted.", hint: "Check your internet connection, then try again to delete the rest.",
 };
@@ -157,7 +174,7 @@ const UNREACHABLE: UserError = { title: "The server cannot be reached.", hint: "
 const created = (credentials: DeploymentView["credentials"]): Partial<DeploymentView> =>
   ({ ...settled, credentials, hasResources: true, sshOpen: true });
 const finished = finishing({
-  dns: { automatic: false, state: "resolved", found: [] }, install: { state: "done", lines: LOG },
+  dns: { automatic: false, host: null, problem: null, state: "resolved", found: [] }, install: { state: "done", lines: LOG },
   site: { state: "done" }, setupLinkReady: true,
 });
 
@@ -183,7 +200,27 @@ export const PREVIEWS: Record<string, () => DeploymentView[]> = {
   finishing: () => [fakeView({ ...created("session"), stage: "finishing", diskFixed: true, finishing: finishing() })],
   "wrong-dns": () => [fakeView({
     ...created("session"), stage: "finishing", diskFixed: true,
-    finishing: finishing({ dns: { automatic: false, state: "wrong", found: ["198.51.100.4"] } }),
+    finishing: finishing({ dns: { automatic: false, host: null, problem: null, state: "wrong", found: ["198.51.100.4"] } }),
+  })],
+  "proxied-dns": () => [fakeView({
+    ...created("session"), ...withDns, stage: "finishing", diskFixed: true,
+    finishing: finishing({ dns: { automatic: true, host: CLOUDFLARE, problem: null, state: "proxied", found: ["104.21.5.9"] } }),
+  })],
+  "old-dns": () => [fakeView({
+    ...created("session"), ...withDns, stage: "ready", diskFixed: true, finishing: finished,
+    dnsLeft: [{ provider: "cloudflare", domain: "wiki.example.com" }],
+  })],
+  "address-dns": () => [fakeView({ ...settled, ...withDns, dnsConnected: [] })],
+  "review-dns": () => [fakeView({
+    ...settled, ...withDns, stage: "review", canDiscard: true,
+    review: { ...reviewFor("digitalocean", false)!, dns: { provider: "cloudflare", domain: "docs.example.com", replaces: "198.51.100.4", proxied: true, proxyOnly: false } },
+  })],
+  "dns-problem": () => [fakeView({
+    ...created("session"), ...withDns, stage: "finishing", diskFixed: true,
+    finishing: finishing({ dns: { automatic: true, host: CLOUDFLARE, problem: DNS_FAILURE, state: "waiting", found: [] } }),
+  })],
+  "dns-left": () => [fakeView({
+    ...settled, ...withDns, stage: "failed", dnsLeft: [{ provider: "cloudflare", domain: "docs.example.com" }], error: dnsLeftError("docs.example.com"),
   })],
   ready: () => [fakeView({ ...created("session"), stage: "ready", diskFixed: true, finishing: finished, upgradeAvailable: true })],
   undeployed: () => [fakeView({
@@ -195,7 +232,7 @@ export const PREVIEWS: Record<string, () => DeploymentView[]> = {
   "failed-plan": () => [fakeView({ ...created("session"), stage: "failed", diskFixed: true, canDiscard: true, error: FAILURE })],
   "failed-install": () => [fakeView({
     ...created("session"), stage: "failed", diskFixed: true, error: { title: "DraftMesh could not be installed.", hint: "Try again." },
-    finishing: finishing({ dns: { automatic: false, state: "resolved", found: [] }, install: { state: "failed", lines: LOG.slice(0, 3) } }),
+    finishing: finishing({ dns: { automatic: false, host: null, problem: null, state: "resolved", found: [] }, install: { state: "failed", lines: LOG.slice(0, 3) } }),
   })],
   "failed-removal": () => [fakeView({ ...created("session"), stage: "failed", removalFailed: true, diskFixed: true, error: REMOVAL_FAILURE })],
   "failed-removal-server": () => [fakeView({
@@ -223,6 +260,7 @@ function reviewFor(target: TargetId, replaces: boolean): DeploymentView["review"
     replacesMachine: replaces,
     monthlyUsd: target === "digitalocean" ? 24 : null,
     pricingUrl: target === "aws" || target === "gcp" ? "https://example.com/pricing" : null,
+    dns: null,
   };
 }
 
@@ -250,8 +288,9 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
   const removed = new Set<(id: string) => void>();
   const calls: FakeApi["calls"] = [];
   const zones = options.zones ?? [{ value: "example.com", label: "example.com" }];
+  const dnsZones = options.dnsZones ?? [CLOUDFLARE.zone];
   let nextId = views.size + 1;
-  let { applyError, destroyError, gone: missing } = options;
+  let { applyError, destroyError, dnsError, gone: missing } = options;
   /** Deployments whose site has been up: what a dropped plan goes back to. */
   const sound = new Set([...views.values()].filter((v) => v.stage === "ready").map((v) => v.id));
   /** What the last finished apply deployed: what dropped edits go back to. */
@@ -290,20 +329,30 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
       if (!during(id, "planning")) return;
     }
     const view = views.get(id);
-    if (view) patch(id, { stage: "review", progress: [], canDiscard: true, review: reviewFor(view.target, view.hasResources) });
+    if (!view) return;
+    const { dnsHost, domain } = view.settings;
+    const dns = dnsHost && !view.ownsDnsRecord ? { provider: dnsHost.provider, domain, replaces: null, proxied: dnsHost.proxied, proxyOnly: false } : null;
+    patch(id, { stage: "review", progress: [], canDiscard: true, review: { ...reviewFor(view.target, view.hasResources)!, dns } });
   }
 
   async function runFinish(id: string) {
     const target = views.get(id)?.target;
-    const automatic = (deployed.get(id)?.settings ?? views.get(id)?.settings)?.dnsZone !== "";
+    const live = deployed.get(id)?.settings ?? views.get(id)!.settings;
+    const automatic = live.dnsZone !== "" || live.dnsHost !== null;
     const dns = options.dns ?? "resolved";
-    const base = finishing({ dns: { automatic, state: "waiting", found: [] } });
+    const base = finishing({ dns: { automatic, host: live.dnsHost, problem: null, state: "waiting", found: [] } });
     const show = (change: Partial<Finishing>) => patch(id, { stage: "finishing", progress: [], error: null, finishing: { ...base, ...change } });
+    if (live.dnsHost && dnsError) {
+      base.dns = { ...base.dns, problem: dnsError };
+      dnsError = undefined;
+      return show({});
+    }
+    if (live.dnsHost) patch(id, { ownsDnsRecord: true });
     show({});
     await pause(2);
     if (!during(id, "finishing")) return;
     const found = dns === "wrong" ? ["198.51.100.4"] : [];
-    base.dns = { automatic, state: dns, found };
+    base.dns = { automatic, host: live.dnsHost, problem: null, state: dns, found };
     base.install = { state: "active", lines: LOG.slice(0, 5) };
     show({});
     await pause(2);
@@ -358,6 +407,15 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
     if (destroyError) {
       patch(id, { stage: "failed", removalFailed: true, canAbandon: server, canDiscard: false, error: destroyError, progress: [] });
       destroyError = undefined;
+      return;
+    }
+    if (before.ownsDnsRecord && dnsError) {
+      dnsError = undefined;
+      const { dnsHost, domain } = before.settings;
+      patch(id, {
+        stage: "failed", hasResources: false, ownsDnsRecord: false, canDiscard: false, progress: [],
+        dnsLeft: [{ provider: dnsHost!.provider, domain }], error: dnsLeftError(domain),
+      });
       return;
     }
     drop(id);
@@ -419,11 +477,23 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
       if (during(id, "review")) settle(id);
       return { ok: true, value: views.get(id)! };
     },
+    detectDns: async (domain) => (domain.endsWith("example.com") ? options.detected ?? null : null),
+    async connectDns(id, credentials) {
+      const view = views.get(id);
+      if (!view) return gone;
+      await pause();
+      if ("token" in credentials && credentials.token === "bad") return { ok: false, error: DNS_FAILURE };
+      patch(id, { dnsConnected: [...new Set([...view.dnsConnected, credentials.provider])] });
+      return { ok: true, value: dnsZones };
+    },
+    async dnsZones(id, provider) {
+      return views.get(id)?.dnsConnected.includes(provider) ? { ok: true, value: dnsZones } : reconnect;
+    },
     async plan(id) {
       const view = views.get(id);
       if (!view) return gone;
       if (view.credentials === "missing") return reconnect;
-      if (view.removalFailed || !["draft", "failed", "ready", "finishing"].includes(view.stage)) return wrongStage;
+      if (view.removalFailed || (view.dnsLeft.length > 0 && !view.hasResources) || !["draft", "failed", "ready", "finishing"].includes(view.stage)) return wrongStage;
       void runPlan(id);
       return done;
     },
@@ -443,6 +513,18 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
     },
     async resume(id) {
       if (!during(id, "failed") || views.get(id)?.removalFailed) return wrongStage;
+      void runFinish(id);
+      return done;
+    },
+    async updateDns(id) {
+      const view = views.get(id);
+      if (!view) return gone;
+      if (view.dnsLeft.length > 0) {
+        if (view.hasResources) patch(id, { dnsLeft: [] });
+        else drop(id);
+        return done;
+      }
+      if (!["finishing", "failed"].includes(view.stage)) return wrongStage;
       void runFinish(id);
       return done;
     },

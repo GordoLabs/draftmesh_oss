@@ -1,8 +1,9 @@
 // The screens of a deployment that is under way, finished or in trouble.
 import { useState } from "react";
-import type { DeployerApi, DeploymentView, Finishing, UserError } from "../../shared/contract";
-import { liveDomain, TARGETS } from "../steps";
+import { DNS_NAMES, type AppInfo, type DeployerApi, type DeploymentView, type Finishing, type UserError } from "../../shared/contract";
+import { isDeleted, liveDomain, TARGETS } from "../steps";
 import { Button, CopyRow, Dialog, ErrorPanel, Page, Panel, Progress, StateMark, TextField, type PageAction, type Runner } from "../ui";
+import { DnsConnect } from "./dns";
 
 interface Props {
   api: DeployerApi;
@@ -41,29 +42,61 @@ function shortNames(domain: string): { page: string; name: string }[] {
   return parent.includes(".") ? [{ page: parent, name: domain.slice(0, dot) }, whole] : [whole];
 }
 
-function Dns({ api, runner, view, finishing }: Props & { finishing: Finishing }) {
+function Dns({ api, runner, view, info, finishing }: Props & { info: AppInfo | null; finishing: Finishing }) {
   const domain = liveDomain(view);
   const { dns, publicIp } = finishing;
-  const mark = dns.state === "resolved" ? "done" : dns.state === "wrong" ? "failed" : "active";
-  const title = {
+  const { host } = dns;
+  const [attempt, setAttempt] = useState(0);
+  const problem = dns.state === "resolved" ? null : dns.problem;
+  const mark = dns.state === "resolved" ? "done" : (dns.state === "wrong" && !dns.automatic) || problem ? "failed" : "active";
+  const written = dns.automatic && !problem;
+  const title = problem ? "The app could not write the address record" : {
     waiting: dns.automatic ? "Waiting for the address to work" : "Add this record for your domain",
+    proxied: "Waiting for the site to open through Cloudflare",
     resolved: "The address points at your server",
-    wrong: "The address points somewhere else",
+    wrong: written ? "Waiting for the new address to take over" : "The address points somewhere else",
   }[dns.state];
   return (
     <section className="panel task">
       <h2><StateMark state={mark} /> {title}</h2>
-      {dns.state === "resolved" && <p>{domain} leads to {publicIp}.</p>}
-      {dns.state === "wrong" && (
-        <p className="found">
-          {domain} leads to <b>{dns.found.join(", ") || "another address"}</b>, not to <b>{publicIp}</b>. Change
-          the record so that it has only the value below. If your provider can proxy the record, turn that off.
+      {dns.state === "resolved" && <p>{domain} leads to your server at {publicIp}.</p>}
+      {problem && (
+        <>
+          <p><b>{problem.title}</b> {problem.hint}</p>
+          {problem.detail && <details><summary>Show details</summary><pre tabIndex={0}>{problem.detail}</pre></details>}
+          <Button onClick={() => { setAttempt(attempt + 1); void runner.call("dns-write", () => api.updateDns(view.id)); }} disabled={runner.busy !== null}>Write the record again</Button>
+          {host && <DnsConnect api={api} runner={runner} view={view} info={info} provider={host.provider} attempt={attempt} />}
+          <p>You can also add it yourself where you manage your domain. The app notices by itself.</p>
+        </>
+      )}
+      {dns.state === "proxied" && (
+        <p>
+          {domain} goes through Cloudflare's proxy. It opens once the server is ready, if two things are right in Cloudflare: under SSL/TLS, the
+          encryption mode is <b>Full (strict)</b>, and the record for {domain} has the value <b>{publicIp}</b>. If it has not opened 15 minutes after
+          DraftMesh is installed, turn the proxy off for this record, and turn it back on when the site is up.
         </p>
       )}
-      {dns.state === "waiting" && (dns.automatic
-        ? <p>The app created the address record. It usually works within a few minutes.</p>
+      {dns.state === "wrong" && written && (
+        <p>
+          The app has written the record. {domain} still leads to <b>{dns.found.join(", ")}</b>, because an old answer can stay in use for a while,
+          sometimes for hours. If it does not change, compare the record with these values.
+        </p>
+      )}
+      {dns.state === "wrong" && !written && (
+        <p className="found">
+          {domain} leads to <b>{dns.found.join(", ") || "another address"}</b>, not to <b>{publicIp}</b>. Change
+          the record so that it has only the value below. Cloudflare's proxy can stay on. Another company's proxy has to be off.
+        </p>
+      )}
+      {dns.state === "waiting" && !problem && (dns.automatic
+        ? (
+          <p>
+            The app sees to the address record. It usually works within a few minutes.
+            {host && ` If it takes more than an hour, check that ${host.zone.name} uses the name servers of ${DNS_NAMES[host.provider]}.`}
+          </p>
+        )
         : <p>Open the DNS settings where you manage your domain, and add a record with these values. The app notices by itself, usually within a few minutes, but it can take up to an hour or more.</p>)}
-      {dns.state !== "resolved" && (!dns.automatic || dns.state === "wrong") && (
+      {(problem || (dns.state !== "resolved" && dns.state !== "proxied" && (!dns.automatic || dns.state === "wrong"))) && (
         <>
           <dl className="copy-list">
             <CopyRow api={api} runner={runner} label="Type" value="A" copy={false} />
@@ -77,6 +110,7 @@ function Dns({ api, runner, view, finishing }: Props & { finishing: Finishing })
                 <li key={page}>if you are on the settings page for {page}, enter <b className="code-inline">{name}</b></li>
               ))}
             </ul>
+            <p>At Cloudflare, you can turn the proxy on for this record. Then also set the SSL/TLS encryption mode to Full (strict).</p>
           </div>
         </>
       )}
@@ -84,7 +118,7 @@ function Dns({ api, runner, view, finishing }: Props & { finishing: Finishing })
   );
 }
 
-function FinishingTasks(props: Props & { finishing: Finishing }) {
+function FinishingTasks(props: Props & { info: AppInfo | null; finishing: Finishing }) {
   const { view, finishing: { install, site } } = props;
   return (
     <>
@@ -127,14 +161,16 @@ const Undeployed = ({ runner, onDiscard, label = "Drop the changes" }: { runner:
   </Panel>
 );
 
-export function Finish(props: Props & { onChange: () => void; onDelete: () => void; onDiscard: () => void; onAbandon: () => void }) {
+export function Finish(props: Props & { info: AppInfo | null; onChange: () => void; onDelete: () => void; onDiscard: () => void; onAbandon: () => void }) {
   const { api, runner, view, onChange, onDelete, onDiscard, onAbandon } = props;
   const { finishing } = view;
   const up = finishing?.site.state === "done" && finishing.setupLinkReady;
   return (
     <Page
       title="Finish setting up" error={runner.error ?? view.problem}
-      lead={!finishing || finishing.dns.state === "resolved" || (finishing.dns.automatic && finishing.dns.state !== "wrong")
+      lead={finishing && finishing.dns.state === "proxied" && !finishing.dns.problem
+        ? "Check two settings in Cloudflare. The rest happens by itself."
+        : !finishing || finishing.dns.state === "resolved" || (finishing.dns.automatic && !finishing.dns.problem)
         ? "Nothing to do for now. The app checks each part and tells you when it is ready."
         : "One part needs you: the address record. The rest happens by itself."}
       back={{ label: "Change settings", onClick: onChange, disabled: runner.busy !== null }}
@@ -162,11 +198,12 @@ const UNKNOWN: UserError = { title: "Something stopped the last step.", hint: "T
 
 export function Failed(props: Props & {
   onRetry: () => void; onChange: () => void; onDelete: () => void; onAllow: () => void; onDiscard: () => void; onConnect: () => void;
-  onAbandon: () => void;
+  onAbandon: () => void; info: AppInfo | null;
 }) {
   const { api, runner, view, onRetry, onChange, onDelete, onAllow, onDiscard, onConnect, onAbandon } = props;
   const busy = runner.busy !== null;
   if (view.removalFailed) return <RemovalFailed {...props} />;
+  if (isDeleted(view)) return <DnsLeft {...props} />;
   return (
     <Page
       title={view.finishing ? "The site is not up yet" : view.hasResources ? "The last step did not finish" : "The plan could not be checked"}
@@ -197,6 +234,51 @@ export function Failed(props: Props & {
           <Button onClick={() => void runner.call("forget", () => api.forget(view.id))} disabled={busy}>Remove from list</Button>
         </Panel>
       )}
+    </Page>
+  );
+}
+
+const providersOf = (view: DeploymentView) => [...new Set(view.dnsLeft.map((left) => left.provider))];
+
+/** The site has a new name, and the record of the old one is still there. */
+function OldRecords({ api, runner, view, info }: Props & { info: AppInfo | null }) {
+  const [attempt, setAttempt] = useState(0);
+  if (view.dnsLeft.length === 0) return null;
+  return (
+    <Panel tone="warn" title="An old address still leads to this server">
+      <p>The app could not delete the record for {view.dnsLeft.map((left) => `${left.domain} at ${DNS_NAMES[left.provider]}`).join(", ")}.</p>
+      <Button onClick={() => { setAttempt(attempt + 1); void runner.call("dns-write", () => api.updateDns(view.id)); }} disabled={runner.busy !== null}>
+        Delete the old record
+      </Button>
+      {providersOf(view).map((provider) => (
+        <DnsConnect key={provider} api={api} runner={runner} view={view} info={info} provider={provider} attempt={attempt} />
+      ))}
+    </Panel>
+  );
+}
+
+/** Only address records are left of the deployment. */
+function DnsLeft({ api, runner, view, info }: Props & { info: AppInfo | null }) {
+  const busy = runner.busy !== null;
+  const [attempt, setAttempt] = useState(0);
+  return (
+    <Page
+      title="The address record is still there" error={runner.error}
+      back={{ label: "Remove from list", onClick: () => void runner.call("forget", () => api.forget(view.id)), disabled: busy }}
+      primary={{ label: "Try again", onClick: () => { setAttempt(attempt + 1); void runner.call("dns-write", () => api.updateDns(view.id)); }, disabled: busy }}
+    >
+      {view.error && !runner.error && <ErrorPanel error={view.error} />}
+      <Panel title="Why it matters">
+        <p>Your provider can give the old server's address to somebody else. The name would then lead to their server.</p>
+      </Panel>
+      <Panel title="If the app can't sign in">
+        {providersOf(view).map((provider) => (
+          <DnsConnect key={provider} api={api} runner={runner} view={view} info={info} provider={provider} attempt={attempt} />
+        ))}
+      </Panel>
+      <Panel title="If you deleted the record yourself">
+        <p>Then nothing is left to do, and you can remove the deployment from the list.</p>
+      </Panel>
     </Page>
   );
 }
@@ -252,6 +334,7 @@ export function AbandonDialog({ api, runner, view, onClose }: Props & { onClose:
             costing money. After you remove the deployment from the list, the app can't delete anything of it any more.
           </p>
         )}
+        {!view.settings.dnsZone && <p>The address record for {liveDomain(view)} stays too. If the server is gone, delete the record where you manage the domain.</p>}
         {runner.error && <ErrorPanel error={runner.error} />}
         <div className="dialog-actions">
           <Button onClick={onClose}>Keep it</Button>
@@ -271,9 +354,9 @@ const BACKUPS = {
   server: "Nothing is backed up until you arrange it. Include the folder /var/lib/draftmesh in your server's backups.",
 };
 
-export function Manage({ api, runner, view, onChange, onDelete, onSsh, onUpgrade, onDiscard, onAbandon }: Props & {
+export function Manage({ api, runner, view, info, onChange, onDelete, onSsh, onUpgrade, onDiscard, onAbandon }: Props & {
   onChange: () => void; onDelete: () => void; onSsh: (open: boolean) => void; onUpgrade: () => void; onDiscard: () => void;
-  onAbandon: () => void;
+  onAbandon: () => void; info: AppInfo | null;
 }) {
   const busy = runner.busy !== null;
   const cloud = view.target !== "server";
@@ -290,6 +373,7 @@ export function Manage({ api, runner, view, onChange, onDelete, onSsh, onUpgrade
     >
       <ServerGone runner={runner} view={view} onAbandon={onAbandon} />
       {view.canDiscard && <Undeployed runner={runner} onDiscard={onDiscard} />}
+      <OldRecords api={api} runner={runner} view={view} info={info} />
       {view.upgradeAvailable && (
         <Panel tone="note" title="An update is available">
           <p>This app comes with a newer version of DraftMesh. You see the plan before anything changes. Take a backup first.</p>
@@ -375,7 +459,8 @@ export function DeleteDialog({ api, runner, view, onClose }: Props & { onClose: 
           <p><b>The server and every document on it are lost for good.</b> This can't be undone. Export or back up anything you want to keep first.</p>
         )}
         {view.target === "aws" && <p>AWS keeps one last snapshot of the data disk in your account, and charges for it until you delete it there.</p>}
-        {!dnsZone && <p>Afterwards, remove the address record for {liveDomain(view)} where you manage the domain.</p>}
+        {view.ownsDnsRecord && <p>The app also deletes the address record it made for {liveDomain(view)}.</p>}
+        {!dnsZone && !view.ownsDnsRecord && <p>Afterwards, remove the address record for {liveDomain(view)} where you manage the domain.</p>}
         {runner.error && <ErrorPanel error={runner.error} />}
         <TextField label={`Type ${domain} to confirm`} value={typed} onChange={setTyped} autoFocus />
         <div className="dialog-actions">

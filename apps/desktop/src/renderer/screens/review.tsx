@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { DeployerApi, DeploymentView, PlanReview, TargetOptions } from "../../shared/contract";
+import { DNS_NAMES, type DeployerApi, type DeploymentView, type PlanReview, type TargetOptions } from "../../shared/contract";
 import { sizeText, TARGETS, usd, type ConfigStep } from "../steps";
 import { Button, LinkButton, Page, Panel, Progress, type PageAction, type Runner } from "../ui";
 
@@ -66,6 +66,20 @@ function Plan({ api, runner, view, review }: { api: DeployerApi; runner: Runner;
         {list("Will be changed", review.change)}
         {list("Will be removed", review.remove)}
       </div>
+      {review.dns && (review.dns.replaces === null ? (
+        <Panel tone="note" title="The address record">
+          {review.dns.proxyOnly
+            ? <p>{review.dns.domain} already leads to your server. The app turns Cloudflare's proxy {review.dns.proxied ? "on" : "off"} for its record.</p>
+            : <p>The app writes the address record for {review.dns.domain} at {DNS_NAMES[review.dns.provider]}, so that it leads to your server{review.dns.proxied && " through Cloudflare's proxy"}.</p>}
+        </Panel>
+      ) : (
+        <Panel tone="warn" title={`${review.dns.domain} is in use`}>
+          <p>
+            It leads to <b>{review.dns.replaces}</b> now. The app changes this record at {DNS_NAMES[review.dns.provider]}, so that it leads to your
+            server instead{review.dns.proxied && ", through Cloudflare's proxy"}. Whatever people find at this address today is then gone from it.
+          </p>
+        </Panel>
+      ))}
       {cloud && (
         <Panel tone="note" title={review.monthlyUsd !== null ? `About ${usd(review.monthlyUsd)} a month for the server` : "This costs money"}>
           <p>
@@ -98,7 +112,7 @@ function Summary({ view, options, onEdit, disabled }: {
       <dl className="summary">
         {row("Where", "where", TARGETS[target].name, !view.hasResources)}
         {row(target === "server" ? "Server" : "Account", "connect", view.credentials === "missing" ? "Not connected" : view.accountLabel ?? "Connected")}
-        {row("Address", "address", <>{s.domain}<br /><span className="muted">{s.dnsZone ? "The app creates the address record" : "You add the address record"}</span></>)}
+        {row("Address", "address", <>{s.domain}<br /><span className="muted">{s.dnsHost ? `The app writes the address record at ${DNS_NAMES[s.dnsHost.provider]}${s.dnsHost.provider !== "cloudflare" ? "" : s.dnsHost.proxied ? ", with the proxy on" : ", with the proxy off"}` : s.dnsZone ? "The app creates the address record" : "You add the address record"}</span></>)}
         {target !== "server" && row("Server", "server", (
           <>
             {size ? sizeText(size) : s.size}, {s.diskGb} GB disk<br />

@@ -62,6 +62,8 @@ function setup(world: {
   owner?: boolean;
   /** This computer still has the name's old address, where an older DraftMesh with an owner answers, or nothing does. */
   oldAddress?: "answers" | "silent";
+  /** What the site answers at the server itself, when that is not what it answers at its name. */
+  direct?: (t: number) => boolean;
   /** The body of a setup page that answers 200. */
   setupPage?: string;
   /** The server holds a certificate for the domain. */
@@ -96,7 +98,8 @@ function setup(world: {
     }) as unknown as typeof fetch,
     fetchAt: async (url, address) => {
       expect(address).toBe(IP);
-      return answer(url);
+      if (world.direct && !world.direct(clock.time)) throw new TypeError("fetch failed", { cause: { code: "ERR_SSL" } });
+      return world.direct && !url.endsWith("/auth/setup") ? new Response("{}") : answer(url);
     },
     ssh: {
       async exec(target, command) {
@@ -633,4 +636,85 @@ test("the installation is run again in a real shell: detached, once, with a log 
     await writeFile(join(root, "go"), "").catch(() => undefined);
     await rm(root, { recursive: true, force: true });
   }
+});
+
+const PROXY = ["104.21.5.9", "172.67.1.2"];
+const last = (updates: FinishUpdate[]) => updates.at(-1)!;
+
+test("accepts a name behind Cloudflare's proxy once the server and the name both answer", async () => {
+  const world = setup({ dns: () => PROXY, direct: (t) => t >= 2 * MINUTE });
+  await world.follow();
+  expect(world.clock.time).toBeGreaterThanOrEqual(2 * MINUTE);
+  expect(world.updates.some((u) => u.dnsState === "proxied")).toBe(true);
+  expect(world.updates.some((u) => u.dnsState === "resolved" && u.siteState !== "done")).toBe(false);
+  expect(last(world.updates)).toMatchObject({ dnsState: "resolved", siteState: "done" });
+});
+
+test("does not take another server behind the proxy for this one, however long it takes", async () => {
+  for (const site of [CLOUD, OWN]) {
+    const world = setup({ dns: () => PROXY, direct: (t) => t >= 60 * MINUTE, certificate: (t) => t >= 60 * MINUTE });
+    await world.follow(site === OWN ? null : "BOOTLOG", false, site);
+    expect(world.clock.time).toBeGreaterThanOrEqual(60 * MINUTE);
+  }
+});
+
+test("blames this computer's network when only it does not know the name behind the proxy", async () => {
+  const world = setup({ dns: () => PROXY, direct: () => true, site: () => false, siteError: "ENOTFOUND" });
+  expect((await failure(world.follow())).user.title).toContain("does not see");
+});
+
+test("points at Cloudflare's settings when only the name does not answer", async () => {
+  const world = setup({ dns: () => PROXY, direct: () => true, site: () => false });
+  expect((await failure(world.follow())).user).toMatchObject({ title: expect.stringContaining("Cloudflare"), hint: expect.stringContaining("Full (strict)") });
+});
+
+test("does not take one deployment's answer for the next one's", async () => {
+  let first = true;
+  const world = setup({
+    dns: () => (first ? [IP] : PROXY),
+    boot: (t) => (first || t >= 10 * MINUTE ? STARTED : "building"),
+    direct: (t) => first || t >= 90 * MINUTE,
+  });
+  await world.follow();
+  first = false;
+  await world.follow();
+  expect(world.clock.time).toBeGreaterThanOrEqual(90 * MINUTE);
+});
+
+test("says so when it cannot sign in to a server behind the proxy", async () => {
+  const cases = [
+    { site: CLOUD, log: "BOOTLOG", up: false, title: "cannot be reached" },
+    { site: CLOUD, log: null, up: false, title: "cannot be reached" },
+    { site: OWN, log: null, up: true, title: "cannot tell" },
+  ];
+  for (const { site, log, up, title } of cases) {
+    const world = setup({ dns: () => PROXY, ssh: () => false, direct: () => false, site: () => up });
+    expect((await failure(world.follow(log, false, site))).user.title).toContain(title);
+    expect(world.clock.time).toBeLessThanOrEqual(30 * MINUTE);
+  }
+  // A short break is waited out.
+  const world = setup({ dns: () => PROXY, ssh: (t) => t < 5 * MINUTE || t >= 20 * MINUTE, certificate: (t) => t >= 60 * MINUTE });
+  await world.follow(null, false, OWN);
+  expect(world.clock.time).toBeGreaterThanOrEqual(60 * MINUTE);
+});
+
+test("goes back to waiting when the name leaves the proxy for another host", async () => {
+  const world = setup({ dns: (t) => (t < MINUTE ? PROXY : t < 60 * MINUTE ? [ELSEWHERE] : [IP]), site: (t) => t >= 2 * MINUTE, certificate: () => true });
+  await world.follow();
+  expect(world.clock.time).toBeGreaterThanOrEqual(60 * MINUTE);
+});
+
+test("asks a server of the user's own for its certificate behind the proxy too", async () => {
+  const world = setup({ dns: () => PROXY, certificate: () => true });
+  await world.follow(null, false, OWN);
+  expect(last(world.updates).siteState).toBe("done");
+});
+
+test("knows its own setup page behind the proxy by the certificate", async () => {
+  const link = (certificate: boolean) => {
+    const { finisher, target } = setup({ dns: () => PROXY, owner: true, certificate: () => certificate });
+    return finisher.setupLink(target, CLOUD, false);
+  };
+  expect(await link(true)).toBeNull();
+  expect(await link(false)).toBe(LINK);
 });

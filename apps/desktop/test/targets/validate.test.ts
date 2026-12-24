@@ -15,6 +15,7 @@ describe("validateSettings", () => {
     ["defaults", {}],
     ["deep domain in its zone", { domain: "docs.staging.example.com", dnsZone: "example.com" }],
     ["domain that is the zone", { domain: "example.com", dnsZone: "example.com" }],
+    ["domain at a DNS provider", { dnsHost: { provider: "cloudflare", zone: { id: "1", name: "example.com" }, proxied: true } }],
     ["one-letter name", { name: "d" }],
     ["40-character name", { name: "d".repeat(40) }],
     ["smallest disk", { diskGb: 10 }],
@@ -28,6 +29,9 @@ describe("validateSettings", () => {
 
   it.each<[string, Partial<SettingsInput>, string]>([
     ["empty domain", { domain: "" }, "domain"],
+    ["domain outside the one at the DNS provider", { dnsHost: { provider: "cloudflare", zone: { id: "1", name: "ample.com" }, proxied: true } }, "dnsHost"],
+    ["a proxy at a provider without one", { dnsHost: { provider: "hetzner", zone: { id: "1", name: "example.com" }, proxied: true } }, "dnsHost"],
+    ["two owners of one record", { dnsZone: "example.com", dnsHost: { provider: "digitalocean", zone: { id: "example.com", name: "example.com" }, proxied: false } }, "dnsHost"],
     ["scheme", { domain: "https://docs.example.com" }, "domain"],
     ["port", { domain: "docs.example.com:8443" }, "domain"],
     ["upper case", { domain: "Docs.example.com" }, "domain"],

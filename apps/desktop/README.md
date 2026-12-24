@@ -13,6 +13,7 @@ the Terraform in [`deploy/terraform`](../../deploy/terraform/README.md). What it
 | `src/main/` | The Electron main process, the preload script and the deployment manager. |
 | `src/engine/` | The deployment folders and the Terraform runner. |
 | `src/targets/` | One adapter for each place to deploy to. |
+| `src/dns/` | One client for each DNS provider, and the rules for changing somebody's address record. |
 | `src/ssh/` | SSH, the checks on an existing server, and the steps after an apply. |
 | `src/renderer/` | The window (React). `static/index.html` is its page. |
 | `locks/` | The Terraform provider lock files shipped with the app, `<target>.terraform.lock.hcl`. |

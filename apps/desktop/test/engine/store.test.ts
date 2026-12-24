@@ -24,10 +24,10 @@ function record(id: string, extra: Partial<DeploymentRecord> = {}): DeploymentRe
   return {
     version: 1, id, target: "digitalocean", createdAt: "2026-01-01T00:00:00.000Z", accountLabel: null, accountId: null,
     settings: {
-      domain: "docs.example.com", name: "draftmesh", region: "nyc3", zone: "", size: "s", diskGb: 20, dnsZone: "",
+      domain: "docs.example.com", name: "draftmesh", region: "nyc3", zone: "", size: "s", diskGb: 20, dnsZone: "", dnsHost: null,
       signIn: { kind: "builtin" }, image: { kind: "release" },
     },
-    releaseCommit: "0".repeat(40), hasResources: false, applied: false, everApplied: false, deployedDns: null, attemptedDns: null,
+    releaseCommit: "0".repeat(40), hasResources: false, applied: false, everApplied: false, deployedDns: null, attemptedDns: null, dnsRecords: [], dnsReplaces: null, dnsProxyAgreed: false,
     removing: false, installFailed: false, ready: false, sshCidr: "", server: null, hostKey: null, outputs: null,
     ...extra,
   };
@@ -67,8 +67,8 @@ describe("records", () => {
 
   it.each([true, false])("fills in what a record from an earlier version lacks (applied: %s)", async (applied) => {
     const store = make();
-    const { accountId: _a, everApplied: _b, deployedDns: _c, removing: _d, installFailed: _e, attemptedDns: _f, ...old } = record("one", { hasResources: true, applied });
-    write(join(store.folder("one"), "record.json"), JSON.stringify(old));
+    const { accountId: _a, everApplied: _b, deployedDns: _c, removing: _d, installFailed: _e, attemptedDns: _f, dnsRecords: _g, dnsReplaces: _h, dnsProxyAgreed: _i, ...old } = record("one", { hasResources: true, applied });
+    write(join(store.folder("one"), "record.json"), JSON.stringify({ ...old, settings: { ...old.settings, dnsHost: undefined } }));
     const filled = record("one", { hasResources: true, applied, everApplied: applied });
     expect(await store.get("one")).toEqual(filled);
     expect(await store.list()).toEqual([filled]);
@@ -220,5 +220,45 @@ describe("the SSH key", () => {
     expect(key?.getPublicSSH().toString("base64")).toBe(pair.publicKey.split(" ")[1]);
     const signature = key?.sign("hello");
     expect(Buffer.isBuffer(signature) && key?.verify("hello", signature)).toBe(true);
+  });
+});
+
+describe("DNS sign-in details", () => {
+  const cloudflare = { provider: "cloudflare", token: TOKEN } as const;
+  const porkbun = { provider: "porkbun", apiKey: "a-key", secretKey: "a-secret" } as const;
+
+  it("keeps them for each provider, also when nothing else is kept", async () => {
+    const store = make();
+    await store.save(record("one"));
+    await store.setDnsCredentials("one", cloudflare, true);
+    await store.setClientSecret("one", "");
+    await store.setCredentials("one", CREDENTIALS, false);
+    expect((await make().secrets("one")).dns).toEqual({ cloudflare });
+    expect(await make().secretsKind("one")).toBe("missing");
+    await store.setDnsCredentials("one", porkbun, false);
+    expect((await store.secrets("one")).dns).toEqual({ cloudflare, porkbun });
+    expect((await make().secrets("one")).dns).toEqual({ cloudflare });
+  });
+
+  it("forgets the kept details when newer ones are for this session only", async () => {
+    const store = make();
+    await store.save(record("one"));
+    await store.setCredentials("one", CREDENTIALS, true);
+    await store.setDnsCredentials("one", cloudflare, true);
+    await store.setDnsCredentials("one", { ...cloudflare, token: "newer" }, false);
+    expect((await store.secrets("one")).dns).toEqual({ cloudflare: { ...cloudflare, token: "newer" } });
+    expect(await make().secrets("one")).toEqual({ credentials: CREDENTIALS });
+  });
+
+  it("never writes them down readable, and refuses to remember them without a safe place", async () => {
+    const store = make();
+    await store.save(record("one"));
+    await store.setDnsCredentials("one", cloudflare, true);
+    for (const file of readdirSync(store.folder("one"), { recursive: true, withFileTypes: true })) {
+      if (file.isFile()) expect(readFileSync(join(file.parentPath, file.name), "utf8")).not.toContain(TOKEN);
+    }
+    canSeal = false;
+    await expect(store.setDnsCredentials("one", porkbun, true)).rejects.toBeInstanceOf(DeployError);
+    expect((await store.secrets("one")).dns?.porkbun).toBeUndefined();
   });
 });

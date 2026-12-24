@@ -28,6 +28,34 @@ export type Credentials =
       acceptedFingerprint?: string;
     };
 
+/** The companies whose DNS the app can write to directly, wherever the server is. */
+export const DNS_PROVIDER_IDS = ["cloudflare", "godaddy", "route53", "digitalocean", "hetzner", "porkbun"] as const;
+export type DnsProviderId = (typeof DNS_PROVIDER_IDS)[number];
+export const DNS_NAMES: Record<DnsProviderId, string> = {
+  cloudflare: "Cloudflare", godaddy: "GoDaddy", route53: "Amazon Route 53", digitalocean: "DigitalOcean",
+  hetzner: "Hetzner", porkbun: "Porkbun",
+};
+
+export type DnsCredentials =
+  | { provider: "cloudflare" | "godaddy" | "digitalocean" | "hetzner"; token: string }
+  | { provider: "route53"; accessKeyId: string; secretAccessKey: string }
+  | { provider: "porkbun"; apiKey: string; secretKey: string };
+
+/** A domain managed at a DNS provider. */
+export interface DnsZone {
+  /** What the provider's API calls it: an id, or the name again. */
+  id: string;
+  /** Such as "example.com". */
+  name: string;
+}
+
+export interface DnsHost {
+  provider: DnsProviderId;
+  zone: DnsZone;
+  /** Visitors go through Cloudflare's proxy. No other provider has one. */
+  proxied: boolean;
+}
+
 export interface Choice {
   value: string;
   label: string;
@@ -71,6 +99,8 @@ export interface DeploymentSettings {
   diskGb: number;
   /** A dnsZones value, or "" when the user creates the record. */
   dnsZone: string;
+  /** Where the app itself writes the address record, when `dnsZone` is "". */
+  dnsHost: DnsHost | null;
   signIn: SignInSettings;
   image: ImageSettings;
 }
@@ -139,14 +169,24 @@ export interface PlanReview {
   monthlyUsd: number | null;
   /** Where to look up prices when monthlyUsd is null. */
   pricingUrl: string | null;
+  /**
+   * The address record the app will write at a DNS provider. `replaces`: where the name leads now, if
+   * that is somewhere else. `proxyOnly`: the address is right, and only the proxy is turned on or off.
+   */
+  dns: { provider: DnsProviderId; domain: string; replaces: string | null; proxied: boolean; proxyOnly: boolean } | null;
 }
 
 export interface Finishing {
   publicIp: string;
   dns: {
-    /** True when the app created the record in a hosted zone. */
+    /** True when the app sees to the record itself. */
     automatic: boolean;
-    state: "waiting" | "resolved" | "wrong";
+    /** Where the app writes it, as deployed: the settings may hold a later choice. */
+    host: DnsHost | null;
+    /** Why the app could not. The user can add the record by hand, or updateDns() tries again. */
+    problem: UserError | null;
+    /** `proxied`: the name leads to Cloudflare's proxy, and the site has not answered through it yet. */
+    state: "waiting" | "proxied" | "resolved" | "wrong";
     /** The addresses the name resolves to now, when `wrong`. */
     found: string[];
   };
@@ -166,6 +206,15 @@ export interface DeploymentView {
   /** "missing": the user must reconnect before a cloud action. */
   credentials: "missing" | "session" | "remembered";
   accountLabel: string | null;
+  /** The DNS providers the app has sign-in details for. */
+  dnsConnected: DnsProviderId[];
+  /** The app made the live address record at a DNS provider, and deletes it with the deployment. */
+  ownsDnsRecord: boolean;
+  /**
+   * Address records the app made and could not delete yet: of a deleted deployment (without
+   * `hasResources`), or of names a running site had before. updateDns() tries again.
+   */
+  dnsLeft: { provider: DnsProviderId; domain: string }[];
   /** Something may exist in the cloud account or on the server. */
   hasResources: boolean;
   url: string;
@@ -206,6 +255,7 @@ export interface AppInfo {
 export const LINK_IDS = [
   "do-signup", "do-token", "aws-signup", "aws-keys", "aws-pricing", "gcp-signup", "gcp-service-accounts",
   "gcp-compute-api", "gcp-pricing", "deployment-guide",
+  "cloudflare-tokens", "godaddy-tokens", "hetzner-console", "porkbun-keys",
 ] as const;
 export type LinkId = (typeof LINK_IDS)[number];
 
@@ -224,6 +274,13 @@ export interface DeployerApi {
   options(id: string, region?: string): Promise<Result<TargetOptions>>;
   saveSettings(id: string, input: SettingsInput): Promise<Result<DeploymentView>>;
 
+  /** Who runs the name servers of a domain: a provider the app knows, "other", or null when unknown. */
+  detectDns(domain: string): Promise<DnsProviderId | "other" | null>;
+  /** Checks and keeps the sign-in details for a DNS provider, and lists its domains. */
+  connectDns(id: string, credentials: DnsCredentials, remember: boolean): Promise<Result<DnsZone[]>>;
+  /** The domains at a provider in `dnsConnected`. */
+  dnsZones(id: string, provider: DnsProviderId): Promise<Result<DnsZone[]>>;
+
   /** Starts planning; follow the view. Also how a failed or ready deployment is changed. */
   plan(id: string): Promise<Result<null>>;
   /** Carries out the reviewed plan. Refused unless the stage is "review". */
@@ -232,6 +289,8 @@ export interface DeployerApi {
   discardPlan(id: string): Promise<Result<null>>;
   /** Runs the finishing checks again (after a failure there, or an app restart). */
   resume(id: string): Promise<Result<null>>;
+  /** Tries again to write the address record while finishing, or to delete the ones in `dnsLeft`. */
+  updateDns(id: string): Promise<Result<null>>;
 
   openSite(id: string): Promise<Result<null>>;
   /** Opens the one-time setup link in the browser. */

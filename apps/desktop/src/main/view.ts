@@ -1,6 +1,6 @@
 // What the renderer is shown, computed from what main knows.
 import { isDeepStrictEqual } from "node:util";
-import type { DeploymentSettings, DeploymentView, Finishing, PlanReview, ProgressStep, Stage, TargetOptions, UserError } from "../shared/contract";
+import type { DeploymentSettings, DeploymentView, DnsProviderId, Finishing, PlanReview, ProgressStep, Stage, TargetOptions, UserError } from "../shared/contract";
 import type { DeploymentRecord, PlannedChange, TargetAdapter, TerraformRun } from "../shared/internal";
 import { OTHER_LABEL } from "./progress";
 
@@ -27,6 +27,7 @@ export interface Planned {
   settings: DeploymentSettings;
   releaseCommit: string;
   sshCidr: string;
+  dns: PlanReview["dns"];
 }
 
 /** One deployment while the app runs. Holds secrets (setupUrl, pending, planned.run): only toView leaves main. */
@@ -41,6 +42,7 @@ export interface Runtime {
   error: UserError | null;
   problem: UserError | null;
   credentials: DeploymentView["credentials"];
+  dnsConnected: DnsProviderId[];
   hasClientSecret: boolean;
   options: TargetOptions | null;
   setupUrl: string | null;
@@ -56,10 +58,17 @@ function hasEdits({ record, pending, hasClientSecret }: Runtime): boolean {
     (pending.releaseCommit !== undefined && pending.releaseCommit !== record.releaseCommit);
 }
 
+/** The server is deleted, but not the address records the app made for it. */
+export const hasDnsLeft = (record: DeploymentRecord): boolean => !record.hasResources && record.dnsRecords.length > 0;
+
+/** Names a running site had before, whose records could not be deleted. While it is being set up, that may still come. */
+export const oldRecords = ({ hasResources, ready, dnsRecords, settings }: DeploymentRecord): DeploymentRecord["dnsRecords"] =>
+  hasResources && ready ? dnsRecords.filter((own) => own.domain !== settings.domain) : [];
+
 /** Whether discardPlan() has something to drop, and something sound to go back to. */
 export function canDiscard(rt: Runtime): boolean {
   const { applied, hasResources, removing } = rt.record;
-  if (removing) return false;
+  if (removing || hasDnsLeft(rt.record)) return false;
   if (rt.stage === "review") return true;
   if (rt.stage === "ready" || rt.stage === "finishing") return hasEdits(rt);
   // Planning clears `finishing`, so a failure that still has it is one of the finishing steps.
@@ -84,6 +93,9 @@ export function toView(rt: Runtime, appCommit: string): DeploymentView {
     hasClientSecret: pending?.clientSecret === undefined ? rt.hasClientSecret : pending.clientSecret !== "",
     credentials: rt.credentials,
     accountLabel: record.accountLabel,
+    dnsConnected: rt.dnsConnected,
+    ownsDnsRecord: record.hasResources && record.dnsRecords.some((own) => own.written && own.domain === record.settings.domain),
+    dnsLeft: (hasDnsLeft(record) ? record.dnsRecords : oldRecords(record)).map(({ provider, domain }) => ({ provider, domain })),
     hasResources: record.hasResources,
     url: record.settings.domain ? `https://${record.settings.domain}` : "",
     progress: rt.progress,
@@ -110,7 +122,7 @@ export const labeller = (record: DeploymentRecord, adapter: TargetAdapter) => (t
     ? `Install DraftMesh on ${record.server?.host ?? "your server"}`
     : adapter.resourceLabels[type] ?? OTHER_LABEL;
 
-export function toReview(changes: PlannedChange[], labelOf: (type: string) => string, monthlyUsd: number | null, pricingUrl: string | null): PlanReview {
+export function toReview(changes: PlannedChange[], labelOf: (type: string) => string, monthlyUsd: number | null, pricingUrl: string | null, dns: PlanReview["dns"]): PlanReview {
   const count = (...actions: PlannedChange["action"][]) => {
     const totals = new Map<string, number>();
     for (const c of changes) if (actions.includes(c.action)) totals.set(labelOf(c.type), (totals.get(labelOf(c.type)) ?? 0) + 1);
@@ -123,5 +135,6 @@ export function toReview(changes: PlannedChange[], labelOf: (type: string) => st
     replacesMachine: changes.some((c) => isMachine(c) && c.action === "replace"),
     monthlyUsd,
     pricingUrl: monthlyUsd === null ? pricingUrl : null,
+    dns,
   };
 }

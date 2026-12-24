@@ -1,6 +1,6 @@
-import type { DeploymentView, FieldErrors, SettingsInput, TargetId } from "../../src/shared/contract";
+import type { DeploymentView, DnsHost, DnsProviderId, FieldErrors, SettingsInput, TargetId } from "../../src/shared/contract";
 import type {
-  DeploymentRecord, DeploymentSecrets, DeploymentStore, Finisher, FinishUpdate, PlannedChange, ServerOnboarding, TargetAdapter,
+  AddressRecord, DeploymentRecord, DeploymentSecrets, DeploymentStore, DnsProvider, Finisher, FinishUpdate, PlannedChange, ServerOnboarding, TargetAdapter,
   Terraform, TerraformRun,
 } from "../../src/shared/internal";
 import { createManager, type ManagerDeps } from "../../src/main/manager";
@@ -12,11 +12,14 @@ export const SETUP_URL = `https://${DOMAIN}/auth/setup?token=one-time-value`;
 export const PRIVATE_KEY = "fake-private-key-for-tests";
 export const TOKEN = "fake-provider-token";
 
+export const DNS_TOKEN = "fake-dns-token";
+export const ZONE: DnsHost = { provider: "cloudflare", zone: { id: "z1", name: "example.com" }, proxied: true };
+
 export const change = (type: string, action: PlannedChange["action"] = "create"): PlannedChange => ({ address: `${type}.this`, type, action });
 export const NEW_MACHINE = [change("digitalocean_volume"), change("digitalocean_droplet"), change("digitalocean_firewall")];
 
 export const input = (over: Partial<SettingsInput> = {}): SettingsInput => ({
-  domain: DOMAIN, name: "draftmesh", region: "nyc3", zone: "", size: "s-2vcpu-4gb", diskGb: 20, dnsZone: "",
+  domain: DOMAIN, name: "draftmesh", region: "nyc3", zone: "", size: "s-2vcpu-4gb", diskGb: 20, dnsZone: "", dnsHost: null,
   signIn: { kind: "builtin" }, image: { kind: "release" }, ...over,
 });
 
@@ -24,7 +27,7 @@ export function record(over: Partial<DeploymentRecord> = {}): DeploymentRecord {
   return {
     version: 1, id: "one", target: "digitalocean", createdAt: "2026-01-02T03:04:05.000Z", settings: input(), accountLabel: "Acme", accountId: "id-acme",
     releaseCommit: COMMIT, hasResources: true, applied: true, everApplied: true, deployedDns: { domain: DOMAIN, dnsZone: "" }, attemptedDns: null,
-    removing: false, installFailed: false, ready: true, sshCidr: "203.0.113.7/32", server: null, hostKey: "SHA256:old",
+    dnsRecords: [], dnsReplaces: null, dnsProxyAgreed: false, removing: false, installFailed: false, ready: true, sshCidr: "203.0.113.7/32", server: null, hostKey: "SHA256:old",
     outputs: { publicIp: "203.0.113.50", url: `https://${DOMAIN}` }, ...over,
   };
 }
@@ -56,6 +59,9 @@ export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDep
     outputs: { public_ip: "203.0.113.50" } as Record<string, string>,
     fields: {} as FieldErrors,
     prepared: [] as DeploymentRecord[],
+    /** The address records at the DNS provider, by name. */
+    dns: {} as Record<string, AddressRecord[]>,
+    dnsError: null as Error | null,
   };
 
   const store: DeploymentStore = {
@@ -75,7 +81,32 @@ export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDep
       log.push("set client secret");
       secrets.set(id, { ...secrets.get(id), oidcClientSecret: secret || undefined });
     },
+    setDnsCredentials: async (id, credentials) => {
+      const now = secrets.get(id);
+      secrets.set(id, { ...now, dns: { ...now?.dns, [credentials.provider]: credentials } });
+    },
     keyPair: async () => ({ privateKey: PRIVATE_KEY, publicKey: "ssh-ed25519 AAAA test", privateKeyPath: "/key" }),
+  };
+  /** Every provider shows the same records. */
+  const guarded = <T>(value: () => T): Promise<T> => (state.dnsError ? Promise.reject(state.dnsError) : Promise.resolve(value()));
+  const provider: DnsProvider = {
+    zones: () => guarded(() => [ZONE.zone]),
+    find: (_call, _zone, domain) => guarded(() => structuredClone(state.dns[domain] ?? [])),
+    create: (_call, _zone, domain, ip, proxied) => guarded(() => {
+      log.push(`dns create ${domain} ${ip}`);
+      state.dns[domain] = [{ id: "r1", type: "A", value: ip, ...(proxied ? { proxied } : {}) }];
+    }),
+    update: (_call, _zone, domain, r, ip, proxied) => guarded(() => {
+      log.push(`dns update ${domain} ${r.value} -> ${ip}`);
+      state.dns[domain] = [{ id: r.id, type: "A", value: ip, ...(proxied ? { proxied } : {}) }];
+    }),
+    remove: (_call, _zone, domain, r) => guarded(() => {
+      log.push(`dns remove ${domain} ${r.value}`);
+      delete state.dns[domain];
+    }),
+  };
+  const providers: Record<DnsProviderId, DnsProvider> = {
+    cloudflare: provider, godaddy: provider, route53: provider, digitalocean: provider, hetzner: provider, porkbun: provider,
   };
   const terraform: Terraform = {
     ensure: async (onProgress) => onProgress(1),
@@ -123,6 +154,8 @@ export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDep
   const deps: ManagerDeps = {
     store, terraform, finisher, onboarding,
     targets: { digitalocean: adapter("digitalocean"), aws: adapter("aws"), gcp: adapter("gcp"), server: adapter("server") },
+    dns: providers,
+    detectDns: async () => null,
     validateSettings: () => state.fields,
     extraEnv: (s, secret): Record<string, string> => (s.signIn.kind === "oidc" ? { SECRET: secret ?? "none" } : {}),
     awsProfiles: async () => ["default"],

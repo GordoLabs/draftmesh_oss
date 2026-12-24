@@ -1,6 +1,7 @@
 import { lookup, Resolver } from "node:dns/promises";
 import { BlockList, isIPv4 } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
+import { isBehindCloudflare } from "../dns/cloudflare-ranges";
 import { DeployError, type ExecResult, type Finisher, type FinishUpdate, type Site, type Ssh, type SshTarget } from "../shared/internal";
 import {
   bootCommand, certificateCommand, holdsCertificate, readBoot, readSetupLink, RERUN_INSTALL, rerunLogCommand, rerunState, RESTART,
@@ -52,9 +53,20 @@ for (const [net, prefix] of [
   ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 3],
 ] as const) notPublic.addSubnet(net, prefix);
 
-const isPublicIpv4 = (address: string): boolean => isIPv4(address) && !notPublic.check(address);
+export const isPublicIpv4 = (address: string): boolean => isIPv4(address) && !notPublic.check(address);
 
 const later = (promise: Promise<unknown>): Promise<never> => promise.then(() => new Promise<never>(() => undefined));
+
+/** What one health check found, besides its answer. Never shared: the app follows several deployments with one finisher. */
+interface Seen {
+  /** This computer could not look up the name in the last request. */
+  nameUnknown: boolean;
+  /** The site works, but not at the address this computer has for its name. */
+  unseenHere: boolean;
+  /** A cloud server answered at its own address, with a certificate for the name. */
+  directly: boolean;
+}
+const unseen = (): Seen => ({ nameUnknown: false, unseenHere: false, directly: false });
 
 export function createFinisher({
   ssh,
@@ -65,13 +77,8 @@ export function createFinisher({
   // Monotonic, so that a clock change does not end a wait.
   now = () => performance.now(),
 }: FinisherDeps): Finisher {
-  /** This computer could not look up the name in its last request. */
-  let nameUnknown = false;
-  /** In the last health check the site worked, but not at the address this computer has for its name. */
-  let unseenHere = false;
-
-  async function get(url: string, signal?: AbortSignal, address?: string): Promise<Response | null> {
-    nameUnknown = false;
+  async function get(url: string, signal?: AbortSignal, address?: string, seen: Seen = unseen()): Promise<Response | null> {
+    seen.nameUnknown = false;
     const timeout = AbortSignal.timeout(FETCH_TIMEOUT);
     const either = signal ? AbortSignal.any([signal, timeout]) : timeout;
     try {
@@ -80,25 +87,26 @@ export function createFinisher({
     } catch (error) {
       signal?.throwIfAborted();
       const { code } = ((error as Error).cause ?? {}) as { code?: string };
-      nameUnknown = code === "ENOTFOUND" || code === "EAI_AGAIN";
+      seen.nameUnknown = code === "ENOTFOUND" || code === "EAI_AGAIN";
       return null;
     }
   }
 
   /**
    * A cloud server must answer at its own address: this computer may still remember the name's old one,
-   * where another DraftMesh answers. It must answer here too, or the user could not open it yet.
+   * where another DraftMesh answers, or the name leads to a proxy with another server behind it. Its
+   * certificate must fit the name, and it gets one only when the name leads to it. It must answer here too, or the user could not open it yet.
    */
-  async function healthy({ domain, publicIp, exactAddress }: Site, signal?: AbortSignal): Promise<boolean> {
+  async function healthy({ domain, publicIp, exactAddress }: Site, signal?: AbortSignal, seen: Seen = unseen()): Promise<boolean> {
     const works = async (address?: string): Promise<boolean> => {
-      const response = await get(`https://${domain}/v1/health`, signal, address);
+      const response = await get(`https://${domain}/v1/health`, signal, address, seen);
       await response?.body?.cancel().catch(() => undefined);
       return response?.status === 200;
     };
-    unseenHere = false;
     if (exactAddress && !(await works(publicIp))) return false;
+    seen.directly = exactAddress;
     const here = await works();
-    unseenHere = !here && (exactAddress || nameUnknown);
+    seen.unseenHere = !here && (exactAddress || seen.nameUnknown);
     return here;
   }
 
@@ -118,7 +126,7 @@ export function createFinisher({
   async function leadsHere({ domain, publicIp, exactAddress }: Site, exec: (command: string) => Promise<ExecResult>): Promise<boolean> {
     const found: string[] = await resolve4(domain).catch(() => []);
     if (found.includes(publicIp)) return true;
-    return !exactAddress && holdsCertificate((await exec(certificateCommand(domain))).stdout);
+    return (!exactAddress || isBehindCloudflare(found)) && holdsCertificate((await exec(certificateCommand(domain))).stdout);
   }
 
   /** Trusts the first host key when none is known, and refuses any other from then on. */
@@ -173,7 +181,9 @@ export function createFinisher({
         }
       };
 
+      /** Since when the name leads here, or may do so through Cloudflare's proxy (`proxied`). */
       let dnsAt: number | null = null;
+      let proxied = false;
       let installAt = installed ? now() : null;
       let sshLost: { at: number; error: unknown } | null = null;
       /** The server itself said that it is still installing, and contact with it is not lost for good. */
@@ -192,9 +202,15 @@ export function createFinisher({
         for (;;) {
           const found = [...new Set(await resolve4(domain).catch(() => []))].sort();
           const resolved = siteUp || found.includes(publicIp);
-          if (resolved) dnsAt = now();
-          update({ dnsState: resolved ? "resolved" : found.length > 0 ? "wrong" : "waiting", dnsFound: found });
+          const wasProxied = proxied;
+          proxied = !resolved && isBehindCloudflare(found);
+          if (resolved || (proxied && !wasProxied)) dnsAt = now();
+          // One lookup that failed says nothing new; an answer that leads elsewhere does.
+          else if (!proxied && found.length > 0) dnsAt = null;
+          else if (!proxied && wasProxied) proxied = true;
+          update({ dnsState: resolved ? "resolved" : proxied ? "proxied" : found.length > 0 ? "wrong" : "waiting", dnsFound: found });
           if (found.length > 0) named.happened();
+          if (proxied) resolvedHere.happened();
           if (resolved) return resolvedHere.happened();
           await pause(10 * SECOND);
         }
@@ -281,16 +297,23 @@ export function createFinisher({
       const install = followInstall();
       const link = install.then(followLink);
 
-      /** The site answers, and it is this server that does: any other host at the name may answer too. */
-      const answers = async (): Promise<boolean> => {
-        if (dnsAt !== null) {
-          // While the server installs, an answer comes from another host or an older installation.
-          return !installing && (await healthy(here, live));
-        }
-        // Only the user's own server gets here: on a cloud, followSite has waited for the right address.
-        if (installAt === null || !(await healthy(here, live))) return false;
+      /** Since when the server has not let this computer in to look at its certificate. */
+      let lookLost: { at: number; error: unknown } | null = null;
+      const holdsOwnCertificate = async (): Promise<boolean> => {
         const certificate = await attempt(certificateCommand(domain));
+        lookLost = "error" in certificate ? { at: lookLost?.at ?? now(), error: certificate.error } : null;
         return !("error" in certificate) && holdsCertificate(certificate.stdout);
+      };
+      /** The site answers, and it is this server that does: any other host at the name may answer too. */
+      const answers = async (seen: Seen): Promise<boolean> => {
+        if (dnsAt !== null && (exactAddress || !proxied)) {
+          // While the server installs, an answer comes from another host or an older installation.
+          return !installing && (await healthy(here, live, seen));
+        }
+        // On a cloud, the name left Cloudflare's proxy for another host.
+        if (exactAddress) return false;
+        if (installAt === null || !(await healthy(here, live, seen))) return false;
+        return holdsOwnCertificate();
       };
 
       const followSite = async (): Promise<void> => {
@@ -299,21 +322,67 @@ export function createFinisher({
         // The first answer about the installation, unless there is none to wait for.
         if (!installed) await asked.wait;
         let restarted = false;
-        while (!(await answers())) {
+        /** Since when it is sure that the server is the one behind the proxy, which its certificate shows. */
+        let behindAt: number | null = null;
+        let restartedBehind = Number.NEGATIVE_INFINITY;
+        const cannotReach = (error: unknown): DeployError => new DeployError({
+          title: "The server cannot be reached",
+          hint: "The site does not answer, and this computer cannot sign in to the server. Some office networks block remote access: try another network, then try again.",
+          detail: error instanceof DeployError ? error.user.title : String(error),
+        }, { cause: error });
+        for (;;) {
+          const seen = unseen();
+          if (await answers(seen)) break;
           if (dnsAt === null) {
             // No time limit, as in followDns.
+            behindAt = null;
             await pause(30 * SECOND);
             continue;
           }
+          if (proxied && behindAt === null) {
+            const certified = installAt !== null || !exactAddress ? await holdsOwnCertificate() : false;
+            // A cloud server's certificate may be from an earlier life of its disk.
+            if (exactAddress ? seen.directly : certified) behindAt = now();
+            else {
+              // Only a server that can be asked can say that it is still waiting for the name.
+              const lost = installAt === null ? sshLost && { at: sshLost.at + SITE_LIMIT, error: sshLost.error }
+                : lookLost && { at: lookLost.at + SSH_PATIENCE + SITE_LIMIT, error: lookLost.error };
+              if (lost && now() >= Math.max(lost.at, dnsAt + SITE_LIMIT)) {
+                update(installAt === null ? { installState: "failed" } : { siteState: "failed" });
+                throw exactAddress ? cannotReach(lost.error) : new DeployError({
+                  title: "The app cannot tell whether this is your server",
+                  hint: "The address goes through Cloudflare, so the app has to sign in to the server to check. It cannot do that from this computer. Some office networks block remote access: try another network, then try again.",
+                  detail: lost.error instanceof DeployError ? lost.error.user.title : String(lost.error),
+                }, { cause: lost.error });
+              }
+              // The proxy may still lead to another server, until the user changes the record. No time limit, as in followDns.
+              if (installAt !== null) {
+                update({ siteState: "active" });
+                if (now() - restartedBehind >= 30 * MINUTE) {
+                  restartedBehind = now();
+                  await attempt(RESTART_CADDY, 2 * MINUTE);
+                }
+              }
+              await pause(10 * SECOND);
+              continue;
+            }
+          }
+          const since = proxied ? behindAt! : dnsAt;
           if (installAt !== null) {
             update({ siteState: "active" });
             if (!restarted) {
               // Caddy waits longer after each failed certificate request; a restart asks again now.
               restarted = true;
               await attempt(RESTART_CADDY, 2 * MINUTE);
-            } else if (now() - Math.max(dnsAt, installAt) >= SITE_LIMIT) {
+            } else if (now() - Math.max(since, installAt) >= SITE_LIMIT) {
               update({ siteState: "failed" });
-              if (unseenHere) {
+              if (proxied && !seen.nameUnknown) {
+                throw new DeployError({
+                  title: "Cloudflare does not open the new site",
+                  hint: `The server works, but https://${domain} does not. In Cloudflare, open SSL/TLS for the domain and set the encryption mode to Full (strict). Also check that the record for ${domain} has the value ${publicIp}. Then try again.`,
+                });
+              }
+              if (seen.unseenHere) {
                 throw new DeployError({
                   title: "This computer does not see the new web address yet",
                   hint: `The record for ${domain} is right, but your network still remembers what was there before. Wait an hour or use another network, then try again.`,
@@ -324,13 +393,9 @@ export function createFinisher({
                 hint: `The server runs, but https://${domain} does not answer. Check that ports 80 and 443 are open to everyone and that the domain has no other A or AAAA records, then try again.`,
               });
             }
-          } else if (sshLost !== null && now() - Math.max(dnsAt, sshLost.at) >= SITE_LIMIT) {
+          } else if (sshLost !== null && now() - Math.max(since, sshLost.at) >= SITE_LIMIT) {
             update({ installState: "failed" });
-            throw new DeployError({
-              title: "The server cannot be reached",
-              hint: "The site does not answer, and this computer cannot sign in to the server. Some office networks block remote access: try another network, then try again.",
-              detail: sshLost.error instanceof DeployError ? sshLost.error.user.title : String(sshLost.error),
-            }, { cause: sshLost.error });
+            throw cannotReach(sshLost.error);
           }
           await pause(5 * SECOND);
         }

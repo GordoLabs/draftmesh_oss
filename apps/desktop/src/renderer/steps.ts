@@ -1,6 +1,6 @@
 // Which screen a deployment shows, and the small rules the forms share. No React here.
 import type {
-  Choice, DeploymentSettings, DeploymentView, FieldErrors, SettingsInput, TargetId, TargetOptions,
+  Choice, DeploymentSettings, DeploymentView, DnsZone, FieldErrors, SettingsInput, TargetId, TargetOptions,
 } from "../shared/contract";
 
 export type ConfigStep = "where" | "connect" | "address" | "server" | "signin" | "review";
@@ -71,6 +71,9 @@ export function firstIncomplete(view: DeploymentView): ConfigStep {
 
 export type Screen = ConfigStep | "deploy" | "finish" | "failed" | "manage" | "removing";
 
+/** Only its address records are left: nothing can be set up again, only tidied up. */
+export const isDeleted = (view: DeploymentView): boolean => !view.hasResources && view.dnsLeft.length > 0;
+
 /** The snapshot decides; a visit only counts while the app is not changing anything. */
 export function screenFor(view: DeploymentView, visit: Visit | null): Screen {
   switch (view.stage) {
@@ -82,6 +85,7 @@ export function screenFor(view: DeploymentView, visit: Visit | null): Screen {
     case "removing": return "removing";
     case "draft": return visit?.step ?? firstIncomplete(view);
     case "failed":
+      if (isDeleted(view)) return "failed";
       // After a delete that stopped, only deleting goes on: no step may lead to a new plan.
       return view.removalFailed && visit?.step !== "connect" ? "failed" : visit?.step ?? "failed";
     case "ready": return visit?.step ?? "manage";
@@ -94,7 +98,7 @@ export const liveDomain = (view: DeploymentView): string => view.url.replace(/^h
 /** The numbered step the rail marks for a screen. */
 export function railStep(view: DeploymentView, screen: Screen): StepId | null {
   switch (screen) {
-    case "failed": return view.removalFailed ? null : view.finishing ? "finish" : view.hasResources ? "deploy" : "review";
+    case "failed": return view.removalFailed || isDeleted(view) ? null : view.finishing ? "finish" : view.hasResources ? "deploy" : "review";
     case "manage":
     case "removing": return null;
     default: return screen;
@@ -104,7 +108,7 @@ export function railStep(view: DeploymentView, screen: Screen): StepId | null {
 // --- Settings --------------------------------------------------------------
 
 const FIELD_STEP: Record<string, ConfigStep> = {
-  domain: "address", dnsZone: "address",
+  domain: "address", dnsZone: "address", dnsHost: "address",
   region: "server", zone: "server", size: "server", diskGb: "server", name: "server",
   signIn: "signin", issuer: "signin", clientId: "signin", oidcName: "signin", clientSecret: "signin", image: "signin",
 };
@@ -150,6 +154,17 @@ export function matchZone(domain: string, zones: Choice[]): Choice | null {
   }
   return best;
 }
+
+/** Where the record for `domain` can go. More than one when an account has several zones of the same name, as Route 53 allows. */
+export function hostZones(domain: string, zones: DnsZone[]): DnsZone[] {
+  const id = matchZone(domain, zones.map((z) => ({ value: z.id, label: z.name })))?.value;
+  const name = zones.find((z) => z.id === id)?.name;
+  return zones.filter((z) => z.name === name);
+}
+
+/** Cloudflare's own certificates are for a zone and the names directly in front of it. */
+export const hasProxyCertificate = (domain: string, zone: DnsZone): boolean =>
+  domain.split(".").length <= zone.name.split(".").length + 1;
 
 /** Building DraftMesh on the server needs 4 GB. Providers round, so 4 GB can read a little lower. */
 const RELEASE_MEMORY_MB = 4000;
