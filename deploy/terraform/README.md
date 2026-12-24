@@ -72,8 +72,8 @@ The deployment itself sets the bind address, the port, the public origin (`https
 and the trusted-proxy setting; `extra_env` may not override them. With nothing in `extra_env` the
 server uses builtin sign-in (email and password) and keeps documents as files on the data disk.
 
-The image holds DraftMesh without its optional packages, so the `s3://` and `postgres://` stores,
-WorkOS sign-in and PDF export are not available in it as shipped.
+The image includes PDF export. It does not hold the other optional packages, so the `s3://` and
+`postgres://` stores and WorkOS sign-in are not available in it as shipped.
 
 ## Where the data is, and what a change does
 

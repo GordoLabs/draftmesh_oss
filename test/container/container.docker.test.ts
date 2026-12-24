@@ -279,6 +279,13 @@ describe.skipIf(!docker || (!image && !build))("the DraftMesh container (Docker)
     expect(fs.readFileSync(path.join(dataDir, "hello.md"), "utf8")).toContain("Written through the container.");
   });
 
+  it("exports a Markdown document as a PDF (the image holds pdfkit)", async () => {
+    const token = await discover(owner);
+    const pdf = await request(port, "GET", `/v1/workspaces/${ws}/docs/hello.md?export=pdf`, { jar: owner, token });
+    expect(pdf.status, pdf.body.slice(0, 200)).toBe(200);
+    expect(pdf.body.startsWith("%PDF-")).toBe(true);
+  });
+
   it("does not run as root", async () => {
     const { stdout } = await dockerCli(["exec", container, "id", "-u"]);
     expect(stdout.trim()).toMatch(/^\d+$/);

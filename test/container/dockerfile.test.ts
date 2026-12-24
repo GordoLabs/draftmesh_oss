@@ -163,6 +163,18 @@ describe("Dockerfile: the runtime stage", () => {
   });
 });
 
+describe("Dockerfile: PDF export", () => {
+  it("installs pdfkit beside the package, at the version the installed manifest names", () => {
+    const steps = runtime.filter((i) => i.keyword === "RUN").flatMap((r) => r.args.split(/\s*&&\s*/));
+    const tarball = steps.findIndex((c) => /^npm install -g .*draftmesh-\*\.tgz$/.test(c));
+    const version = steps.findIndex((c) => /^PDFKIT_VERSION=.*\/draftmesh\/package\.json'\)\.peerDependencies\.pdfkit/.test(c));
+    const pdfkit = steps.findIndex((c) => /^npm install -g .*"pdfkit@\$PDFKIT_VERSION"$/.test(c));
+    expect(tarball).toBeGreaterThan(-1);
+    expect(version).toBeGreaterThan(tarball);
+    expect(pdfkit).toBeGreaterThan(version);
+  });
+});
+
 describe("Dockerfile: supply chain and secrets", () => {
   it("passes --ignore-scripts to every npm install", () => {
     const runs = all.filter((i) => i.keyword === "RUN");
