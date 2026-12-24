@@ -264,8 +264,9 @@ variable for every later command too. Without it Terraform plans to remove those
 
 The values end up in the Terraform state and in the machine's user data, so keep the state bucket
 private. Use different secrets, and a separate client at your identity provider, for each environment.
-[configuration.md](configuration.md) lists every setting. The stock image does not hold the optional
-packages, so the `s3://` and `postgres://` stores, WorkOS sign-in and PDF export are not available in it.
+[configuration.md](configuration.md) lists every setting. The stock image includes PDF
+export but not the other optional packages, so the `s3://` and `postgres://` stores and WorkOS sign-in are
+not available in it.
 
 ### Promote a release
 
