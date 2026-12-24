@@ -52,7 +52,7 @@ function Plan({ api, runner, view, review }: { api: DeployerApi; runner: Runner;
     </section>
   );
   const { dnsHost, onlyCloudflare } = view.settings;
-  const limits = cloud && dnsHost?.proxied && onlyCloudflare && view.webLimit !== "unavailable";
+  const limits = view.canLimitWeb && dnsHost?.proxied && onlyCloudflare;
   const closed = isClosed(view);
   const moves = closed && liveDomain(view) !== view.settings.domain;
   const pricing = view.target === "aws" ? "aws-pricing" as const : view.target === "gcp" ? "gcp-pricing" as const : null;
@@ -121,7 +121,7 @@ function Summary({ view, options, onEdit, disabled }: {
       <dl className="summary">
         {row("Where", "where", TARGETS[target].name, !view.hasResources)}
         {row(target === "server" ? "Server" : "Account", "connect", view.credentials === "missing" ? "Not connected" : view.accountLabel ?? "Connected")}
-        {row("Address", "address", <>{s.domain}<br /><span className="muted">{s.dnsHost ? `The app writes the address record at ${DNS_NAMES[s.dnsHost.provider]}${s.dnsHost.provider !== "cloudflare" ? "" : s.dnsHost.proxied ? `, with the proxy on${target !== "server" && s.onlyCloudflare && view.webLimit !== "unavailable" ? ", and only Cloudflare can connect" : ""}` : ", with the proxy off"}` : s.dnsZone ? "The app creates the address record" : "You add the address record"}</span></>)}
+        {row("Address", "address", <>{s.domain}<br /><span className="muted">{s.dnsHost ? `The app writes the address record at ${DNS_NAMES[s.dnsHost.provider]}${s.dnsHost.provider !== "cloudflare" ? "" : s.dnsHost.proxied ? `, with the proxy on${view.canLimitWeb && s.onlyCloudflare ? ", and only Cloudflare can connect" : ""}` : ", with the proxy off"}` : s.dnsZone ? "The app creates the address record" : "You add the address record"}</span></>)}
         {target !== "server" && row("Server", "server", (
           <>
             {size ? sizeText(size) : s.size}, {s.diskGb} GB disk<br />

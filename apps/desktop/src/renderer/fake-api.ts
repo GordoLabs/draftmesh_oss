@@ -139,7 +139,7 @@ export function fakeView(change: Partial<DeploymentView> = {}): DeploymentView {
     settings: BLANK, hasClientSecret: false, credentials: "missing", accountLabel: null, hasResources: false,
     dnsConnected: [], ownsDnsRecord: false, dnsLeft: [],
     url: "", progress: [], review: null, finishing: null, error: null, problem: null, removalFailed: false,
-    canAbandon: false, canDiscard: false, diskFixed: false, sshOpen: false, webLimit: null,
+    canAbandon: false, canDiscard: false, diskFixed: false, sshOpen: false, webLimit: null, canLimitWeb: change.target !== "server",
     releaseCommit: COMMIT, upgradeAvailable: false, ...change,
   };
 }

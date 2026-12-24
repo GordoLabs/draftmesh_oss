@@ -347,13 +347,13 @@ export function DnsChoice({ api, runner, view, info, domain, choice, limit }: Ba
                 label="Use Cloudflare's proxy" checked={choice.proxied} onChange={choice.setProxy}
                 hint="Visitors connect to Cloudflare, which filters attacks, and not directly to your server. In Cloudflare, open SSL/TLS for the domain and set the encryption mode to Full (strict): with another mode the site may not open."
               />
-              {choice.proxied && view.target !== "server" && view.webLimit !== "unavailable" && (
+              {choice.proxied && view.canLimitWeb && (
                 <Checkbox
                   label="Only let Cloudflare connect to the server" checked={limit.on} onChange={limit.onChange}
                   hint="Otherwise, anyone who knows the server's own address can go around Cloudflare. The app closes the firewall once the site opens through Cloudflare. If you later turn the proxy off in Cloudflare itself, the site stops working until you open the firewall here."
                 />
               )}
-              {choice.proxied && view.webLimit === "unavailable" && (
+              {choice.proxied && view.target !== "server" && !view.canLimitWeb && (
                 <p className="hint">Anyone who knows the server's own address can still go around Cloudflare. After an update of the server, you can let only Cloudflare connect.</p>
               )}
               {choice.proxied && view.target === "server" && (

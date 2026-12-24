@@ -268,6 +268,8 @@ export interface DeploymentView {
   sshOpen: boolean;
   /** Null when the site does not go through Cloudflare's proxy, or its firewall is not the app's. */
   webLimit: WebLimitState | null;
+  /** The next deployment can limit the site to Cloudflare. False until an update for a server from an older version of the app. */
+  canLimitWeb: boolean;
   /** The commit the server runs or will run, for `image.kind === "release"`. */
   releaseCommit: string;
   /** This app carries a newer release than the deployment runs. */

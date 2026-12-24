@@ -132,6 +132,7 @@ export function toView(rt: Runtime, appCommit: string): DeploymentView {
     diskFixed: record.target !== "server" && record.everApplied,
     sshOpen: record.target !== "server" && record.hasResources && record.sshCidr !== "",
     webLimit: webLimitState(rt),
+    canLimitWeb: record.target !== "server" && (rt.limitable || pending?.releaseCommit !== undefined),
     releaseCommit: record.releaseCommit,
     upgradeAvailable: canUpgrade(record, appCommit),
   });

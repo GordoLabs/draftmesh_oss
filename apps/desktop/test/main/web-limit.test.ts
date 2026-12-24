@@ -322,6 +322,44 @@ describe("a limited server at rest", () => {
     }
   });
 
+  it.each(["an edit", "a new connection", "a failed plan"])("uses the server's own configuration again once an update was left by %s", async (how) => {
+    const s = world([live({ settings: wanted({ onlyCloudflare: false }) })], { releaseCommit: NEWER });
+    // Only the newer release knows the limit.
+    s.state.limitable = false;
+    s.deps.store.refreshTemplates = async () => { s.state.limitable = true; };
+    s.deps.store.settleTemplates = async (id) => { s.state.limitable = s.saved.get(id)!.releaseCommit === NEWER; };
+    await s.rest();
+    const plan = s.deps.terraform.plan;
+    if (how === "a failed plan") s.deps.terraform.plan = async () => { throw new DeployError({ title: "Refused.", hint: "" }); };
+    await s.manager.upgrade("one");
+    expect(await s.rest()).toMatchObject({ stage: how === "a failed plan" ? "failed" : "review" });
+    s.deps.terraform.plan = plan;
+    if (how === "an edit") await s.manager.saveSettings("one", wanted({ onlyCloudflare: false, size: "s-4vcpu-8gb" }));
+    if (how !== "an edit") await s.manager.connect("one", { target: "digitalocean", token: "t" }, false);
+    expect(await s.rest()).toMatchObject({ stage: "ready", webLimit: "unavailable", canLimitWeb: true });
+    expect(problem(await s.manager.setWebLimit("one", true))).toContain("needs an update");
+    expect(s.now().webLimit).toEqual([]);
+    // The update itself is still wanted, and gets the newer configuration again.
+    await s.manager.plan("one");
+    await s.rest();
+    expect(s.state.limitable).toBe(true);
+    await s.manager.apply("one");
+    expect(await s.rest()).toMatchObject({ webLimit: "off", releaseCommit: NEWER });
+  });
+
+  it("tells the window that it waits again after a new connection", async () => {
+    const s = world([live()]);
+    s.deps.terraform.plan = async () => { throw new DeployError({ title: "Expired.", hint: "" }); };
+    expect((await s.rest()).webLimit).toBe("stuck");
+    s.deps.finisher.settledBehindProxy = (_domain, signal) => new Promise((_done, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+    const seen: unknown[] = [];
+    const { onChange } = s.deps;
+    s.deps.onChange = (view) => { seen.push(view.webLimit); onChange(view); };
+    await s.manager.connect("one", { target: "digitalocean", token: "t" }, false);
+    expect(seen.at(-1)).toBe("waiting");
+    await s.manager.shutdown();
+  });
+
   it("can be opened after an update was planned and left", async () => {
     const s = world([limited()], { releaseCommit: NEWER });
     const settled = vi.fn(async () => { s.state.plan = FIREWALL; });

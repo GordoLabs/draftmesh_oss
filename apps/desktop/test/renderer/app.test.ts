@@ -1120,9 +1120,12 @@ describe("letting only Cloudflare connect", () => {
 
   it("promises nothing in the review that will not happen, and says when the firewall opens first", async () => {
     const review = preview("review-dns");
-    await openView({ ...review, webLimit: "unavailable" });
+    await openView({ ...review, canLimitWeb: false });
     await heading("Check the plan");
     expect(wording()).not.toMatch(/only Cloudflare can connect/i);
+    await user.click(button("Edit address"));
+    await screen.findByText(/After an update of the server/);
+    expect(screen.queryByRole("checkbox", { name: LIMIT })).toBeNull();
     cleanup();
     await openView({ ...review, webLimit: "on" });
     await heading("Check the plan");

@@ -6,8 +6,8 @@
 //   server meanwhile stops the follow, and settle() starts it again.
 // - A deployment with resources keeps its edits (settings, client secret, release) in rt.pending, and
 //   the record keeps describing what the server runs. apply() writes them just before Terraform
-//   starts. The one thing a discarded upgrade cannot take back is the refreshed templates; if those
-//   would change the server, setSsh() sees more than a firewall change in its plan and refuses.
+//   starts. The templates in the folder are the server's own as well, except from the planning of an
+//   upgrade until its apply: restTemplates() sees to that before anything else uses them.
 // - What is saved is never more optimistic than the cloud: hasResources before an apply, SSH "open"
 //   before opening and until after closing, not applied while anything is being changed, "removing"
 //   from just before a delete changes anything until all of it is gone. A delete that fails earlier
@@ -172,6 +172,12 @@ export function createManager(deps: ManagerDeps): Manager {
     rt.hasClientSecret = Boolean(oidcClientSecret);
     rt.dnsConnected = Object.keys(dns ?? {}) as DnsProviderId[];
     rt.limitable = await store.canLimitWeb(id);
+  }
+
+  /** Undoes the refresh of an upgrade that was not carried out, so that the folder holds what the server runs. */
+  async function restTemplates(rt: Entry): Promise<void> {
+    if (rt.record.hasResources) await store.settleTemplates(rt.record.id);
+    rt.limitable = await store.canLimitWeb(rt.record.id);
   }
 
   function entryFor(record: DeploymentRecord): Entry {
@@ -363,6 +369,7 @@ export function createManager(deps: ManagerDeps): Manager {
     entry.job = job(entry, abort.signal)
       .catch(async (error: unknown) => {
         const user = await toUserError(entry, error);
+        if (entry.stage === "planning") await restTemplates(entry).catch(() => undefined);
         entry.planned = null;
         entry.review = null;
         entry.progress = entry.progress.map((s) => (s.state === "active" ? { ...s, state: "failed" } : s));
@@ -495,10 +502,15 @@ export function createManager(deps: ManagerDeps): Manager {
 
   // --- The limit to Cloudflare's addresses --------------------------------------
 
+  const needsUpdate = (): DeployError => refuse("This server needs an update before it can be limited.", "Install the update first, then try again.");
+
   /** Plans and makes a change of the firewall, and of nothing else. */
   async function changeFirewall(
     rt: Entry, patch: Partial<Pick<DeploymentRecord, "sshCidr" | "webLimit" | "webSelf" | "webCheck">>, signal: AbortSignal, before: () => Promise<void> | void = () => undefined,
   ): Promise<void> {
+    await restTemplates(rt);
+    // Terraform would only warn, and the record would then claim a limit that is not there.
+    if (patch.webLimit && patch.webLimit.length > 0 && !rt.limitable) throw needsUpdate();
     const tfRun = await buildRun(rt, { ...rt.record, ...patch }, await clientSecretOf(rt), false, signal);
     const changes = await terraform.plan(tfRun, () => undefined);
     if (!changes.every(isFirewallOnly)) {
@@ -869,7 +881,7 @@ export function createManager(deps: ManagerDeps): Manager {
     }
   }
 
-  async function planJob(rt: Entry, signal: AbortSignal, before?: () => Promise<void>): Promise<void> {
+  async function planJob(rt: Entry, signal: AbortSignal): Promise<void> {
     await stopFollow(rt);
     const steps: [string, string][] = [
       ["tools", "Getting the deployment tool ready"],
@@ -878,7 +890,11 @@ export function createManager(deps: ManagerDeps): Manager {
     ];
     Object.assign(rt, { stage: "planning", error: null, review: null, planned: null, finishing: null });
     setSteps(rt, steps, "tools");
-    await before?.();
+    await restTemplates(rt);
+    if (rt.pending?.releaseCommit !== undefined) {
+      await store.refreshTemplates(rt.record.id);
+      rt.limitable = await store.canLimitWeb(rt.record.id);
+    }
     await ensureTools((note) => setSteps(rt, steps, "tools", note));
 
     setSteps(rt, steps, "check");
@@ -967,6 +983,7 @@ export function createManager(deps: ManagerDeps): Manager {
   async function afterEdit(rt: Entry): Promise<void> {
     if (rt.stage === "review") {
       await terraform.discard(store.folder(rt.record.id));
+      await restTemplates(rt);
       settle(rt);
     } else if (rt.stage === "failed" && isSound(rt)) settle(rt);
     else emit(rt);
@@ -1168,7 +1185,10 @@ export function createManager(deps: ManagerDeps): Manager {
         await refreshSecretKinds(rt);
         await afterEdit(rt);
         // It may have stopped for want of these details.
-        if (rt.stage === "ready" && !limitHolds(rt)) watchWeb(rt);
+        if (rt.stage === "ready" && !limitHolds(rt)) {
+          watchWeb(rt);
+          emit(rt);
+        }
       }
       return outcome;
     }),
@@ -1255,8 +1275,7 @@ export function createManager(deps: ManagerDeps): Manager {
       // Whatever was said about the client secret went with the edits.
       rt.pending = null;
       rt.secretAsked = false;
-      if (rt.record.hasResources) await store.settleTemplates(id);
-      rt.limitable = await store.canLimitWeb(id);
+      await restTemplates(rt);
       // Settling a deployment that is still finishing would follow it a second time.
       if (rt.stage === "ready" || rt.stage === "finishing") emit(rt);
       else settle(rt);
@@ -1355,8 +1374,8 @@ export function createManager(deps: ManagerDeps): Manager {
         if (!isBehindProxy(rt.record.settings)) {
           throw refuse("The site does not go through Cloudflare's proxy.", "Let the app write the address record at Cloudflare, with the proxy on. Then try again.");
         }
-        rt.limitable = await store.canLimitWeb(id);
-        if (!rt.limitable) throw refuse("This server needs an update before it can be limited.", "Install the update first, then try again.");
+        await restTemplates(rt);
+        if (!rt.limitable) throw needsUpdate();
         await needCredentials(rt);
         await needClientSecret(rt, rt.record.settings);
         await wishLimit(rt, true);
@@ -1371,7 +1390,11 @@ export function createManager(deps: ManagerDeps): Manager {
       emit(rt);
       if (isLimited(rt.record)) {
         await atFirewall(rt, "Letting everyone connect", async (signal, changing) => {
-          await changeFirewall(rt, EVERYONE, signal, changing);
+          await changeFirewall(rt, EVERYONE, signal, async () => {
+            changing();
+            // Until it is done, nobody knows what the firewall does.
+            await save(rt, { webCheck: true });
+          });
           await save(rt, EVERYONE);
         });
       }
@@ -1384,11 +1407,10 @@ export function createManager(deps: ManagerDeps): Manager {
       notRemoving(rt);
       if (!canUpgrade(rt.record, deps.releaseCommit)) throw refuse("There is no newer release to install.", "This deployment already runs the release this app carries.");
       await checkPlan(rt);
-    }, (rt, signal) => planJob(rt, signal, async () => {
-      await store.refreshTemplates(id);
-      rt.limitable = await store.canLimitWeb(id);
+    }, (rt, signal) => {
       rt.pending = { ...rt.pending, releaseCommit: deps.releaseCommit };
-    })),
+      return planJob(rt, signal);
+    }),
 
     destroy: (id, confirmDomain) => start(id, async (rt) => {
       if (!rt.record.hasResources) throw refuse("There is nothing to delete.", "Remove the deployment from the list instead.");
