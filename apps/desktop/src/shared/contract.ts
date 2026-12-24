@@ -213,9 +213,11 @@ export type WebLimitState =
   | "connect"
   /** The firewall is being changed right now. */
   | "changing"
-  /** The last try failed; `problem` says why. */
+  /** The last try failed, and everyone can connect; `problem` says why. */
   | "stuck"
   | "on"
+  /** On, but the app has not seen the site open since. It may be closed to everyone. */
+  | "unsure"
   /** On, and Cloudflare has added addresses since. */
   | "outdated"
   /** On, but the name does not lead to Cloudflare: the site is closed to everyone. */

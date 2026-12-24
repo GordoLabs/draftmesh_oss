@@ -27,7 +27,7 @@ export function record(over: Partial<DeploymentRecord> = {}): DeploymentRecord {
   return {
     version: 1, id: "one", target: "digitalocean", createdAt: "2026-01-02T03:04:05.000Z", settings: input(), accountLabel: "Acme", accountId: "id-acme",
     releaseCommit: COMMIT, hasResources: true, applied: true, everApplied: true, deployedDns: { domain: DOMAIN, dnsZone: "" }, attemptedDns: null,
-    dnsRecords: [], dnsReplaces: null, dnsProxyAgreed: false, removing: false, installFailed: false, ready: true, sshCidr: "203.0.113.7/32", webLimit: [], webSelf: "", server: null, hostKey: "SHA256:old",
+    dnsRecords: [], dnsReplaces: null, dnsProxyAgreed: false, removing: false, installFailed: false, ready: true, sshCidr: "203.0.113.7/32", webLimit: [], webSelf: "", webCheck: false, server: null, hostKey: "SHA256:old",
     outputs: { publicIp: "203.0.113.50", url: `https://${DOMAIN}` }, ...over,
   };
 }
@@ -78,6 +78,7 @@ export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDep
     },
     remove: async (id) => void (log.push("remove folder"), saved.delete(id)),
     refreshTemplates: async () => void log.push("refresh templates"),
+    settleTemplates: async () => undefined,
     canLimitWeb: async () => state.limitable,
     folder: (id) => `/deployments/${id}`,
     secrets: async (id) => ({ ...secrets.get(id) }),

@@ -119,7 +119,8 @@ it("gcp: refuses everyone else at the web ports while the site is limited", () =
   expect(deny).toMatch(/priority\s*= 1000/);
   expect(deny).toMatch(/protocol = "tcp"\s*ports\s*= \["80", "443"\]/);
   expect(deny).toMatch(/protocol = "udp"\s*ports\s*= \["443"\]/);
-  expect(main).toContain("priority = local.web_open ? 1000 : 900");
+  // The same with and without the limit: Google changes the two rules in no fixed order, and a deny wins a tie.
+  expect(main.slice(main.indexOf('"web" {'), main.indexOf('"deny_web" {'))).toMatch(/^  priority = 900$/m);
 });
 
 it("aws: keeps the text whose change would replace the firewall of a running server", () => {

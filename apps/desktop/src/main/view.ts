@@ -66,7 +66,7 @@ function webLimitState({ record, limitable, web, credentials }: Runtime): WebLim
   if (record.target === "server" || !record.hasResources) return null;
   if (web === "changing") return web;
   const wanted = wantsLimit(record, record.settings);
-  if (isLimited(record)) return wanted ? web ?? "on" : "opening";
+  if (isLimited(record)) return !wanted ? "opening" : record.webCheck ? "unsure" : web ?? "on";
   if (!isBehindProxy(record.settings)) return null;
   if (!limitable) return "unavailable";
   if (!wanted) return "off";

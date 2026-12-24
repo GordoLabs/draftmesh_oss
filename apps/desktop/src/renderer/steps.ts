@@ -95,6 +95,9 @@ export function screenFor(view: DeploymentView, visit: Visit | null): Screen {
 /** The address that is deployed. `settings` can already hold one that is not. */
 export const liveDomain = (view: DeploymentView): string => view.url.replace(/^https:\/\//, "") || view.settings.domain;
 
+/** The firewall may keep everyone but Cloudflare out. */
+export const isClosed = ({ webLimit }: DeploymentView): boolean => webLimit !== null && ["on", "unsure", "outdated", "bypassed", "opening"].includes(webLimit);
+
 /** The numbered step the rail marks for a screen. */
 export function railStep(view: DeploymentView, screen: Screen): StepId | null {
   switch (screen) {

@@ -100,6 +100,8 @@ const refuse = (title: string, hint: string): DeployError => new DeployError({ t
 
 const ALLOW = "Allow this computer";
 const OPEN = "Open to everyone";
+/** How long until the app looks again whether a limited site still goes through Cloudflare. */
+const LOOK_AGAIN = 10 * 60_000;
 const interrupted = ({ target }: DeploymentRecord): UserError => ({
   title: "The last change did not finish.",
   hint: `Some of it may already ${target === "server" ? "be on your server" : "exist in your account"}. Review and deploy again to complete it, or delete the deployment.`,
@@ -478,7 +480,7 @@ export function createManager(deps: ManagerDeps): Manager {
         rt.error = user;
       }
       rt.follow = null;
-      if (rt.stage === "ready") watchWeb(rt, true);
+      if (rt.stage === "ready") watchWeb(rt);
       emit(rt);
     })();
     emit(rt);
@@ -495,7 +497,7 @@ export function createManager(deps: ManagerDeps): Manager {
 
   /** Plans and makes a change of the firewall, and of nothing else. */
   async function changeFirewall(
-    rt: Entry, patch: Partial<Pick<DeploymentRecord, "sshCidr" | "webLimit" | "webSelf">>, signal: AbortSignal, before: () => Promise<void> | void = () => undefined,
+    rt: Entry, patch: Partial<Pick<DeploymentRecord, "sshCidr" | "webLimit" | "webSelf" | "webCheck">>, signal: AbortSignal, before: () => Promise<void> | void = () => undefined,
   ): Promise<void> {
     const tfRun = await buildRun(rt, { ...rt.record, ...patch }, await clientSecretOf(rt), false, signal);
     const changes = await terraform.plan(tfRun, () => undefined);
@@ -517,26 +519,31 @@ export function createManager(deps: ManagerDeps): Manager {
     if (rt.record.settings.onlyCloudflare !== onlyCloudflare) await save(rt, { settings: { ...rt.record.settings, onlyCloudflare } });
   }
 
-  const EVERYONE = { webLimit: [], webSelf: "" };
+  const EVERYONE = { webLimit: [], webSelf: "", webCheck: false };
 
   /** Closes the firewall to everyone but Cloudflare, looks whether the site still opens, and opens it again if not. */
   async function limitWeb(rt: Entry, signal: AbortSignal): Promise<void> {
-    const { domain } = rt.record.settings;
+    const { settings: { domain }, webLimit: ranges, webSelf, webCheck } = rt.record;
     await needClientSecret(rt, rt.record.settings);
     await ensureTools(() => undefined);
-    const webLimit = await deps.cloudflareRanges() ?? (isLimited(rt.record) ? rt.record.webLimit : [...CLOUDFLARE_IPV4].sort());
+    const webLimit = await deps.cloudflareRanges() ?? (ranges.length > 0 ? ranges : [...CLOUDFLARE_IPV4].sort());
     const limited = { webLimit, webSelf: "" };
     let started = false;
     try {
-      await changeFirewall(rt, limited, signal, () => { started = true; });
+      // Saved first: whatever happens from here on, the next start of the app checks the site, and opens it if need be.
+      await changeFirewall(rt, limited, signal, async () => {
+        await save(rt, { ...limited, webCheck: true });
+        started = true;
+      });
     } catch (error) {
       // Half of a change could keep Cloudflare out as well.
-      if (started && !signal.aborted && !isLimited(rt.record)) await changeFirewall(rt, EVERYONE, signal).catch(() => undefined);
+      if (started && !signal.aborted) {
+        const before = ranges.length > 0 ? { webLimit: ranges, webSelf, webCheck } : EVERYONE;
+        await changeFirewall(rt, before, signal).then(() => save(rt, before)).catch(() => undefined);
+      }
       throw error;
     }
-    // Saved only now: after a crash before this, the app does it all again.
-    if (await finisher.opensThroughProxy(domain, signal)) return save(rt, limited);
-    await save(rt, limited);
+    if (await finisher.opensThroughProxy(domain, signal)) return save(rt, { webCheck: false });
     await changeFirewall(rt, EVERYONE, signal);
     await save(rt, EVERYONE);
     await wishLimit(rt, false);
@@ -546,6 +553,9 @@ export function createManager(deps: ManagerDeps): Manager {
     );
   }
 
+  /** The limit is on, and the site has opened with it. */
+  const limitHolds = ({ record }: Entry): boolean => isLimited(record) && !record.webCheck;
+
   /** limitWeb() as an operation of its own. Never rejects. The caller has made sure that nothing else runs. */
   function startLimit(rt: Entry): Promise<void> {
     const abort = new AbortController();
@@ -553,36 +563,44 @@ export function createManager(deps: ManagerDeps): Manager {
     emit(rt);
     rt.job = limitWeb(rt, abort.signal)
       .then(() => { rt.web = null; }, async (error: unknown) => {
-        rt.web = "stuck";
-        if (!abort.signal.aborted) rt.problem = await toUserError(rt, error);
+        const problem = abort.signal.aborted ? null : await toUserError(rt, error);
+        Object.assign(rt, { problem, web: isLimited(rt.record) ? null : "stuck" });
       })
       .finally(() => {
         Object.assign(rt, { busy: false, abort: null, job: null });
+        if (limitHolds(rt)) watchWeb(rt);
         emit(rt);
       });
     return rt.job;
   }
 
-  /** `deployed`: a limit that is on must be checked again, and this computer's own address goes from it. */
-  function watchWeb(rt: Entry, deployed = false): void {
+  /** Brings the limit on, or checks it after a deployment. One that holds is only looked at, now and then; `update` renews its list. */
+  function watchWeb(rt: Entry, update = false): void {
     rt.watch?.abort.abort();
     rt.watch = null;
-    rt.web = null;
-    const limited = isLimited(rt.record);
-    if (closing || !wantsLimit(rt.record, rt.record.settings) || !(limited || rt.limitable)) return;
+    const wanted = !closing && wantsLimit(rt.record, rt.record.settings) && (isLimited(rt.record) || rt.limitable);
+    // What the last look found stands until the next one.
+    if (!wanted || !limitHolds(rt)) rt.web = null;
+    if (!wanted) return;
     const { domain } = rt.record.settings;
     const abort = new AbortController();
     const { signal } = abort;
+    const look = async (): Promise<void> => {
+      const [lead, ranges] = await Promise.all([finisher.proxyLead(domain), deps.cloudflareRanges()]);
+      if (signal.aborted) return;
+      const { web } = rt;
+      if (lead === "elsewhere") rt.web = "bypassed";
+      else if (lead === "proxy" || web !== "bypassed") rt.web = ranges?.some((range) => !rt.record.webLimit.includes(range)) ? "outdated" : null;
+      if (rt.web !== web) emit(rt);
+      const timer = setTimeout(() => void look().catch(() => undefined), LOOK_AGAIN);
+      timer.unref();
+      signal.addEventListener("abort", () => clearTimeout(timer), { once: true });
+    };
     const done = (async () => {
-      if (limited && !deployed && rt.record.webSelf === "") {
-        const [lead, ranges] = await Promise.all([finisher.proxyLead(domain), deps.cloudflareRanges()]);
-        if (signal.aborted || rt.web !== null) return;
-        rt.web = lead === "elsewhere" ? "bypassed" : ranges?.some((range) => !rt.record.webLimit.includes(range)) ? "outdated" : null;
-        return emit(rt);
-      }
-      if (!limited) await finisher.settledBehindProxy(domain, signal);
+      if (limitHolds(rt) && !update) return look();
+      if (!isLimited(rt.record)) await finisher.settledBehindProxy(domain, signal);
       // A request of the user goes first. If it leaves the deployment at rest elsewhere, settle() starts another watch.
-      while (rt.busy && !signal.aborted) await (rt.job ?? new Promise((later) => setTimeout(later, 100)));
+      while (rt.busy && !signal.aborted) await Promise.all([rt.job, new Promise((later) => setTimeout(later, 20))]);
       if (signal.aborted || rt.stage !== "ready" || rt.credentials === "missing") return;
       await startLimit(rt);
     })().catch(() => undefined);
@@ -931,11 +949,12 @@ export function createManager(deps: ManagerDeps): Manager {
     rt.givenUp = false;
     emit(rt);
     await commitPending(rt, {
-      settings, releaseCommit, sshCidr, webLimit, webSelf, hasResources: true, applied: false, ready: false, ...attempting(rt.record, settings),
+      settings, releaseCommit, sshCidr, webLimit, webSelf, webCheck: webLimit.length > 0, hasResources: true, applied: false, ready: false, ...attempting(rt.record, settings),
       dnsReplaces: dns?.replaces ?? null,
       dnsProxyAgreed: dns?.proxyOnly ?? false,
       ...(newMachine ? { hostKey: null, installFailed: false } : {}),
     });
+    await store.settleTemplates(rt.record.id).catch(() => undefined);
     const tfRun = { ...planRun, signal };
     await withResourceSteps(rt, changes, (onEvent) => terraform.apply(tfRun, onEvent));
     await save(rt, { outputs: await readOutputs(rt, tfRun), ...deployed(rt.record) });
@@ -1054,6 +1073,8 @@ export function createManager(deps: ManagerDeps): Manager {
           await store.save(record);
           rt.record = record;
         }
+        // An update that was planned, but not carried out.
+        else if (record.hasResources) await store.settleTemplates(record.id);
         await refreshSecretKinds(rt);
       } catch {
         // Still list it: the user must be able to see, and remove, what exists.
@@ -1114,6 +1135,7 @@ export function createManager(deps: ManagerDeps): Manager {
           sshCidr: "",
           webLimit: [],
           webSelf: "",
+          webCheck: false,
           server: null,
           hostKey: null,
           outputs: null,
@@ -1146,7 +1168,7 @@ export function createManager(deps: ManagerDeps): Manager {
         await refreshSecretKinds(rt);
         await afterEdit(rt);
         // It may have stopped for want of these details.
-        if (rt.stage === "ready" && !isLimited(rt.record)) watchWeb(rt);
+        if (rt.stage === "ready" && !limitHolds(rt)) watchWeb(rt);
       }
       return outcome;
     }),
@@ -1233,6 +1255,8 @@ export function createManager(deps: ManagerDeps): Manager {
       // Whatever was said about the client secret went with the edits.
       rt.pending = null;
       rt.secretAsked = false;
+      if (rt.record.hasResources) await store.settleTemplates(id);
+      rt.limitable = await store.canLimitWeb(id);
       // Settling a deployment that is still finishing would follow it a second time.
       if (rt.stage === "ready" || rt.stage === "finishing") emit(rt);
       else settle(rt);
@@ -1323,6 +1347,10 @@ export function createManager(deps: ManagerDeps): Manager {
     setWebLimit: (id, on) => run(id, async (rt) => {
       firewallAtRest(rt);
       if (on) {
+        if (rt.web === "bypassed") {
+          watchWeb(rt);
+          return null;
+        }
         if (rt.stage !== "ready") throw refuse("The site has to be up first.", "Finish the deployment, then turn the limit on.");
         if (!isBehindProxy(rt.record.settings)) {
           throw refuse("The site does not go through Cloudflare's proxy.", "Let the app write the address record at Cloudflare, with the proxy on. Then try again.");
@@ -1338,12 +1366,11 @@ export function createManager(deps: ManagerDeps): Manager {
         return null;
       }
       rt.watch?.abort.abort();
-      // Nothing was limited yet, as far as the app knows. It can only make sure while it is connected.
-      if (!isLimited(rt.record) && rt.credentials === "missing") await wishLimit(rt, false);
-      else {
+      // First, so that no later start of the app closes the firewall after all.
+      await wishLimit(rt, false);
+      emit(rt);
+      if (isLimited(rt.record)) {
         await atFirewall(rt, "Letting everyone connect", async (signal, changing) => {
-          await wishLimit(rt, false);
-          if (!isLimited(rt.record) && !rt.limitable) return;
           await changeFirewall(rt, EVERYONE, signal, changing);
           await save(rt, EVERYONE);
         });
@@ -1452,7 +1479,10 @@ export function createManager(deps: ManagerDeps): Manager {
     async idle(id) {
       await loaded;
       for (let rt = entries.get(id); rt && (rt.job || rt.follow); rt = entries.get(id)) await (rt.job ?? rt.follow?.done);
-      await entries.get(id)?.watch?.done;
+      for (let watch = entries.get(id)?.watch, last; watch && watch !== last; watch = entries.get(id)?.watch) {
+        last = watch;
+        await watch.done;
+      }
     },
   };
 

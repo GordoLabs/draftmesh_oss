@@ -1088,7 +1088,7 @@ describe("letting only Cloudflare connect", () => {
   });
 
   it.each([
-    ["off", "Only let Cloudflare connect", true], ["outdated", "Update the list", true], ["bypassed", "Check again", true], ["stuck", "Try again", true],
+    ["off", "Only let Cloudflare connect", true], ["outdated", "Update the list", true], ["bypassed", "Check again", true], ["stuck", "Try again", true], ["unsure", "Check now", true], ["unsure", "Open to everyone", false],
     ["on", "Open to everyone", false], ["opening", "Open to everyone", false], ["waiting", "Keep it open to everyone", false],
   ] as const)("offers what fits: %s", async (state, action, on) => {
     const api = await openView(preview(`limit-${state}`));
@@ -1110,6 +1110,26 @@ describe("letting only Cloudflare connect", () => {
     await openView(preview("ready"));
     await heading("Your server is ready");
     expect(screen.queryByRole("heading", { name: "Who can connect" })).toBeNull();
+  });
+
+  it("says first of all when nobody can open the site", async () => {
+    await openView(preview("limit-bypassed"));
+    await heading("Nobody can open your site");
+    expect(screen.getAllByRole("heading", { level: 2 })[0]!.textContent).toBe("Who can connect");
+  });
+
+  it("promises nothing in the review that will not happen, and says when the firewall opens first", async () => {
+    const review = preview("review-dns");
+    await openView({ ...review, webLimit: "unavailable" });
+    await heading("Check the plan");
+    expect(wording()).not.toMatch(/only Cloudflare can connect/i);
+    cleanup();
+    await openView({ ...review, webLimit: "on" });
+    await heading("Check the plan");
+    expect(screen.queryByRole("heading", { name: "Only Cloudflare can connect" })).toBeNull();
+    cleanup();
+    await openView({ ...review, webLimit: "on", url: "https://old.example.com" });
+    await screen.findByText(/first opens the firewall to everyone/);
   });
 
   it("offers to open the server when the site does not come up", async () => {

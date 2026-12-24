@@ -119,9 +119,9 @@ server unless you turn it off.
 - **Your own computer.** While remote access is on, and while the app checks a deployment, the server also lets
   your computer's address in.
 - **Opening.** Before you turn the proxy off in Cloudflare itself, choose **Open to everyone** on the server's
-  page. Otherwise nobody can open the site. A change you deploy in the app does this in the right order.
-- **New addresses.** Cloudflare seldom adds addresses. The app compares the list when it starts and when you
-  deploy, and offers to update it. Visitors who come through an address that is missing cannot open the site.
+  page. Otherwise nobody can open the site; the app notices within minutes while it is open, and says so. A change you deploy in the app does this in the right order.
+- **New addresses.** Cloudflare seldom adds addresses. While it is open, the app compares the list and offers to
+  update it. Visitors who come through an address that is missing cannot open the site.
 - **A server from an older version of the app** needs an update in the app first. One that runs a custom image
   cannot get it.
 - **Your own server.** The app does not manage its firewall. Limit ports 80 and 443 to

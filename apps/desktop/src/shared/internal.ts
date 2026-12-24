@@ -107,6 +107,8 @@ export interface DeploymentRecord {
   webLimit: string[];
   /** The user's address the limit lets in as well while a deployment is checked and SSH is closed, or "". */
   webSelf: string;
+  /** The firewall may be limited, and the app has not seen the site open through Cloudflare since. Saved before the change. */
+  webCheck: boolean;
   /** `server`: how to reach it. */
   server: { host: string; port: number; user: string } | null;
   /** Pinned SSH host key fingerprint ("SHA256:..."); null means trust the next one and pin it. */
@@ -148,6 +150,11 @@ export interface DeploymentStore {
   remove(id: string): Promise<void>;
   /** Replaces the frozen template copy with this app's (on upgrade). Never touches state. */
   refreshTemplates(id: string): Promise<void>;
+  /**
+   * Makes the copy fit the record: the one from before a refresh comes back, unless the record has moved
+   * to another release since. A copy the server does not run would make every change of the firewall more than that.
+   */
+  settleTemplates(id: string): Promise<void>;
   folder(id: string): string;
   /** The frozen template copy can limit who reaches the site. Terraform only warns about a variable it does not know. */
   canLimitWeb(id: string): Promise<boolean>;

@@ -1,7 +1,7 @@
 // The screens of a deployment that is under way, finished or in trouble.
 import { useState } from "react";
 import { DNS_NAMES, type AppInfo, type DeployerApi, type DeploymentView, type Finishing, type UserError, type WebLimitState } from "../../shared/contract";
-import { isDeleted, liveDomain, TARGETS } from "../steps";
+import { isClosed, isDeleted, liveDomain, TARGETS } from "../steps";
 import { Button, CopyRow, Dialog, ErrorPanel, Page, Panel, Progress, StateMark, TextField, type PageAction, type Runner } from "../ui";
 import { DnsConnect } from "./dns";
 
@@ -360,16 +360,14 @@ const BACKUPS = {
   server: "Nothing is backed up until you arrange it. Include the folder /var/lib/draftmesh in your server's backups.",
 };
 
-/** The firewall may keep everyone but Cloudflare out. */
-const isClosed = ({ webLimit }: DeploymentView): boolean => webLimit !== null && ["on", "outdated", "bypassed", "opening", "stuck"].includes(webLimit);
-
 const LIMIT_TEXT: Record<WebLimitState, string> = {
   off: "Anyone who knows the server's own address can go around Cloudflare. You can let only Cloudflare connect.",
   unavailable: "Anyone who knows the server's own address can go around Cloudflare. After an update of the server, you can let only Cloudflare connect.",
   waiting: "The app lets only Cloudflare connect once the site has opened through Cloudflare for five minutes. Keep the app open until then. Until it is done, everyone can connect.",
   connect: "The app is to let only Cloudflare connect, but it is not signed in to your account. Until you connect, everyone can reach the server.",
   changing: "The app is changing the firewall and checking that the site still opens. Keep the app open.",
-  stuck: "The app could not change the firewall. The site may be open to everyone.",
+  stuck: "The app could not change the firewall, so everyone can connect.",
+  unsure: "The app limited the server to Cloudflare, but has not seen the site open since. If the site does not open, let everyone connect.",
   on: "Only Cloudflare can connect to the server. Before you turn the proxy off in Cloudflare, open the server to everyone here.",
   outdated: "Only Cloudflare can connect to the server, but Cloudflare has added new addresses. Update the list, or some visitors may not reach the site.",
   bypassed: "The address no longer goes through Cloudflare, but the server lets only Cloudflare in, so nobody can open the site. Turn the proxy on again in Cloudflare, or open the server to everyone.",
@@ -377,7 +375,7 @@ const LIMIT_TEXT: Record<WebLimitState, string> = {
 };
 /** What brings the limit on, or up to date. */
 const LIMIT_ACTION: Partial<Record<WebLimitState, string>> = {
-  off: "Only let Cloudflare connect", connect: "Connect", stuck: "Try again", outdated: "Update the list", bypassed: "Check again",
+  off: "Only let Cloudflare connect", connect: "Connect", stuck: "Try again", unsure: "Check now", outdated: "Update the list", bypassed: "Check again",
 };
 
 function WebLimit({ runner, view, state, onLimit }: Pick<Props, "runner" | "view"> & { state: WebLimitState; onLimit: (on: boolean) => void }) {
@@ -414,9 +412,14 @@ export function Manage({ api, runner, view, info, onChange, onDelete, onSsh, onL
     label: "Create your owner account", onClick: () => void runner.call("setup", () => api.openSetupLink(view.id)), disabled: busy,
   };
   const canRenew = !cloud || view.sshOpen;
+  const bypassed = view.webLimit === "bypassed";
+  const limit = view.webLimit && <WebLimit runner={runner} view={view} state={view.webLimit} onLimit={onLimit} />;
   return (
     <Page
-      title="Your server is ready" lead={<>DraftMesh is running at <b>https://{liveDomain(view)}</b>.</>}
+      title={bypassed ? "Nobody can open your site" : "Your server is ready"}
+      lead={bypassed
+        ? <><b>https://{liveDomain(view)}</b> no longer goes through Cloudflare, and the server lets nobody else in.</>
+        : <>DraftMesh is running at <b>https://{liveDomain(view)}</b>.</>}
       error={runner.error ?? view.problem} primary={linkReady ? setup : open} back={linkReady ? open : undefined}
     >
       <ServerGone runner={runner} view={view} onAbandon={onAbandon} />
@@ -429,6 +432,7 @@ export function Manage({ api, runner, view, info, onChange, onDelete, onSsh, onL
         </Panel>
       )}
       <div className="manage">
+        {bypassed && limit}
         <section>
           <div>
             <h2>Owner account</h2>
@@ -458,7 +462,7 @@ export function Manage({ api, runner, view, info, onChange, onDelete, onSsh, onL
             </div>
           </section>
         )}
-        {view.webLimit && <WebLimit runner={runner} view={view} state={view.webLimit} onLimit={onLimit} />}
+        {!bypassed && limit}
         <section>
           <div>
             <h2>Settings</h2>

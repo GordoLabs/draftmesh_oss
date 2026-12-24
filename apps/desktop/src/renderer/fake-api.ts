@@ -223,7 +223,7 @@ export const PREVIEWS: Record<string, () => DeploymentView[]> = {
     ...settled, ...withDns, stage: "failed", dnsLeft: [{ provider: "cloudflare", domain: "docs.example.com" }], error: dnsLeftError("docs.example.com"),
   })],
   ready: () => [fakeView({ ...created("session"), stage: "ready", diskFixed: true, finishing: finished, upgradeAvailable: true })],
-  ...Object.fromEntries((["off", "unavailable", "waiting", "connect", "changing", "stuck", "on", "outdated", "bypassed", "opening"] as const).map((webLimit) => [
+  ...Object.fromEntries((["off", "unavailable", "waiting", "connect", "changing", "stuck", "on", "unsure", "outdated", "bypassed", "opening"] as const).map((webLimit) => [
     `limit-${webLimit}`, () => [fakeView({ ...created("session"), ...withDns, stage: "ready", diskFixed: true, finishing: finished, webLimit })],
   ])),
   undeployed: () => [fakeView({

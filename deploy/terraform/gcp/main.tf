@@ -22,8 +22,8 @@ resource "google_compute_firewall" "web" {
   description   = "DraftMesh: HTTP (redirect and certificate challenge), HTTPS and HTTP/3 from anywhere"
   source_ranges = var.web_allowed_cidrs
   target_tags   = [var.name]
-  # As for SSH below: before the rule that refuses everyone else.
-  priority = local.web_open ? 1000 : 900
+  # Always before the rule that refuses everyone else, which wins a tie: the two change in no fixed order.
+  priority = 900
 
   allow {
     protocol = "tcp"

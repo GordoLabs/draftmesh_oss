@@ -55,8 +55,50 @@ describe("closing", () => {
     let applies = 0;
     s.deps.terraform.apply = async () => { if (++applies === 2) throw new DeployError({ title: "Refused.", hint: "" }); };
     const view = await s.rest();
-    expect(view).toMatchObject({ webLimit: "stuck", problem: { title: "Refused." } });
-    expect(s.now().webLimit).toEqual(RANGES);
+    expect(view).toMatchObject({ webLimit: "unsure", problem: { title: "Refused." } });
+    expect(s.now()).toMatchObject({ webLimit: RANGES, webCheck: true });
+
+    // The next start looks again, and opens it.
+    const next = world([s.now()]);
+    next.state.opens = [false];
+    expect(await next.rest()).toMatchObject({ webLimit: "off", problem: { title: expect.stringContaining("everyone can connect") } });
+    expect(next.now().webLimit).toEqual([]);
+  });
+
+  it("knows after a restart that the firewall was closed, when the app stopped before the check was done", async () => {
+    const s = world([live()]);
+    s.deps.finisher.opensThroughProxy = (_domain, signal) => new Promise((_done, reject) => signal!.addEventListener("abort", () => reject(signal!.reason)));
+    await s.manager.list();
+    await vi.waitFor(() => expect(s.log).toContain("apply"));
+    await vi.waitFor(() => expect(s.now().webCheck).toBe(true));
+    await s.manager.shutdown();
+    expect(s.now()).toMatchObject({ webLimit: RANGES, webCheck: true });
+    const next = world([s.now()]);
+    next.state.opens = [false];
+    expect((await next.rest()).webLimit).toBe("off");
+    expect(next.log).not.toContain("settled");
+    expect(next.now().webLimit).toEqual([]);
+  });
+
+  it("does not say that everyone can connect when neither the change nor its undoing worked", async () => {
+    const s = world([live()]);
+    s.deps.terraform.apply = async () => { throw new DeployError({ title: "Refused.", hint: "" }); };
+    expect((await s.rest()).webLimit).toBe("unsure");
+    expect((await s.manager.setWebLimit("one", false)).ok).toBe(false);
+    expect((await s.view()).webLimit).toBe("opening");
+    expect((await world([s.now()]).rest()).webLimit).toBe("opening");
+  });
+
+  it("goes back to the list that worked when an update of it fails", async () => {
+    const s = world([limited()]);
+    s.state.ranges = [...RANGES, "198.41.128.0/17"];
+    await s.rest();
+    let applies = 0;
+    s.deps.terraform.apply = async () => { if (++applies === 1) throw new DeployError({ title: "Refused.", hint: "" }); };
+    await s.manager.setWebLimit("one", true);
+    expect(await s.rest()).toMatchObject({ webLimit: "outdated", problem: { title: "Refused." } });
+    expect(s.now()).toMatchObject({ webLimit: RANGES, webCheck: false });
+    expect(s.web().at(-1)).toBe(RANGES.join(" "));
   });
 
   it("undoes a change that stopped half-way", async () => {
@@ -109,6 +151,25 @@ describe("closing", () => {
     expect(s.runs).toEqual([]);
     await s.manager.connect("one", { target: "digitalocean", token: "t" }, false);
     expect((await s.rest()).webLimit).toBe("on");
+  });
+
+  it("finishes the check of a deployment once it is connected again", async () => {
+    const s = world([limited({ ready: false, sshCidr: "", webSelf: "203.0.113.7/32", webCheck: true })]);
+    s.secrets.delete("one");
+    expect(await s.rest()).toMatchObject({ stage: "ready", webLimit: "unsure" });
+    await s.manager.connect("one", { target: "digitalocean", token: "t" }, false);
+    expect((await s.rest()).webLimit).toBe("on");
+    expect(s.now()).toMatchObject({ webSelf: "", webCheck: false });
+  });
+
+  it("is given up at once when the user keeps the server open, whatever else fails", async () => {
+    const s = world([live()]);
+    s.deps.finisher.settledBehindProxy = (_domain, signal) => new Promise((_done, reject) => signal.addEventListener("abort", () => reject(signal.reason)));
+    s.deps.terraform.ensure = async () => { throw new Error("offline"); };
+    await s.manager.list();
+    expect((await s.manager.setWebLimit("one", false)).ok).toBe(true);
+    expect((await s.rest()).webLimit).toBe("off");
+    expect(s.runs).toEqual([]);
   });
 
   it("does not disturb a plan the user is looking at", async () => {
@@ -236,6 +297,44 @@ describe("a limited server at rest", () => {
     expect((await grown.rest()).webLimit).toBe("on");
     expect(grown.now().webLimit).toEqual(grown.state.ranges);
     expect(grown.log).not.toContain("settled");
+  });
+
+  it("keeps looking while the app is open", async () => {
+    const s = world([limited()]);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      expect((await s.rest()).webLimit).toBe("on");
+      s.state.lead = "elsewhere";
+      await vi.advanceTimersByTimeAsync(11 * 60_000);
+      expect((await s.view()).webLimit).toBe("bypassed");
+      // One lookup that failed does not make it right again.
+      s.state.lead = "unknown";
+      await s.manager.setWebLimit("one", true);
+      expect((await s.rest()).webLimit).toBe("bypassed");
+      s.state.lead = "proxy";
+      await s.manager.setWebLimit("one", true);
+      expect((await s.rest()).webLimit).toBe("on");
+      expect(s.runs).toEqual([]);
+      await s.manager.shutdown();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("can be opened after an update was planned and left", async () => {
+    const s = world([limited()], { releaseCommit: NEWER });
+    const settled = vi.fn(async () => { s.state.plan = FIREWALL; });
+    s.deps.store.settleTemplates = settled;
+    await s.rest();
+    s.state.plan = [...FIREWALL, change("digitalocean_droplet", "replace")];
+    await s.manager.upgrade("one");
+    expect((await s.rest()).stage).toBe("review");
+    await s.manager.discardPlan("one");
+    await s.rest();
+    expect(settled).toHaveBeenCalledWith("one");
+    expect((await s.manager.setWebLimit("one", false)).ok).toBe(true);
+    expect((await s.view()).webLimit).toBe("off");
   });
 
   it("says nothing it does not know", async () => {
