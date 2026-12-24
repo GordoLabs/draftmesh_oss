@@ -163,7 +163,8 @@ A store URL says where a workspace's documents live.
   | `auth.provider workos` | `npm i -g @workos-inc/node` |
   | PDF export | `npm i -g pdfkit` |
 
-  Without the package, the feature that needs it fails with an error that names the package.
+  Without the package, the feature that needs it fails with an error that names the package. The
+  container image already includes `pdfkit`, and none of the others.
 
 ## Datastores added in Settings
 

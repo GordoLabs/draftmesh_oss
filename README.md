@@ -83,7 +83,7 @@ package, installed beside it:
 | WorkOS sign-in (see [configuration](docs/configuration.md)) | `npm i -g @workos-inc/node` |
 | PDF export | `npm i -g pdfkit` |
 
-PDF export needs `pdfkit`.
+PDF export needs `pdfkit`. The container image already includes it.
 
 ## Documentation
 
