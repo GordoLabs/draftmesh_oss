@@ -110,6 +110,7 @@ import { OnboardingEmptyState } from "./workspace-screens";
 import { WorkspaceMapView, failureMessage } from "./workspace-map-view";
 import { createWorkspaceMapStore, type WorkspaceMapStore } from "../workspaces/workspace-map-store";
 import { BrandLogo } from "./brand-logo";
+import { NewWorkspaceDialog } from "./new-workspace-dialog";
 import { WorkspacePickerModal } from "./workspace-picker-modal";
 import { WorkspaceFileTree } from "./document-tree";
 import { PlusIcon } from "./icons";
@@ -1763,13 +1764,13 @@ export function ProtectedShell(props: {
     createIdentityStore(props.request)
   );
   const [cloudAuthStore] = useState(() => createCloudAuthStore());
-  // ADR-018: the cloud picker's create-a-workspace wire. Inert until the
-  // picker's cloud-only "New workspace" form calls it.
+  // ADR-018: the create-a-workspace wire. Inert until the "New workspace"
+  // dialog calls it.
   const [cloudWorkspaceCreator] = useState(() =>
     createCloudWorkspaceCreator({ request: props.request })
   );
-  // The create form's "Store in" list (Settings → Storage datastores). Inert
-  // until the form is first focused; null when the list can't be read.
+  // The "New workspace" dialog's storage choices (Settings → Storage
+  // datastores). Read when that dialog opens; null when the list can't be read.
   const [listDatastoresForCreate] = useState(
     () => async (): Promise<DatastoreJson[] | null> => {
       const r = await listDatastores(props.request);
@@ -2113,9 +2114,10 @@ export function ProtectedShell(props: {
   // Workspace-picker modal open/close state. The header and first-run action
   // can open it; the modal itself closes on select / Esc / backdrop.
   const [wsPickerOpen, setWsPickerOpen] = useState(false);
-  // Issue #531: which job the picker was opened for. Only "Create a workspace"
-  // sets "create"; every close path returns it to "switch" (the effect below),
-  // so a later open from the header switcher is never a stale create dialog.
+  // Which of the two dialogs is open: the switcher, or the guided "New
+  // workspace" dialog (issue #531). One replaces the other, never both. Every
+  // close path returns this to "switch" (the effect below), so a later open
+  // from the header is never a stale create dialog.
   const [wsPickerMode, setWsPickerMode] = useState<"switch" | "create">("switch");
   useEffect(() => {
     if (!wsPickerOpen) setWsPickerMode("switch");
@@ -3499,6 +3501,14 @@ export function ProtectedShell(props: {
     setWsPickerOpen(true);
   }
 
+  // The list is reloaded first: the header names the selected workspace from
+  // it, so selecting an id it has never seen would leave the button blank.
+  async function onWorkspaceCreated(ws: string): Promise<void> {
+    await workspacesStore.load();
+    onSelectWs(ws);
+    setWsPickerOpen(false);
+  }
+
   function onNavigateDoc(ws: string, path: string): void {
     // Always clears Home and loads, even when the push collapses as a
     // duplicate: from Home, reopening the trail's top is a real open.
@@ -4316,7 +4326,7 @@ export function ProtectedShell(props: {
           type="button"
           data-testid="header-workspace-trigger"
           aria-haspopup="dialog"
-          aria-expanded={wsPickerOpen}
+          aria-expanded={wsPickerOpen && wsPickerMode === "switch"}
           onClick={() => setWsPickerOpen(true)}
           title={selectedWorkspacePath ?? undefined}
           /* #406 Phase 2: the badge is aria-hidden and the count reaches
@@ -4659,23 +4669,28 @@ export function ProtectedShell(props: {
       {/* The workspace picker — a shell-level dialog, and the home of
           everything the old Workspaces rail carried. Mounted only while open
           (the CommandPalette precedent). */}
-      {wsPickerOpen ? (
+      {wsPickerOpen && wsPickerMode === "switch" ? (
         <WorkspacePickerModal
           workspacesStore={workspacesStore}
           selectedWs={selectedWs}
-          mode={wsPickerMode}
-          cloudCreator={cloudWorkspaceCreator}
-          listDatastores={listDatastoresForCreate}
-          // Issue #257: writes a new workspace's kind scaffold (SKILL.md,
-          // index.html + data.json) through the ordinary create wire.
-          docCreator={docCreator}
           // #406 Phase 2: the SAME number the header's workspace badge shows,
           // from the same one-per-workspace sweep — the switcher rides it on
           // the current row so "N waiting" reads identically wherever it
           // appears. Two reads of one sweep, never two counts.
           waitingCount={waitingCount}
-          cloudCreateVisible={hasSession}
+          {...(hasSession ? { onNewWorkspace: openCreateWorkspace } : {})}
           onSelectWs={onSelectWs}
+          onClose={() => setWsPickerOpen(false)}
+        />
+      ) : null}
+      {wsPickerOpen && wsPickerMode === "create" ? (
+        <NewWorkspaceDialog
+          creator={cloudWorkspaceCreator}
+          listDatastores={listDatastoresForCreate}
+          // Issue #257: writes a new workspace's kind scaffold (SKILL.md,
+          // index.html + data.json) through the ordinary create wire.
+          docCreator={docCreator}
+          onCreated={(ws) => void onWorkspaceCreated(ws)}
           onClose={() => setWsPickerOpen(false)}
         />
       ) : null}

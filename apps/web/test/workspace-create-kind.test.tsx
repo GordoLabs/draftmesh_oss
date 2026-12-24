@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
-// Issue #257 (D3), create half: the kind chooser on the cloud host's "New
-// workspace" form carries the kind on the create body, and the kind's
+// Issue #257 (D3), create half: the kind step of the "New
+// workspace" dialog carries the kind on the create body, and the kind's
 // scaffold is written as ORDINARY document creates — data.json before
 // index.html for a dashboard, a SKILL.md whose frontmatter the skill check
 // would accept for a skill.
@@ -26,6 +26,7 @@ import {
 } from "./helpers";
 import { http, type RequestHandler } from "msw";
 import { mswFetch } from "./msw-fetch";
+import { finishAndCreate, openNewWorkspace, press, typeWorkspaceName } from "./new-workspace-flow";
 
 const NEW_WS = "01CLOUDKIND000000000000A";
 const NEW_SUMMARY = wsSummary({
@@ -119,28 +120,12 @@ async function renderApp(fetchFn: ReturnType<typeof vi.fn<typeof fetch>>): Promi
   });
 }
 
-/** The kind chooser's own card — scoped, since "Projects 3" is also a button. */
-function kindCard(label: string): HTMLElement {
-  const chooser = screen.getByRole("group", { name: "Workspace type" });
-  return within(chooser).getByRole("button", { name: new RegExp(`^${label}`) });
-}
-
 async function createWithKind(kindLabel: string, name: string): Promise<void> {
-  fireEvent.click(await screen.findByTestId("header-workspace-trigger"));
-  await screen.findByRole("dialog");
-  const field = await screen.findByRole("textbox", { name: "Workspace name" });
-  await act(async () => {
-    fireEvent.change(field, { target: { value: name } });
-  });
-  await act(async () => {
-    fireEvent.click(screen.getByText("More workspace types"));
-  });
-  await act(async () => {
-    fireEvent.click(kindCard(kindLabel));
-  });
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
-  });
+  await openNewWorkspace();
+  await typeWorkspaceName(name);
+  await press("Next");
+  fireEvent.click(screen.getByRole("radio", { name: kindLabel }));
+  await finishAndCreate();
 }
 
 afterEach(() => {
@@ -182,23 +167,22 @@ describe("new workspace: kind and scaffold (issue #257 D3)", () => {
     expect(writtenDocs(fetchFn).map((d) => d.path)).toEqual(["data.json", "index.html"]);
   });
 
-  it("defaults to Project, hides the specialist chooser, and omits scaffold filenames", async () => {
+  it("offers four types with Project preselected, and omits scaffold filenames", async () => {
     const fetchFn = mswFetch(...creatorRoutes());
     await renderApp(fetchFn);
 
-    fireEvent.click(await screen.findByTestId("header-workspace-trigger"));
-    await screen.findByRole("dialog");
-    expect(screen.getAllByText("Project").length).toBeGreaterThan(0);
-    expect(screen.getByRole("group", { name: "Workspace type" }).closest("details")?.hasAttribute("open")).toBe(false);
+    await openNewWorkspace();
+    await typeWorkspaceName("Anything");
+    await press("Next");
+    const types = within(screen.getByRole("radiogroup", { name: "Workspace type" })).getAllByRole("radio") as HTMLInputElement[];
+    expect(types.map((r) => [r.value, r.checked])).toEqual([
+      ["project", true],
+      ["skill", false],
+      ["dashboard", false],
+      ["prototype", false],
+    ]);
     expect(screen.queryByText(/Creates:/)).toBeNull();
-
-    const field = await screen.findByRole("textbox", { name: "Workspace name" });
-    await act(async () => {
-      fireEvent.change(field, { target: { value: "Anything" } });
-    });
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Create" }));
-    });
+    await finishAndCreate();
     await waitFor(() => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
@@ -219,7 +203,7 @@ function firstRunRoutes(auth: "signed-in" | "local" | "signed-out", post: () => 
   return [
     http.get("*/v1/workspaces", () => workspacesResponse([])),
     http.post("*/v1/workspaces", post),
-    // The create dialog focuses its form, which reads the datastore list: only the built-in.
+    // The create dialog reads the datastore list: only the built-in.
     http.get(
       "*/v1/instance/datastores",
       () =>
@@ -265,16 +249,6 @@ async function openCreateFromHome(): Promise<HTMLElement> {
   return screen.findByRole("dialog", { name: "New workspace" });
 }
 
-async function submitCreate(name: string): Promise<void> {
-  const field = await screen.findByRole("textbox", { name: "Workspace name" });
-  await act(async () => {
-    fireEvent.change(field, { target: { value: name } });
-  });
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
-  });
-}
-
 describe("\"Create a workspace\" opens a create dialog (issue #531)", () => {
   it("names the dialog New workspace, focuses the name field, and the header still switches", async () => {
     const fetchFn = mswFetch(...firstRunRoutes("signed-in", () => workspacesResponse([])));
@@ -282,7 +256,7 @@ describe("\"Create a workspace\" opens a create dialog (issue #531)", () => {
 
     const dialog = await openCreateFromHome();
     expect(screen.queryByRole("dialog", { name: "Switch workspace" })).toBeNull();
-    // The create form, not the switcher: no search field in it.
+    // The create flow, not the switcher: no search field in it.
     expect(within(dialog).queryByRole("textbox", { name: "Find a workspace" })).toBeNull();
     const nameField = within(dialog).getByRole("textbox", { name: "Workspace name" });
     await waitFor(() => {
@@ -306,11 +280,11 @@ describe("\"Create a workspace\" opens a create dialog (issue #531)", () => {
 });
 
 // ---------------------------------------------------------------------------
-// Who is offered the switcher's "New workspace" form: someone is here — a
+// Who is offered the switcher's "New workspace" button: someone is here — a
 // signed-in member, or the local owner under provider `none`.
 // ---------------------------------------------------------------------------
 
-describe("the switcher's New workspace form", () => {
+describe("the switcher's New workspace button", () => {
   const EXISTING_WS = wsSummary({
     ws: "01LOCALOWNERCREATE00000A",
     path: "/srv/draftmesh/notes",
@@ -323,7 +297,7 @@ describe("the switcher's New workspace form", () => {
     return screen.findByRole("dialog", { name: "Switch workspace" });
   }
 
-  it("the local owner (/v1/auth/me 404) gets the form, and Create posts the workspace", async () => {
+  it("the local owner (/v1/auth/me 404) gets the button, and the flow posts the workspace", async () => {
     const post = vi.fn(() => new Response(JSON.stringify(NEW_SUMMARY), { status: 200, headers: { "Content-Type": "application/json" } }));
     const fetchFn = mswFetch(
       http.get("*/v1/workspaces", () => workspacesResponse([EXISTING_WS])),
@@ -331,18 +305,32 @@ describe("the switcher's New workspace form", () => {
       ...firstRunRoutes("local", post)
     );
     await renderApp(fetchFn);
-    // The form follows the session probe: wait for it to have been answered.
+    // The button follows the session probe: wait for it to have been answered.
     await waitFor(() =>
       expect(fetchFn.mock.calls.some(([input]) => String(input).includes("/v1/auth/me"))).toBe(true)
     );
 
     const switcher = await openSwitcher();
-    expect(await within(switcher).findByRole("textbox", { name: "Workspace name" })).toBeTruthy();
-    await submitCreate("Second");
+    await act(async () => {
+      fireEvent.click(await within(switcher).findByRole("button", { name: "New workspace" }));
+    });
+    await typeWorkspaceName("Second");
+    await finishAndCreate();
     await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
   });
 
-  it("a session provider with nobody signed in gets no form", async () => {
+  it("replaces the switcher, and leaving it returns focus to the header", async () => {
+    await renderApp(mswFetch(...creatorRoutes()));
+    const trigger = await screen.findByTestId("header-workspace-trigger");
+    trigger.focus();
+    const dialog = await openNewWorkspace();
+    expect(screen.getAllByRole("dialog")).toEqual([dialog]);
+    await press("Cancel");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("a session provider with nobody signed in gets no button", async () => {
     const fetchFn = mswFetch(
       http.get("*/v1/workspaces", () => workspacesResponse([EXISTING_WS])),
       ...firstRunRoutes("signed-out", () => workspacesResponse([]))
@@ -357,6 +345,6 @@ describe("the switcher's New workspace form", () => {
 
     const switcher = await openSwitcher();
     expect(within(switcher).getByRole("textbox", { name: "Find a workspace" })).toBeTruthy();
-    expect(within(switcher).queryByRole("textbox", { name: "Workspace name" })).toBeNull();
+    expect(within(switcher).queryByRole("button", { name: "New workspace" })).toBeNull();
   });
 });

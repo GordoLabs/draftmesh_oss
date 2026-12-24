@@ -15,8 +15,8 @@
 //      row is the marked one.
 //   5. There is no footer: no "Manage workspaces…" and no "Add a folder…".
 //   6. None of the DAEMON-only affordances render. (The "New workspace"
-//      create form, ADR-018, is covered in cloud-workspace-create.test.tsx.)
-//   7. The create form offers no Memory kind, and the switcher has no
+//      dialog is covered in new-workspace-dialog.test.tsx.)
+//   7. The switcher has a New workspace button, not a form, and has no
 //      "Shared with me" section and no billing door.
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -40,7 +40,6 @@ import { http, type RequestHandler } from "msw";
 import { mswFetch } from "./msw-fetch";
 import { WorkspacePickerModal } from "../src/ui/workspace-picker-modal";
 import { createWorkspacesStore } from "../src/workspaces/workspaces-store";
-import type { CloudWorkspaceCreator } from "../src/workspaces/cloud-workspace-create";
 
 const WS_A = wsSummary({ ws: "01WSPICK00000000000000AA", path: "/Users/maya/alpha" });
 const WS_B = wsSummary({ ws: "01WSPICK00000000000000BB", path: "/Users/maya/beta" });
@@ -438,7 +437,7 @@ describe("the switcher's counts", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 7: OSS trim — no Memory kind on the create form, no "Shared with me"
+// 7: OSS trim — no "Shared with me"
 // section, no billing door. Rendered directly: these are the modal's own
 // props and markup, independent of the shell that mounts it.
 // ---------------------------------------------------------------------------
@@ -447,12 +446,8 @@ describe("the switcher on an OSS server", () => {
   function pickerStore(rows: ReturnType<typeof wsSummary>[]) {
     return createWorkspacesStore({ request: async () => workspacesResponse(rows) });
   }
-  const creator: CloudWorkspaceCreator = {
-    create: vi.fn(async () => ({ ok: false as const, failure: { kind: "unreachable" as const } })),
-    uploadDoc: vi.fn(async () => ({ ok: false as const, failure: { kind: "unreachable" as const } })),
-  };
 
-  it("offers the four kinds and no Memory kind, and has no Shared with me section", async () => {
+  it("has no Shared with me section", async () => {
     const store = pickerStore([
       WS_A,
       wsSummary({ ws: "01WSPICKSHARED0000000000CC", path: "Team notes", access: "shared", workspaceCapability: "view" }),
@@ -462,168 +457,27 @@ describe("the switcher on an OSS server", () => {
       <WorkspacePickerModal
         workspacesStore={store}
         selectedWs={null}
-        cloudCreator={creator}
         onSelectWs={() => undefined}
         onClose={() => undefined}
-        cloudCreateVisible
       />
     );
-    const kinds = screen.getByRole("group", { name: "Workspace type" });
-    const kindNames = within(kinds).getAllByRole("button").map((b) => b.textContent ?? "");
-    expect(kindNames).toHaveLength(4);
-    expect(kindNames.some((name) => name.includes("Project"))).toBe(true);
-    expect(kindNames.some((name) => name.includes("Skill"))).toBe(true);
-    expect(kindNames.some((name) => name.includes("Dashboard"))).toBe(true);
-    expect(kindNames.some((name) => name.includes("Prototype"))).toBe(true);
-    expect(within(kinds).queryByRole("button", { name: /Memory/ })).toBeNull();
     expect(screen.queryByText(/Shared with (me|you)/)).toBeNull();
     expect(screen.queryByLabelText(/Part of/)).toBeNull();
     // The limited row is still listed, with its capability.
     expect(screen.getByText("View only")).toBeTruthy();
   });
 
-  it("shows no create form when cloudCreateVisible is false", async () => {
+  it("offers New workspace only when the shell passes a handler, and never an inline form", async () => {
     const store = pickerStore([WS_A]);
     await store.load();
-    render(
-      <WorkspacePickerModal
-        workspacesStore={store}
-        selectedWs={null}
-        cloudCreator={creator}
-        onSelectWs={() => undefined}
-        onClose={() => undefined}
-        cloudCreateVisible={false}
-      />
-    );
-    expect(screen.queryByRole("textbox", { name: "Workspace name" })).toBeNull();
+    const onNewWorkspace = vi.fn();
+    const props = { workspacesStore: store, selectedWs: null, onSelectWs: () => undefined, onClose: () => undefined };
+    const { rerender } = render(<WorkspacePickerModal {...props} />);
     expect(screen.queryByRole("button", { name: "New workspace" })).toBeNull();
-  });
 
-  it("renders a refused create's envelope message verbatim, with no link beside it", async () => {
-    const store = pickerStore([WS_A]);
-    await store.load();
-    const refusing: CloudWorkspaceCreator = {
-      create: vi.fn(async () => ({
-        ok: false as const,
-        failure: {
-          kind: "envelope" as const,
-          envelope: { code: "forbidden" as const, action: "forbidden" as const, message: "You can't create workspaces here.", retryable: false },
-        },
-      })),
-      uploadDoc: creator.uploadDoc,
-    };
-    render(
-      <WorkspacePickerModal
-        workspacesStore={store}
-        selectedWs={null}
-        cloudCreator={refusing}
-        onSelectWs={() => undefined}
-        onClose={() => undefined}
-        cloudCreateVisible
-      />
-    );
-    fireEvent.change(screen.getByRole("textbox", { name: "Workspace name" }), { target: { value: "Plans" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("You can't create workspaces here.");
-    expect(within(alert).queryByRole("link")).toBeNull();
-    expect(refusing.create).toHaveBeenCalledWith("Plans", undefined, { kind: "project" });
-  });
-});
-
-// ---------------------------------------------------------------------------
-// "Store in": the create form's datastore select (Settings → Storage).
-// ---------------------------------------------------------------------------
-
-describe("the create form's Store in select", () => {
-  const DS_DEFAULT = { id: "default", name: "Default", kind: "file" as const, durable: true, label: "file:data", builtin: true, createdAt: null };
-  const DS_TEAM = { id: "ds1", name: "Team bucket", kind: "s3" as const, durable: true, label: "s3://team", builtin: false, createdAt: 10 };
-  const creator: CloudWorkspaceCreator = {
-    create: vi.fn(async () => ({ ok: false as const, failure: { kind: "unreachable" as const } })),
-    uploadDoc: vi.fn(async () => ({ ok: false as const, failure: { kind: "unreachable" as const } })),
-  };
-
-  async function renderModal(
-    listDatastores: () => Promise<Array<typeof DS_DEFAULT | typeof DS_TEAM> | null>,
-    mode: "switch" | "create" = "switch"
-  ) {
-    const store = createWorkspacesStore({ request: async () => workspacesResponse([WS_A]) });
-    await store.load();
-    render(
-      <WorkspacePickerModal
-        workspacesStore={store}
-        selectedWs={null}
-        cloudCreator={creator}
-        onSelectWs={() => undefined}
-        onClose={() => undefined}
-        cloudCreateVisible
-        listDatastores={listDatastores}
-        mode={mode}
-      />
-    );
-  }
-
-  it("switch mode: not fetched when the switcher opens; on focus, shown with two entries", async () => {
-    const list = vi.fn(async () => [DS_DEFAULT, DS_TEAM]);
-    await renderModal(list);
-    expect(list).not.toHaveBeenCalled();
-    await act(async () => {
-      screen.getByRole("textbox", { name: "Workspace name" }).focus();
-    });
-    expect(list).toHaveBeenCalledTimes(1);
-    expect(await screen.findByRole("combobox", { name: "Store in" })).toBeTruthy();
-  });
-
-  it.each([
-    ["one entry", [DS_DEFAULT]],
-    ["an unreadable list", null],
-  ])("hidden with %s", async (_label, value) => {
-    const list = vi.fn(async () => value);
-    await renderModal(list);
-    await act(async () => {
-      screen.getByRole("textbox", { name: "Workspace name" }).focus();
-    });
-    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
-    expect(screen.queryByRole("combobox", { name: "Store in" })).toBeNull();
-  });
-
-  it("create mode: the dialog's own focus fetches the list", async () => {
-    const list = vi.fn(async () => [DS_DEFAULT, DS_TEAM]);
-    await renderModal(list, "create");
-    await waitFor(() => expect(list).toHaveBeenCalledTimes(1));
-    expect(await screen.findByRole("combobox", { name: "Store in" })).toBeTruthy();
-  });
-
-  it("a failed create whose list re-read also fails keeps the pick: the retry still targets it", async () => {
-    vi.mocked(creator.create).mockClear();
-    // First read: Default + Team. The re-read after the failed create cannot be read (null).
-    const list = vi.fn<() => Promise<Array<typeof DS_DEFAULT | typeof DS_TEAM> | null>>()
-      .mockResolvedValueOnce([DS_DEFAULT, DS_TEAM])
-      .mockResolvedValue(null);
-    await renderModal(list);
-    const nameField = screen.getByRole("textbox", { name: "Workspace name" });
-    await act(async () => {
-      nameField.focus();
-    });
-    const select = await screen.findByRole("combobox", { name: "Store in" });
-    fireEvent.change(select, { target: { value: DS_TEAM.id } });
-    fireEvent.change(nameField, { target: { value: "Plans" } });
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Create" }));
-    });
-    await waitFor(() => expect(list).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Create" })).toBeTruthy());
-
-    const shown = screen.getByRole("combobox", { name: "Store in" }) as HTMLSelectElement;
-    expect(shown.value).toBe(DS_TEAM.id);
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Create" }));
-    });
-    await waitFor(() => expect(creator.create).toHaveBeenCalledTimes(2));
-    const calls = vi.mocked(creator.create).mock.calls;
-    expect(calls[0]?.[2]).toMatchObject({ datastore: DS_TEAM.id });
-    expect(calls[1]?.[2]).toMatchObject({ datastore: DS_TEAM.id });
-    expect(screen.getByRole("combobox", { name: "Store in" })).toBeTruthy();
+    rerender(<WorkspacePickerModal {...props} onNewWorkspace={onNewWorkspace} />);
+    expect(screen.queryByRole("textbox", { name: "Workspace name" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "New workspace" }));
+    expect(onNewWorkspace).toHaveBeenCalledTimes(1);
   });
 });

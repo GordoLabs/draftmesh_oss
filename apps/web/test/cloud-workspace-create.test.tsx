@@ -1,18 +1,17 @@
 // @vitest-environment jsdom
 //
-// ADR-018: the cloud host's "New workspace" form in the picker modal.
+// ADR-018: creating a workspace through the guided "New workspace" dialog.
 //
 // Covered:
 //   1. Name only → POST /v1/workspaces carries the name and default Project
 //      reloads, the new workspace is selected, and the modal closes.
-//   2. A picked folder auto-fills the name from the top-level folder, uploads
+//   2. A picked folder uploads
 //      only .md/.html files (dot-prefixed segments skipped) with the top-level
 //      folder segment stripped from each doc path, in order.
 //   3. Browser creation never asks for or sends a local filesystem path.
 //   4. A create failure renders the envelope message VERBATIM and stays open.
 //   5. One file's save failing does not abort the rest: the other files still
 //      upload, the failure list is shown, and the modal stays open until Done.
-//   6. Local host: the section is absent.
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -29,10 +28,10 @@ import {
   identityResponse,
   wsSummary,
 } from "./helpers";
-import { openWorkspacePicker } from "./shell-test-utils";
 import { http, type RequestHandler } from "msw";
 import { mswFetch } from "./msw-fetch";
-import { MAX_SEED_UPLOADS, planSeedUploads } from "../src/ui/workspace-picker-modal";
+import { MAX_SEED_UPLOADS, planSeedUploads } from "../src/ui/new-workspace-dialog";
+import { finishAndCreate, goToLastStep, openNewWorkspace, press, typeWorkspaceName } from "./new-workspace-flow";
 
 const NEW_WS = "01CLOUDCREATE0000000000A";
 const NEW_SUMMARY = wsSummary({
@@ -159,33 +158,19 @@ function createPost(
   return recordedCalls(fetchFn).find((c) => c.method === "POST" && c.path === "/v1/workspaces");
 }
 
-/**
- * Open the picker without waiting for its listbox — an account with zero
- * workspaces renders the empty state instead, and the create form is exactly
- * what that account needs. (openWorkspacePicker waits for the listbox, so it
- * only serves the tests whose list is non-empty.)
- */
-async function openPickerDialog(): Promise<HTMLElement> {
-  const existing = screen.queryByRole("dialog");
-  if (existing !== null) return existing;
-  fireEvent.click(await screen.findByTestId("header-workspace-trigger"));
-  return await screen.findByRole("dialog");
-}
-
-/** Open the picker and fill the cloud form's name field. */
+/** Open the dialog from the switcher and answer its first question. */
 async function openFormAndTypeName(name: string): Promise<void> {
-  await openPickerDialog();
-  const field = await screen.findByRole("textbox", { name: "Workspace name" });
-  await act(async () => {
-    fireEvent.change(field, { target: { value: name } });
-  });
+  await openNewWorkspace();
+  await typeWorkspaceName(name);
 }
 
-async function clickCreate(): Promise<void> {
-  await act(async () => {
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
-  });
+/** Open the dialog, name the workspace, and stop at the Documents step. */
+async function openAtDocuments(name = "notes"): Promise<void> {
+  await openFormAndTypeName(name);
+  await goToLastStep();
 }
+
+const clickCreate = finishAndCreate;
 
 afterEach(() => {
   cleanup();
@@ -259,7 +244,7 @@ describe("cloud host: create a workspace by name", () => {
 });
 
 // ---------------------------------------------------------------------------
-// 1b: "Store in" — the named datastores (Settings → Storage)
+// 1b: the Storage step — the named datastores (Settings → Storage)
 // ---------------------------------------------------------------------------
 
 const DS_DEFAULT = { id: "default", name: "Default", kind: "file", durable: true, label: "file:data", builtin: true, createdAt: null };
@@ -279,16 +264,12 @@ function datastoreGets(fetchFn: ReturnType<typeof vi.fn<typeof fetch>>): number 
   return recordedCalls(fetchFn).filter((c) => c.method === "GET" && c.path === "/v1/instance/datastores").length;
 }
 
-/** Open the picker, focus the name field (the list's lazy trigger), and type. */
-async function openFocusAndTypeName(name: string): Promise<void> {
-  await openPickerDialog();
-  const field = await screen.findByRole("textbox", { name: "Workspace name" });
-  await act(async () => {
-    field.focus();
-  });
-  await act(async () => {
-    fireEvent.change(field, { target: { value: name } });
-  });
+/** Next to the Storage step; its radio group. */
+async function goToStorage(): Promise<HTMLElement> {
+  await screen.findByText("Step 1 of 4"); // the list has arrived
+  await press("Next");
+  await press("Next");
+  return screen.findByRole("radiogroup", { name: "Storage" });
 }
 
 describe("cloud host: create in a named datastore", () => {
@@ -306,18 +287,21 @@ describe("cloud host: create in a named datastore", () => {
     return fetchFn;
   }
 
-  it("does not fetch the list until the form is used, then offers Store in and sends the chosen id", async () => {
+  it("reads the list only once the dialog opens, then offers Storage and sends the chosen id", async () => {
     const fetchFn = await setup(datastoresJson([DS_DEFAULT, DS_TEAM]));
-    await openPickerDialog();
+    fireEvent.click(await screen.findByTestId("header-workspace-trigger"));
+    const switcher = await screen.findByRole("dialog", { name: "Switch workspace" });
     expect(datastoreGets(fetchFn)).toBe(0);
-
-    await openFocusAndTypeName("notes");
-    const select = (await screen.findByRole("combobox", { name: "Store in" })) as HTMLSelectElement;
-    expect(select.value).toBe("default");
-    expect([...select.options].map((o) => o.textContent)).toEqual(["Default", "Team bucket"]);
     await act(async () => {
-      fireEvent.change(select, { target: { value: "ds1" } });
+      fireEvent.click(within(switcher).getByRole("button", { name: "New workspace" }));
     });
+    await waitFor(() => expect(datastoreGets(fetchFn)).toBe(1));
+    await typeWorkspaceName("notes");
+
+    const storage = await goToStorage();
+    expect(within(storage).getAllByRole("radio")).toHaveLength(2);
+    expect((within(storage).getByRole("radio", { name: "Default" }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(within(storage).getByRole("radio", { name: "Team bucket" }));
     await clickCreate();
 
     await waitFor(() => expect(createPost(fetchFn)).toBeDefined());
@@ -326,27 +310,30 @@ describe("cloud host: create in a named datastore", () => {
 
   it("leaves datastore out when the built-in default stays picked", async () => {
     const fetchFn = await setup(datastoresJson([DS_DEFAULT, DS_TEAM]));
-    await openFocusAndTypeName("notes");
-    await screen.findByRole("combobox", { name: "Store in" });
+    await openFormAndTypeName("notes");
+    await goToStorage();
     await clickCreate();
     await waitFor(() => expect(createPost(fetchFn)).toBeDefined());
     expect(JSON.parse(String(createPost(fetchFn)!.body))).toEqual({ name: "notes", kind: "project" });
   });
 
-  it("shows no Store in with only the built-in datastore", async () => {
+  it("has no Storage step with only the built-in datastore", async () => {
     const fetchFn = await setup(datastoresJson([DS_DEFAULT]));
-    await openFocusAndTypeName("notes");
+    await openFormAndTypeName("notes");
     await waitFor(() => expect(datastoreGets(fetchFn)).toBe(1));
-    expect(screen.queryByRole("combobox", { name: "Store in" })).toBeNull();
+    expect(screen.getByText("Step 1 of 3")).toBeTruthy();
+    await press("Next");
+    await press("Next");
+    expect(screen.getByRole("button", { name: "Create" })).toBeTruthy();
   });
 
-  it("a failed list hides Store in and creation still works", async () => {
+  it("a failed list drops the Storage step and creation still works", async () => {
     const fetchFn = await setup(
       () => new Response(JSON.stringify({ oops: true }), { status: 500, headers: { "Content-Type": "application/json" } })
     );
-    await openFocusAndTypeName("notes");
+    await openFormAndTypeName("notes");
     await waitFor(() => expect(datastoreGets(fetchFn)).toBe(1));
-    expect(screen.queryByRole("combobox", { name: "Store in" })).toBeNull();
+    expect(screen.getByText("Step 1 of 3")).toBeTruthy();
     await clickCreate();
     await waitFor(() => expect(createPost(fetchFn)).toBeDefined());
     expect(JSON.parse(String(createPost(fetchFn)!.body))).toEqual({ name: "notes", kind: "project" });
@@ -379,16 +366,16 @@ describe("cloud host: create in a named datastore", () => {
     );
     stubGlobalFetch(fetchFn);
     await renderAndSettle(storeWith(fetchFn as unknown as typeof fetch));
-    await openFocusAndTypeName("notes");
-    const select = await screen.findByRole("combobox", { name: "Store in" });
-    await act(async () => {
-      fireEvent.change(select, { target: { value: "ds1" } });
-    });
+    await openFormAndTypeName("notes");
+    fireEvent.click(within(await goToStorage()).getByRole("radio", { name: "Team bucket" }));
     await clickCreate();
     await waitFor(() => expect(screen.getByText("That datastore no longer exists; pick another.")).toBeTruthy());
     await waitFor(() => expect(gets).toBe(2));
-    // The fresh list has only the built-in: the select is gone.
-    await waitFor(() => expect(screen.queryByRole("combobox", { name: "Store in" })).toBeNull());
+    // The fresh list has only the built-in: the Storage step is gone, the
+    // refusal stays readable, and the summary says where a retry would go.
+    await waitFor(() => expect(screen.getByText("Step 3 of 3")).toBeTruthy());
+    expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toBe("That datastore no longer exists; pick another.");
+    expect(screen.getByLabelText("Summary").textContent).toContain("Default");
   });
 });
 
@@ -397,7 +384,7 @@ describe("cloud host: create in a named datastore", () => {
 // ---------------------------------------------------------------------------
 
 describe("cloud host: seed a new workspace from a picked folder", () => {
-  it("auto-fills the name, uploads only .md/.html with the folder segment stripped, in order", async () => {
+  it("uploads only .md/.html with the folder segment stripped, in order", async () => {
     const fetchFn = mswFetch(
       ...cloudRoutes([
         http.get(`*/v1/workspaces/${NEW_WS}/docs`, () => docsPageResponse([], null)),
@@ -409,7 +396,7 @@ describe("cloud host: seed a new workspace from a picked folder", () => {
     stubGlobalFetch(fetchFn);
     await renderAndSettle(storeWith(fetchFn as unknown as typeof fetch));
 
-    await openWorkspacePicker();
+    await openAtDocuments();
     await pickFolder([
       seedFile("notes/a.md", "# A"),
       seedFile("notes/sub/b.html", "<p>B</p>"),
@@ -419,10 +406,6 @@ describe("cloud host: seed a new workspace from a picked folder", () => {
       seedFile("notes/README.MD", "# upper"),
     ]);
 
-    // The untouched name field took the top-level folder's name.
-    const nameField = screen.getByRole("textbox", { name: "Workspace name" }) as HTMLInputElement;
-    expect(nameField.value).toBe("notes");
-    // ...and the picker summarised what will be uploaded.
     expect(screen.getByText("3 documents from notes")).toBeTruthy();
 
     await clickCreate();
@@ -467,7 +450,7 @@ describe("cloud host: seed a new workspace from a picked folder", () => {
     stubGlobalFetch(fetchFn);
     await renderAndSettle(storeWith(fetchFn as unknown as typeof fetch));
 
-    await openWorkspacePicker();
+    await openAtDocuments();
     await pickFolder([
       seedFile("notes/a.md", "# A"),
       seedFile("notes/b.md", "# B"),
@@ -507,28 +490,31 @@ describe("cloud host: seed a new workspace from a picked folder", () => {
     stubGlobalFetch(fetchFn);
     await renderAndSettle(storeWith(fetchFn as unknown as typeof fetch));
 
-    await openWorkspacePicker();
+    await openAtDocuments();
     const input = screen.getByTestId("cloud-workspace-folder-input") as HTMLInputElement;
     const clickSpy = vi.spyOn(input, "click");
     fireEvent.click(screen.getByRole("button", { name: "Choose folder…" }));
     expect(clickSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("leaves a name the user typed alone when a folder is picked afterwards", async () => {
+  it("Remove forgets the folder: nothing is uploaded", async () => {
     const fetchFn = mswFetch(
       ...cloudRoutes([
         http.get(`*/v1/workspaces/${NEW_WS}/docs`, () => docsPageResponse([], null)),
         http.get("*/v1/workspaces", () => workspacesResponse([NEW_SUMMARY])),
+        http.post("*/v1/workspaces", createdResponse),
       ])
     );
     stubGlobalFetch(fetchFn);
     await renderAndSettle(storeWith(fetchFn as unknown as typeof fetch));
 
-    await openFormAndTypeName("Field notes");
+    await openAtDocuments();
     await pickFolder([seedFile("notes/a.md", "# A")]);
-
-    const nameField = screen.getByRole("textbox", { name: "Workspace name" }) as HTMLInputElement;
-    expect(nameField.value).toBe("Field notes");
+    await press("Remove folder");
+    expect(screen.queryByText("1 document from notes")).toBeNull();
+    await clickCreate();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(uploadedPaths(fetchFn)).toEqual([]);
   });
 });
 
@@ -604,7 +590,7 @@ describe("cloud host: one file failing does not abort the rest", () => {
     stubGlobalFetch(fetchFn);
     await renderAndSettle(storeWith(fetchFn as unknown as typeof fetch));
 
-    await openWorkspacePicker();
+    await openAtDocuments();
     await pickFolder([
       seedFile("notes/a.md", "# A"),
       seedFile("notes/b.md", "# B"),
@@ -620,6 +606,11 @@ describe("cloud host: one file failing does not abort the rest", () => {
     // Every file was attempted — the 413 aborted nothing.
     expect(uploadedPaths(fetchFn)).toEqual(["a.md", "b.md", "c.md"]);
 
+    // The workspace exists: nothing here can create a second one.
+    for (const name of ["Create", "Next", "Back", "Cancel"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+
     // Done adopts the workspace that WAS created and closes.
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Done" }));
@@ -632,10 +623,6 @@ describe("cloud host: one file failing does not abort the rest", () => {
     });
   });
 });
-
-// ---------------------------------------------------------------------------
-// 6: local host — the section must not render
-// ---------------------------------------------------------------------------
 
 // The seed-upload cap (MAX_SEED_UPLOADS): a large folder pick seeds only the
 // first N in-scope files, the picker summary says so, and out-of-scope files
@@ -681,7 +668,7 @@ describe("planSeedUploads cap", () => {
     );
     stubGlobalFetch(fetchFn);
     await renderAndSettle(storeWith(fetchFn as unknown as typeof fetch));
-    await openWorkspacePicker();
+    await openAtDocuments();
     await screen.findByRole("button", { name: "Choose folder…" });
 
     const files = Array.from({ length: MAX_SEED_UPLOADS + 7 }, (_, i) =>

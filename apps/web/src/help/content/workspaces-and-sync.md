@@ -2,9 +2,11 @@
 
 ## Workspaces
 
-A workspace is a set of documents saved in one **store**. The server's configuration file, `draftmesh.config.yml`, can name workspaces and the store each one uses; a workspace created later goes in the configured default store, or in a **datastore** an owner added in **Settings** → **Storage**. When the server has more than one datastore, **New workspace** offers a **Store in** choice. A workspace keeps the store it was created in.
+A workspace is a set of documents saved in one **store**. The server's configuration file, `draftmesh.config.yml`, can name workspaces and the store each one uses; a workspace created later goes in the configured default store, or in a **datastore** an owner added in **Settings** → **Storage**. A workspace keeps the store it was created in.
 
 Click the workspace name in the header to open the workspace switcher, and click a workspace to open it. You see every workspace on the server; your role decides what you can do in it (see **People, roles and policy**).
+
+To create a workspace, open the workspace switcher and choose **New workspace**. It asks one thing at a time: a name, the kind of workspace, where to save its documents (only when the server has more than one datastore), and, if you like, a folder on your computer to upload documents from. Nothing is created until you choose **Create**.
 
 ## Where documents are saved
 
