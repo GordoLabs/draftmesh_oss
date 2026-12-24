@@ -79,7 +79,7 @@ server:
 | `server.port` | `DRAFTMESH_PORT` | `4400` | The port, 0 to 65535 (0 takes any free port). `draftmesh start --port` overrides both. |
 | `server.publicOrigin` | `DRAFTMESH_PUBLIC_ORIGIN` | none | The address people use to reach the server, as a bare origin such as `https://docs.example.com` (no path, query or fragment). With none, it is `http://<bind>:<port>` once the server is listening. Links the server prints, sign-in cookies and the Host allowlist follow it. |
 | `server.webDist` | (none) | none | A folder holding a built web UI (`index.html`). With none, the UI bundled with the package is served; without a UI only the API is served. |
-| `server.trustedProxy` | `DRAFTMESH_TRUSTED_PROXY` | `false` | Set `true` only behind a proxy that sets or appends to `X-Forwarded-For`: the sign-in rate limits (builtin password sign-in, the oidc and workos flows, `/cli/token`) then key on the client address that header names instead of the proxy's. The bundled `docker-compose.yml` sets it for Caddy. |
+| `server.trustedProxy` | `DRAFTMESH_TRUSTED_PROXY` | `false` | Set `true` only behind a proxy that sets or appends to `X-Forwarded-For`: the sign-in rate limits (builtin password sign-in, requests to join, the oidc and workos flows, `/cli/token`) then key on the client address that header names instead of the proxy's. The bundled `docker-compose.yml` sets it for Caddy. |
 | `server.manageDatastores` | `DRAFTMESH_MANAGE_DATASTORES` | `true` | Lets an owner add and remove datastores in Settings → Storage (see [Datastores added in Settings](#datastores-added-in-settings)). Set `false` to turn that off: datastores already added stay listed and can still be picked for new workspaces. |
 
 ### `auth`
@@ -87,6 +87,7 @@ server:
 | Key | Environment variable | Default | Meaning |
 |---|---|---|---|
 | `auth.provider` | `DRAFTMESH_AUTH_PROVIDER` | follows the bind | Who signs in: `none`, `builtin`, `oidc` or `workos` (see [Sign-in](#sign-in)). With none named, a loopback bind means `none` and any other bind means `builtin`. |
+| `auth.allowRegistration` | `DRAFTMESH_ALLOW_REGISTRATION` | `false` | Lets people ask to join; an owner approves or declines each request (see [Requests to join](#requests-to-join)). Refused with provider `none`. |
 | `auth.oidc.issuer` | `DRAFTMESH_OIDC_ISSUER` | (required for `oidc`) | The identity provider's issuer URL; https, or http only for a loopback host. |
 | `auth.oidc.clientId` | `DRAFTMESH_OIDC_CLIENT_ID` | (required for `oidc`) | The client id registered with the identity provider. |
 | `auth.oidc.clientSecret` | `DRAFTMESH_OIDC_CLIENT_SECRET` | none | The client secret, for a confidential client. Prefer the environment variable to the file. |
@@ -212,6 +213,38 @@ auth:
   oidc:
     issuer: "https://id.example.com"
     clientId: draftmesh
+```
+
+### Requests to join
+
+By default the only way in is an invite from an owner. Set `auth.allowRegistration: true` to also let
+people ask to join:
+
+- With `builtin`, the sign-in page links to a form at `/auth/register`.
+- With `oidc` and `workos`, someone who signs in without an invite becomes a request. The provider must
+  have verified their email, unless `auth.oidc.requireVerifiedEmail` is `false`.
+
+Nobody gets in until an owner approves the request in **Settings** → **Members** and picks a role, editor
+or commenter. DraftMesh sends no email, so owners need to look there, and need to tell the person once
+they are approved.
+
+Each request has a code, such as `K7QF-3MXD`, which the person sees when they ask. With `builtin`, anyone
+can type anyone's email address, so ask the person for their code and approve only the request that shows
+the same one. Two requests can carry the same address; approving one deletes the others.
+
+A declined request is deleted, and the person can ask again. A request nobody decides expires after 30
+days. At most 200 can wait at once; beyond that new ones are dropped. The `builtin` form does not say so,
+because that would reveal who has an account. If a person's code is not in the list, check whether they
+are already a member; if not, decline requests you don't want and ask them to send theirs again. Turning
+the setting off stops new requests; the ones already waiting can still be decided.
+
+```yaml
+server:
+  bind: 0.0.0.0
+  publicOrigin: "https://docs.example.com"
+auth:
+  provider: builtin
+  allowRegistration: true
 ```
 
 ## Exposure rules

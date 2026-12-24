@@ -630,6 +630,87 @@ describe.each([["file"], ["memory"]])("MetaStore contract (%s)", (variant: strin
     expect(await store.agents.list()).toHaveLength(1);
   });
 
+  // ---- registrations ----
+
+  describe("registrations", () => {
+    const ask = (email: string, over: Partial<Parameters<MetaStore["requestRegistration"]>[0]> = {}) =>
+      store.requestRegistration({
+        now: 1000, code: "CODE-1", member: { email, displayName: " Ada ", passwordHash: "hash-1" },
+        emailVerified: false, maxPending: 10, expireBefore: 0, ...over,
+      });
+
+    it("records a normalised request that is not a member", async () => {
+      const r = await ask(" Ada@Example.com ");
+      expect(r).toMatchObject({
+        ok: true, created: true,
+        registration: { code: "CODE-1", email: "ada@example.com", displayName: "Ada", passwordHash: "hash-1", externalSubject: null, emailVerified: false, createdAt: 1000 },
+      });
+      expect(await store.members.list()).toEqual([]);
+    });
+
+    it("keeps every request for an email, each with its own credential; approving one deletes the rest", async () => {
+      await ask("ada@example.com");
+      const second = await ask("ADA@example.com", { code: "CODE-2", member: { email: "ADA@example.com", displayName: "Ada", passwordHash: "hash-2" } });
+      if (!second.ok) throw new Error(second.error);
+      expect(second.created).toBe(true);
+      expect((await store.registrations.list()).map((r) => [r.code, r.passwordHash])).toEqual([["CODE-1", "hash-1"], ["CODE-2", "hash-2"]]);
+      expect(await store.approveRegistration({ id: second.registration.id, role: "editor", now: 2000 })).toMatchObject({ ok: true, member: { passwordHash: "hash-2" } });
+      expect(await store.registrations.list()).toEqual([]);
+    });
+
+    it("an external subject gets its own request back, even when full, and never someone else's", async () => {
+      const as = (externalSubject: string, code: string, maxPending = 10) =>
+        ask("ada@example.com", { code, maxPending, member: { email: "ada@example.com", displayName: "Ada", externalSubject } });
+      await as("x#1", "CODE-1");
+      expect(await as("x#2", "CODE-2")).toMatchObject({ created: true, registration: { code: "CODE-2" } });
+      expect(await as("x#1", "CODE-3", 1)).toMatchObject({ created: false, registration: { code: "CODE-1", externalSubject: "x#1" } });
+    });
+
+    it("refuses a member's email, and answers full before looking at the email", async () => {
+      await owner("owner@example.com");
+      expect(await ask("Owner@example.com")).toEqual({ ok: false, error: "already_member" });
+      await ask("ada@example.com");
+      for (const email of ["owner@example.com", "ada@example.com", "new@example.com"]) {
+        expect(await ask(email, { maxPending: 1 }), email).toEqual({ ok: false, error: "full" });
+      }
+    });
+
+    it("drops requests older than expireBefore", async () => {
+      await ask("old@example.com");
+      expect((await ask("new@example.com", { now: 5000, expireBefore: 1001, maxPending: 1 })).ok).toBe(true);
+      expect((await store.registrations.list()).map((r) => r.email)).toEqual(["new@example.com"]);
+    });
+
+    it("approve creates the member with its credential and deletes the request; it works once", async () => {
+      const r = await ask("ada@example.com", { member: { email: "ada@example.com", displayName: "Ada", externalSubject: "oidc:x#1" } });
+      if (!r.ok) throw new Error(r.error);
+      const done = await store.approveRegistration({ id: r.registration.id, role: "editor", now: 2000 });
+      expect(done).toMatchObject({ ok: true, member: { email: "ada@example.com", role: "editor", externalSubject: "oidc:x#1", passwordHash: null, createdAt: 2000 } });
+      expect(await store.registrations.list()).toEqual([]);
+      expect(await store.approveRegistration({ id: r.registration.id, role: "editor", now: 2000 })).toEqual({ ok: false, error: "not_found" });
+    });
+
+    it("accepting an invite clears that person's request", async () => {
+      const o = await owner();
+      await ask("ada@example.com");
+      await store.invites.create({ tokenHash: "inv", email: null, role: "commenter", createdBy: o.id, expiresAt: 9000 });
+      const r = await store.acceptInvite({
+        inviteTokenHash: "inv", now: 2000,
+        member: { email: "ada@example.com", displayName: "Ada", passwordHash: "hash-3" },
+        session: sessionInput("s1"),
+      });
+      expect(r.ok).toBe(true);
+      expect(await store.registrations.list()).toEqual([]);
+    });
+
+    it("remove returns the row once", async () => {
+      const r = await ask("ada@example.com");
+      if (!r.ok) throw new Error(r.error);
+      expect(await store.registrations.remove(r.registration.id)).toEqual(r.registration);
+      expect(await store.registrations.remove(r.registration.id)).toBeNull();
+    });
+  });
+
   it("calls after close() throw", async () => {
     await store.close();
     await expect(store.members.list()).rejects.toThrow();

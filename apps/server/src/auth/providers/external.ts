@@ -132,6 +132,8 @@ export interface ExternalRateLimits {
 export interface ExternalAuthProviderOptions extends ExternalProviderOptions {
   /** server.trustedProxy: from a proxy-range peer, key the limiters on the right-most public X-Forwarded-For entry. Default false. */
   trustedProxy?: boolean;
+  /** auth.allowRegistration: an uninvited sign-in becomes a request an owner decides. Default false. */
+  allowRegistration?: boolean;
   limits?: Partial<ExternalRateLimits>;
 }
 const MAX_CODE_LENGTH = 2048;
@@ -535,6 +537,7 @@ export function createExternalAuthProvider(
         identity,
         intent: flow.intent,
         requireVerifiedEmail: opts.requireVerifiedEmail,
+        allowRegistration: opts.allowRegistration === true,
         userAgent: userAgentOf(req),
         now: now(),
         log: ctx.log,
@@ -568,7 +571,7 @@ export function createExternalAuthProvider(
       return;
     }
     ctx.log(`auth: ${kind} sign-in refused (${result.error})`);
-    const refusal = refusalFor(result.error, result.email, upstream.label);
+    const refusal = refusalFor(result.error, result.email, upstream.label, result.code);
     page(
       req,
       res,
@@ -803,6 +806,16 @@ const REFUSALS: Readonly<Record<ExternalSignInError, Refusal>> = {
     title: "Not a member",
     message: (email) => `${email} is not a member of this DraftMesh. Ask an owner to invite you.`,
   },
+  registration_pending: {
+    status: 403,
+    title: "Waiting for approval",
+    message: (email) => `${email} is waiting for an owner of this DraftMesh to approve it. Sign in again once it is approved.`,
+  },
+  registration_full: {
+    status: 503,
+    title: "Not taking requests",
+    message: () => ERROR_MESSAGES.registration_full,
+  },
   member_disabled: {
     status: 403,
     title: "Account turned off",
@@ -851,7 +864,10 @@ const REFUSALS: Readonly<Record<ExternalSignInError, Refusal>> = {
   },
 };
 
-function refusalFor(error: ExternalSignInError, email: string | null, label: string): { status: number; title: string; message: string } {
+function refusalFor(error: ExternalSignInError, email: string | null, label: string, code?: string): { status: number; title: string; message: string } {
   const entry = REFUSALS[error];
-  return { status: entry.status, title: entry.title, message: entry.message(email ?? "This account", label) };
+  const message = entry.message(email ?? "This account", label);
+  // A request to join: the code is how the owner knows whose request it is.
+  const suffix = code !== undefined ? ` Your request code is ${code}. Give it to an owner, who needs it to approve you.` : "";
+  return { status: entry.status, title: entry.title, message: `${message}${suffix}` };
 }

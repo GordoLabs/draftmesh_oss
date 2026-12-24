@@ -274,7 +274,7 @@ describe("composeOssHost: a provider block missing (defensive)", () => {
     const cwd = tempCwd();
     const env = { DRAFTMESH_PORT: "0", DRAFTMESH_STORE: "temp:" };
     const base = await loadOssConfig({ cwd, env });
-    const broken = { ...base, auth: { provider } };
+    const broken = { ...base, auth: { provider, allowRegistration: false } };
     const logs: string[] = [];
     await expect(composeOssHost(broken, { log: (l) => logs.push(l) })).rejects.toBeInstanceOf(ConfigError);
     expect(logs.join("\n")).not.toContain("DraftMesh is running");

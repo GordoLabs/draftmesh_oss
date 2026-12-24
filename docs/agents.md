@@ -75,7 +75,7 @@ to people: a person always gets their role.
 
 These actions belong to owners. No role and no policy rule can give them to an agent:
 
-- `manage_members`: list, invite, promote and disable members.
+- `manage_members`: list, invite, promote and disable members, and decide requests to join.
 - `manage_credentials`: add and disable agents, and revoke other people's tokens.
 - `manage_policy`: change the policy file.
 - `manage_storage`: change where workspaces are stored.

@@ -58,6 +58,7 @@ describe("auth.oidc", () => {
   it("loads from env alone with every default", async () => {
     const cfg = await load({ env: OIDC_MIN });
     expect(cfg.auth).toEqual({
+      allowRegistration: false,
       provider: "oidc",
       oidc: {
         issuer: "https://id.example.com/realms/x",
@@ -206,6 +207,7 @@ describe("auth.workos", () => {
   it("loads the required keys from env with every default", async () => {
     const cfg = await load({ env: WORKOS_MIN });
     expect(cfg.auth).toEqual({
+      allowRegistration: false,
       provider: "workos",
       workos: { clientId: "client_123", apiKey: "sk_test_abc", authkitDomain: null, endSessionOnLogout: true, name: "WorkOS" },
     });
@@ -248,7 +250,7 @@ describe("auth.workos", () => {
 describe("blocks", () => {
   it("the inactive block is key-checked only", async () => {
     const cfg = await load({ yaml: "auth:\n  provider: builtin\n  oidc:\n    clientId: dm\n" });
-    expect(cfg.auth).toEqual({ provider: "builtin" });
+    expect(cfg.auth).toEqual({ provider: "builtin", allowRegistration: false });
     const err = await refusal({ yaml: "auth:\n  provider: builtin\n  oidc:\n    clientId: dm\n    bogus: 1\n" });
     expect(err.message).toBe(
       'Unknown config key "auth.oidc.bogus"; remove it (allowed under auth.oidc: issuer, clientId, clientSecret, scopes, name, requireVerifiedEmail, endSessionOnLogout, mcpOAuth, mcpAudience).',

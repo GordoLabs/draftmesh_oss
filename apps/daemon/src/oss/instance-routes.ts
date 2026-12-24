@@ -1,5 +1,5 @@
 // Phase 2 (instance-admin unit): the owner-gated `/v1/instance/*` JSON routes (p2-interfaces §10):
-// members, invites, agents and personal API tokens. The Settings UI over them is Phase 5.
+// members, invites, registration requests, agents and personal API tokens. The Settings UI over them is Phase 5.
 // Named datastores (Settings → Storage): GET for any member; POST/DELETE owner-only
 // (manage_storage) and behind the operator switch server.manageDatastores.
 //
@@ -11,7 +11,7 @@
 //    which paths exist.
 //  - Owner-only verbs are decided by the policy floor table (ROLE_DEFAULTS[role][manage_*]), never by
 //    comparing role strings.
-//  - Records are serialized field by field: no passwordHash, no tokenHash, ever. A raw secret appears
+//  - Records are serialized field by field: no passwordHash, no externalSubject, no tokenHash, ever. A raw secret appears
 //    only in the single 201 that minted it (POST agents / POST tokens / the invite url).
 //  - Every mutation appends an activity row naming the calling member; no row carries a secret.
 //  - A datastore's store URL never leaves the server: not in a response, an error detail (beyond
@@ -31,9 +31,11 @@ import {
   type MemberRecord,
   type MetaAgentRole,
   type MetaStore,
+  type RegistrationRecord,
   type TokenRecord,
 } from "@draftmesh/platform/meta/meta-store";
 import type { AuthProviderKind } from "@draftmesh/server/auth/provider";
+import { REGISTRATION_TTL_MS } from "@draftmesh/server/auth/providers/builtin-core";
 import type { OssCaller } from "@draftmesh/server/oss/identity";
 import type { SyncErrorCode } from "@draftmesh/contracts";
 import { errorEnvelope, tryDecodeSegment } from "../routes/respond.js";
@@ -56,6 +58,9 @@ export const SELF_CHANGE_REFUSAL = "You cannot change your own role or disable y
 export const LAST_OWNER_REFUSAL =
   "That change would leave this server without an active owner: it is the last owner.";
 
+export const ALREADY_MEMBER_REFUSAL =
+  "Someone with this email address is already a member. Decline this request.";
+
 export const DATASTORES_DISABLED_REFUSAL =
   "Adding and removing datastores is turned off on this server by its operator (server.manageDatastores).";
 
@@ -72,6 +77,8 @@ export interface InstanceRoutesOptions {
   admin: InstanceAdmin;
   meta: MetaStore;
   providerKind: AuthProviderKind;
+  /** auth.allowRegistration. Requests already waiting stay listed and decidable when it is off. */
+  allowRegistration?: boolean;
   /** Absent: /v1/instance/datastores is not served (404). */
   datastores?: InstanceDatastoreOptions;
   now?: () => number;
@@ -110,6 +117,17 @@ function inviteJson(i: InviteRecord): JsonObject {
     acceptedAt: i.acceptedAt,
     acceptedBy: i.acceptedBy,
     revokedAt: i.revokedAt,
+  };
+}
+
+function registrationJson(r: RegistrationRecord): JsonObject {
+  return {
+    id: r.id,
+    code: r.code,
+    email: r.email,
+    emailVerified: r.emailVerified,
+    displayName: r.displayName,
+    createdAt: r.createdAt,
   };
 }
 
@@ -287,9 +305,9 @@ function badRequest(res: http.ServerResponse, detail: string): void {
 // Routing
 // ---------------------------------------------------------------------------
 
-const ROUTE_RE = /^\/v1\/instance\/(members|invites|agents|tokens|datastores)(?:\/([^/]+))?$/;
+const ROUTE_RE = /^\/v1\/instance\/(members|invites|registrations|agents|tokens|datastores)(?:\/([^/]+))?$/;
 
-type Resource = "members" | "invites" | "agents" | "tokens" | "datastores";
+type Resource = "members" | "invites" | "registrations" | "agents" | "tokens" | "datastores";
 
 export function createInstanceRoutes(opts: InstanceRoutesOptions): OssInstanceRoutes {
   const { admin, meta } = opts;
@@ -422,6 +440,37 @@ export function createInstanceRoutes(opts: InstanceRoutesOptions): OssInstanceRo
       return;
     }
     await audit(caller, "invite.revoked", { inviteId: id });
+    send(res, 200, { ok: true });
+  }
+
+  // ---- registrations (requests to join) ----
+
+  async function approveRegistration(req: http.IncomingMessage, res: http.ServerResponse, caller: MemberCaller, id: string): Promise<void> {
+    const body = await readJsonObject(req, res, ["role"]);
+    if (body === null) return;
+    const role = body["role"];
+    if (!isInviteRole(role)) {
+      badRequest(res, "role must be editor or commenter.");
+      return;
+    }
+    const result = await meta.approveRegistration({ id, role, now: now() });
+    if (!result.ok) {
+      if (result.error === "not_found") sendError(res, "not_found");
+      else sendError(res, "already_exists", { detail: ALREADY_MEMBER_REFUSAL });
+      return;
+    }
+    await audit(caller, "registration.approved", { registrationId: id, memberId: result.member.id, role });
+    send(res, 200, { member: memberJson(result.member) });
+  }
+
+  async function declineRegistration(req: http.IncomingMessage, res: http.ServerResponse, caller: MemberCaller, id: string): Promise<void> {
+    req.resume();
+    const removed = await meta.registrations.remove(id);
+    if (removed === null) {
+      sendError(res, "not_found");
+      return;
+    }
+    await audit(caller, "registration.declined", { registrationId: id, email: removed.email });
     send(res, 200, { ok: true });
   }
 
@@ -727,6 +776,28 @@ export function createInstanceRoutes(opts: InstanceRoutesOptions): OssInstanceRo
           return true;
         }
         return false;
+      case "registrations": {
+        const known = (id === null && method === "GET") || (id !== null && (method === "POST" || method === "DELETE"));
+        if (!known) return false;
+        if (!may(caller, "manage_members")) {
+          capabilityTooLow(req, res);
+          return true;
+        }
+        if (id === null) {
+          req.resume();
+          // Expired requests (and their password hashes) go here too, not only when a new one arrives.
+          await meta.registrations.deleteExpired(now() - REGISTRATION_TTL_MS);
+          send(res, 200, {
+            enabled: opts.allowRegistration === true,
+            registrations: (await meta.registrations.list()).map(registrationJson),
+          });
+        } else if (method === "POST") {
+          await approveRegistration(req, res, caller, id);
+        } else {
+          await declineRegistration(req, res, caller, id);
+        }
+        return true;
+      }
       case "agents":
         if (id === null && method === "POST") {
           await createAgent(req, res, caller);

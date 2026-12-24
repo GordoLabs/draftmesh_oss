@@ -45,7 +45,7 @@ export interface AuthProvider {
   start(): Promise<void>;
   /** Cookie authentication; null for no/invalid/expired/revoked session or disabled member. Never throws on bad input. */
   authenticate(req: http.IncomingMessage): Promise<AuthenticatedMember | null>;
-  /** True for the provider's own routes (builtin: /auth/setup, /auth/login, /auth/logout, /auth/invite). */
+  /** True for the provider's own routes (builtin: /auth/setup, /auth/login, /auth/logout, /auth/invite, and /auth/register when enabled). */
   ownsRoute(method: string, pathname: string): boolean;
   /** Serve an owned route. The front has already applied the Host allowlist and, for POST, the Origin rule. */
   handleRoute(req: http.IncomingMessage, res: http.ServerResponse): Promise<void>;
@@ -85,7 +85,8 @@ export interface IssuedSession {
 export type BuiltinAuthError =
   | "invalid_setup_token" | "already_claimed" | "invalid_credentials" | "rate_limited"
   | "invalid_invite" | "invite_expired" | "email_taken" | "email_mismatch"
-  | "weak_password" | "invalid_email" | "invalid_name";
+  | "weak_password" | "invalid_email" | "invalid_name"
+  | "registration_full";
 export type BuiltinResult<T> = { ok: true; value: T } | { ok: false; error: BuiltinAuthError };
 
 export interface BuiltinAuthCore {
@@ -95,6 +96,12 @@ export interface BuiltinAuthCore {
   issueSetupToken(): Promise<{ token: string; url: string; expiresAt: number }>;
   claimOwner(input: { setupToken: string; email: string; displayName: string; password: string; userAgent: string | null }): Promise<BuiltinResult<IssuedSession>>;
   login(input: { email: string; password: string; remoteKey: string; userAgent: string | null }): Promise<BuiltinResult<IssuedSession>>;
+  /**
+   * Record a request to join (auth.allowRegistration; the caller gates on it). Signs nobody in. The
+   * answer has the same shape for a new, an already waiting and an already registered email: a code
+   * for this request, which the requester passes to the owner so the owner knows whose it is.
+   */
+  register(input: { email: string; displayName: string; password: string }): Promise<BuiltinResult<{ code: string }>>;
   logout(sessionId: string): Promise<void>;
   /** Cookie header → active member + live session (touches lastSeenAt at most once per minute). */
   authenticateCookie(cookieHeader: string | string[] | undefined): Promise<AuthenticatedMember | null>;

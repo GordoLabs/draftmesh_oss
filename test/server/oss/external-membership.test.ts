@@ -558,6 +558,54 @@ describe("external membership (signInExternal)", () => {
     });
   });
 
+  describe("allowRegistration", () => {
+    it("records a verified, uninvited login as one request: no member, no session", async () => {
+      await owner();
+      const r = await run({ allowRegistration: true });
+      expect(r).toEqual({ ok: false, error: "registration_pending", email: "ada@example.com", code: expect.stringMatching(/^[2-9A-Z]{4}-[2-9A-Z]{4}$/) });
+      expect(await run({ allowRegistration: true })).toEqual(r);
+      expect(await meta.registrations.list()).toMatchObject([
+        { email: "ada@example.com", emailVerified: true, externalSubject: KEY, passwordHash: null },
+      ]);
+      expect(await meta.members.list()).toHaveLength(1);
+      expect((await meta.activity.list({ limit: 100 })).filter((a) => a.action === "registration.requested")).toHaveLength(1);
+    });
+    it("another subject with the same email gets its own request and code", async () => {
+      await owner();
+      const loose = { allowRegistration: true, requireVerifiedEmail: false };
+      const mallory = await run({ ...loose, identity: identity({ subject: "mallory", emailVerified: false }) });
+      const ada = await run(loose);
+      if (mallory.ok || ada.ok) throw new Error("signed in");
+      expect(ada.code).not.toBe(mallory.code);
+      const mine = (await meta.registrations.list()).find((r) => r.code === ada.code);
+      expect(mine).toMatchObject({ externalSubject: KEY, emailVerified: true });
+      await meta.approveRegistration({ id: mine!.id, role: "editor", now });
+      expect((await run(loose)).ok).toBe(true);
+      expect((await run({ ...loose, identity: identity({ subject: "mallory", emailVerified: false }) })).ok).toBe(false);
+    });
+    it("after approval the same subject signs in", async () => {
+      await owner();
+      await run({ allowRegistration: true });
+      const [request] = await meta.registrations.list();
+      await meta.approveRegistration({ id: request!.id, role: "commenter", now });
+      const r = await run({ allowRegistration: true });
+      expect(r).toMatchObject({ ok: true, path: "subject", issued: { member: { role: "commenter" } } });
+    });
+    it("off: refused as not_invited and nothing is recorded", async () => {
+      await owner();
+      expect(await run()).toMatchObject({ ok: false, error: "not_invited" });
+      expect(await meta.registrations.list()).toEqual([]);
+    });
+    it("an open invite still wins, and an unverified or bad-invite sign-in records nothing", async () => {
+      await owner();
+      expect(await run({ allowRegistration: true, identity: identity({ emailVerified: false }) })).toMatchObject({ error: "email_unverified" });
+      expect(await run({ allowRegistration: true, intent: { kind: "invite", inviteTokenHash: "nope" } })).toMatchObject({ error: "invalid_invite" });
+      expect(await meta.registrations.list()).toEqual([]);
+      await invite({ email: "ada@example.com" });
+      expect(await run({ allowRegistration: true })).toMatchObject({ ok: true, path: "invite_matched" });
+    });
+  });
+
   describe("checkInviteToken", () => {
     it("accepts an open invite without consuming it", async () => {
       const { raw, record } = await invite({ email: "ada@example.com" });

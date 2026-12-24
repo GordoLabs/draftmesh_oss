@@ -35,6 +35,26 @@ export interface NewInvite {
   tokenHash: string; email: string | null; role: InviteRole; createdBy: string; expiresAt: number;
 }
 
+/** A request to join (auth.allowRegistration), waiting for an owner. Not a member: it signs nobody in. */
+export interface RegistrationRecord {
+  id: string; displayName: string;
+  /** Not unique: anyone can ask in anyone's name. */
+  email: string;
+  /** Shown to the requester and the owner, so the owner can tell whose request this is. Not a secret credential. */
+  code: string;
+  /** Exactly one of the two is set. Neither ever leaves the server. */
+  passwordHash: string | null; externalSubject: string | null;
+  /** True only when an identity provider vouched for the address. */
+  emailVerified: boolean;
+  createdAt: number;
+}
+export type RegistrationRequestResult =
+  | { ok: true; registration: RegistrationRecord; /** false: this external subject was already waiting (left as it was) */ created: boolean }
+  | { ok: false; error: "full" | "already_member" };
+export type ApproveRegistrationResult =
+  | { ok: true; member: MemberRecord }
+  | { ok: false; error: "not_found" | "already_member" };
+
 export interface SessionRecord {
   id: string; tokenHash: string; memberId: string; csrf: string;
   createdAt: number; expiresAt: number; lastSeenAt: number; revokedAt: number | null;
@@ -146,6 +166,13 @@ export interface MetaStore {
     list(): Promise<InviteRecord[]>;
     revoke(id: string, at: number): Promise<boolean>;                   // false if unknown/already used/revoked
   };
+  registrations: {
+    list(): Promise<RegistrationRecord[]>;                               // createdAt ascending
+    /** Deletes requests made before `before`; how many. */
+    deleteExpired(before: number): Promise<number>;
+    /** Deletes the request. The deleted row, or null when unknown (already decided). */
+    remove(id: string): Promise<RegistrationRecord | null>;
+  };
   sessions: {
     create(input: NewSession): Promise<SessionRecord>;
     getByTokenHash(tokenHash: string): Promise<SessionRecord | null>;
@@ -216,6 +243,19 @@ export interface MetaStore {
     member: NewCredentialedMember;
     session: Omit<NewSession, "memberId">;
   }): Promise<AcceptInviteResult>;
+  /**
+   * Record a request to join. In order: requests older than `expireBefore` are dropped; an external
+   * subject already waiting gets its own request back; `full` when `maxPending` are waiting (before
+   * any look at the email). A member's email takes no slot, so a caller must not show `full` to someone
+   * who has not proved the email is theirs; `already_member` when a member holds
+   * the email or subject. Another request for the same email is recorded beside it, never merged or
+   * dropped. One transaction.
+   */
+  requestRegistration(input: {
+    now: number; code: string; member: NewCredentialedMember; emailVerified: boolean; maxPending: number; expireBefore: number;
+  }): Promise<RegistrationRequestResult>;
+  /** Creates the member with `role` from the request and deletes every request for that email. No session. One transaction. */
+  approveRegistration(input: { id: string; role: InviteRole; now: number }): Promise<ApproveRegistrationResult>;
   /** Creates the agent and its first token together. */
   createAgentWithToken(input: { agent: NewAgent; token: Omit<NewToken, "agentId" | "memberId" | "kind"> }):
     Promise<{ agent: AgentRecord; token: TokenRecord }>;

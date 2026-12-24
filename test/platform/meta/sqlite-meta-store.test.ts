@@ -95,6 +95,45 @@ describe("SQLite MetaStore", () => {
     expect(await s2.kv.get(KV_INSTALL, "id")).not.toBeNull();
   });
 
+  it("upgrades a version 1 file in place, keeping its rows", async () => {
+    const file = join(dir, "meta.db");
+    const s1 = await openSqliteMetaStore(file);
+    const o = await s1.members.create({ email: "o@example.com", displayName: "O", role: "owner", passwordHash: "h" });
+    await s1.close();
+    // Version 1 is this schema without the registration table.
+    const db = raw(file);
+    db.exec("DROP TABLE registration; PRAGMA user_version = 1");
+    db.close();
+
+    const [a, b] = await Promise.all([track(openSqliteMetaStore(file)), track(openSqliteMetaStore(file))]);
+    expect(await a!.members.list()).toEqual([o]);
+    const asked = await b!.requestRegistration({
+      now: 1, code: "C", member: { email: "a@example.com", displayName: "A", passwordHash: "x" }, emailVerified: false, maxPending: 5, expireBefore: 0,
+    });
+    expect(asked.ok).toBe(true);
+    const check = raw(file);
+    try {
+      expect((check.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(SCHEMA_VERSION);
+    } finally {
+      check.close();
+    }
+  });
+
+  it("refuses another application's version 1 file and leaves it untouched", async () => {
+    const file = join(dir, "foreign-v1.db");
+    const db = raw(file);
+    db.exec("CREATE TABLE other (x INTEGER); PRAGMA user_version = 1");
+    db.close();
+    await expect(openSqliteMetaStore(file)).rejects.toThrow("not a DraftMesh meta store");
+    const check = raw(file);
+    try {
+      expect((check.prepare("PRAGMA user_version").get() as { user_version: number }).user_version).toBe(1);
+      expect((check.prepare("SELECT name FROM sqlite_master").all() as { name: string }[]).map((t) => t.name)).toEqual(["other"]);
+    } finally {
+      check.close();
+    }
+  });
+
   it("refuses a file created by a newer schema", async () => {
     const file = join(dir, "meta.db");
     const s = await openSqliteMetaStore(file);

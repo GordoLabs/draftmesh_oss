@@ -1,8 +1,8 @@
 /**
  * The OSS `builtin` AuthProvider (p2-interfaces §4): email + password accounts held in the
  * MetaStore, cookie sessions, and server-rendered pages for first-run owner setup, sign-in,
- * sign-out and invite acceptance. Logic lives in `builtin-core.ts`; HTML and form handling in
- * `builtin-pages.ts`. This file composes them into the provider the front door calls.
+ * sign-out, invite acceptance and (auth.allowRegistration) requests to join. Logic lives in
+ * `builtin-core.ts`; HTML and form handling in `builtin-pages.ts`. This file composes them into the provider the front door calls.
  *
  * First run: `start()` mints a one-time setup token and prints its link through `ctx.log` (the
  * operator's terminal). Each restart before the owner exists prints a new link and invalidates the
@@ -26,11 +26,16 @@ export interface BuiltinAuthProviderOptions {
    * public X-Forwarded-For entry (client-rate-limit.ts) instead of the proxy's address. Default false.
    */
   trustedProxy?: boolean;
+  /** auth.allowRegistration: serve /auth/register, where people ask to join and an owner approves. Default false. */
+  allowRegistration?: boolean;
 }
 
 export function createBuiltinAuthProvider(ctx: AuthProviderContext, opts: BuiltinAuthProviderOptions = {}): AuthProvider {
   const core = createBuiltinAuthCore(ctx);
-  const routes = createBuiltinRoutes(core, ctx, { trustedProxy: opts.trustedProxy === true });
+  const routes = createBuiltinRoutes(core, ctx, {
+    trustedProxy: opts.trustedProxy === true,
+    allowRegistration: opts.allowRegistration === true,
+  });
 
   const authenticate = async (req: http.IncomingMessage): Promise<AuthenticatedMember | null> => {
     try {

@@ -34,7 +34,7 @@ describe("loadOssConfig defaults", () => {
     const cfg = await loadOssConfig({ cwd, env: {} });
     expect(cfg).toEqual({
       server: { bind: "127.0.0.1", port: 4400, publicOrigin: null, webDist: null, trustedProxy: false, manageDatastores: true },
-      auth: { provider: "none" },
+      auth: { provider: "none", allowRegistration: false },
       meta: { url: "sqlite:./.draftmesh/meta.db" },
       baseDir: cwd,
       defaultStore: "file:./.draftmesh/workspaces/{id}",
@@ -181,7 +181,7 @@ describe("loadOssConfig file", () => {
     const dir = path.join(cwd, "conf");
     expect(cfg).toEqual({
       server: { bind: "127.0.0.1", port: 4555, publicOrigin: "https://docs.example.com", webDist: path.join(dir, "web"), trustedProxy: false, manageDatastores: true },
-      auth: { provider: "builtin" },
+      auth: { provider: "builtin", allowRegistration: false },
       meta: { url: "sqlite:./data/meta.db" },
       baseDir: dir,
       defaultStore: "temp:runtime",
@@ -410,6 +410,21 @@ describe("loadOssConfig exposure allowed", () => {
       const cfg = await loadOssConfig({ cwd, env: { DRAFTMESH_BIND: bind } });
       expect(cfg.server.bind).toBe(bind);
     }
+  });
+});
+
+describe("auth.allowRegistration", () => {
+  it("defaults to false; the file and the env (which wins) turn it on and off", async () => {
+    expect((await loadOssConfig({ cwd, env: {} })).auth.allowRegistration).toBe(false);
+    await writeConfig("auth: { provider: builtin, allowRegistration: true }\n");
+    expect((await loadOssConfig({ cwd, env: {} })).auth.allowRegistration).toBe(true);
+    expect((await loadOssConfig({ cwd, env: { DRAFTMESH_ALLOW_REGISTRATION: "false" } })).auth.allowRegistration).toBe(false);
+  });
+
+  it("is refused with provider none (named or defaulted), and when not a boolean", async () => {
+    expect((await refusal({ yaml: "auth: { provider: none, allowRegistration: true }\n" })).message).toContain("auth.allowRegistration needs sign-in");
+    expect((await refusal({ yaml: "auth: { allowRegistration: true }\n" })).message).toContain("auth.allowRegistration needs sign-in");
+    expect((await refusal({ yaml: "auth: { provider: builtin, allowRegistration: maybe }\n" })).message).toContain("auth.allowRegistration");
   });
 });
 
