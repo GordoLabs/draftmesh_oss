@@ -347,6 +347,21 @@ describe("a limited server at rest", () => {
     expect(await s.rest()).toMatchObject({ webLimit: "off", releaseCommit: NEWER });
   });
 
+  it("deletes with the server's own configuration, and keeps it when that fails", async () => {
+    const s = world([live({ settings: wanted({ onlyCloudflare: false }) })], { releaseCommit: NEWER });
+    s.state.limitable = false;
+    s.deps.store.refreshTemplates = async () => { s.state.limitable = true; };
+    s.deps.store.settleTemplates = async () => { s.state.limitable = false; };
+    const used: boolean[] = [];
+    s.deps.terraform.destroy = async () => { used.push(s.state.limitable); throw new DeployError({ title: "Offline.", hint: "" }); };
+    await s.rest();
+    await s.manager.upgrade("one");
+    expect((await s.rest()).stage).toBe("review");
+    await s.manager.destroy("one", DOMAIN);
+    expect(await s.rest()).toMatchObject({ stage: "ready", webLimit: "unavailable" });
+    expect(used).toEqual([false]);
+  });
+
   it("tells the window that it waits again after a new connection", async () => {
     const s = world([live()]);
     s.deps.terraform.plan = async () => { throw new DeployError({ title: "Expired.", hint: "" }); };

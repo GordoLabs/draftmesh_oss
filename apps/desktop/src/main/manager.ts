@@ -1421,6 +1421,7 @@ export function createManager(deps: ManagerDeps): Manager {
       const before = { stage: rt.stage, error: rt.error, progress: rt.progress };
       await stopFollow(rt);
       await terraform.discard(store.folder(id));
+      await restTemplates(rt).catch(() => undefined);
       Object.assign(rt, { stage: "removing", error: null, review: null, planned: null, progress: [], givenUp: false });
       emit(rt);
       const cloud = isCloud(rt);
