@@ -358,9 +358,18 @@ rolling back past such a change means restoring it.
 
 The project's pipelines run on [Woodpecker CI](https://woodpecker-ci.org), an open source CI server you
 host yourself. It works with Forgejo, Gitea, GitLab, GitHub and Bitbucket.
-[deploy/ci](../deploy/ci/README.md) has a server to start, and two pipelines to copy into your fork: one
-builds and pushes an image for every commit on `main`, the other deploys a build to the environment you
-name. Any other CI tool can run the same `env.sh ... deploy` command.
+[deploy/ci](../deploy/ci/README.md) has what you need:
+
+1. [Start a CI server](../deploy/ci/README.md#start-a-server) on a Linux machine of its own, never on the one
+   DraftMesh runs on.
+2. [Tie an environment to a branch](../deploy/ci/README.md#keep-a-server-on-a-branch): a branch of DraftMesh, or
+   one of your own copy. You choose whether a new commit goes live on a schedule (the default), within
+   15 minutes, or when somebody presses Deploy.
+
+Or [choose every build by hand](../deploy/ci/README.md#choose-every-build-by-hand) and promote the same image from
+staging to production. Any other CI tool can run the same `env.sh ... deploy` command.
+
+This works for environments on AWS and DigitalOcean set up with `env.sh`, not for a server the desktop app made.
 
 ## Look after it
 

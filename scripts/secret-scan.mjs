@@ -60,6 +60,7 @@ export const HOSTNAME_ALLOWED_FILES = Object.freeze(["README.md", "SECURITY.md"]
  */
 export const INFRA_VENDOR_ALLOWED_FILES = Object.freeze([
   "deploy/**",
+  ".woodpecker/deploy-*.yml", // written by deploy/ci/pipeline.sh, in somebody's own copy
   "apps/desktop/**",
   "test/deploy/**",
   "README.md",

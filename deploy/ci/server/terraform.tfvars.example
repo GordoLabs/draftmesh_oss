@@ -1,0 +1,13 @@
+# Copy to terraform.tfvars and edit. Pass the secret as TF_VAR_oauth_client_secret instead.
+domain   = "ci.example.com"
+host     = "203.0.113.20" # a machine of its own, never the DraftMesh server
+ssh_user = "root"
+# ssh_private_key_path = "~/.ssh/id_ed25519" # empty uses your SSH agent
+
+forge           = "github" # or gitlab, forgejo, gitea
+# forge_url     = "https://git.example.com" # forgejo and gitea, or a GitHub or GitLab server of your own
+oauth_client_id = "..."
+admins          = ["your-user-name"] # taking a name off does not remove that person (README.md)
+
+# max_workflows = 2       # about 4 GB of memory for each
+# approval_mode = "forks" # or pull_requests

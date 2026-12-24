@@ -6,7 +6,7 @@
 set -eu
 image="${1:?usage: scripts/ci/check-image.sh <image:tag>}"
 manifest="$(docker manifest inspect --verbose "$image")" || {
-  echo "$image cannot be pulled without signing in. Only commits on main have an image (image.yml)." >&2
+  echo "$image cannot be pulled without signing in. Was it built and pushed, and is it public?" >&2
   exit 1
 }
 printf '%s' "$manifest" | grep -q '"architecture": "amd64"' || { echo "$image has no x86-64 (amd64) build" >&2; exit 1; }
