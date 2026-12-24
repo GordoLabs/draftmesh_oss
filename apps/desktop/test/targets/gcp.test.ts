@@ -2,7 +2,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { decodeJwt, decodeProtectedHeader } from "jose";
 import { describe, expect, it, vi } from "vitest";
 import { createTargets } from "../../src/targets/index";
-import { calls, context, failure, fakeFetch, RECORD_CASES, settings, type Route } from "./helpers";
+import { calls, context, failure, fakeFetch, inOwnZone, RECORD_CASES, settings, type Route } from "./helpers";
 
 const privateKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }) as string;
 const KEY_LINE = privateKey.split("\n")[1]!;
@@ -136,8 +136,7 @@ describe("prepare", () => {
 
   it.each(RECORD_CASES)("an existing record, with %s", async (_, over, stops) => {
     const { gcp } = adapter({ ...ready, [`${DNS}/example-com/rrsets`]: { body: { rrsets: [{ type: "A" }] } } });
-    const deployedDns = over.deployedDns && { ...over.deployedDns, dnsZone: over.deployedDns.dnsZone.replace("ZONE", "example-com") };
-    const run = gcp.prepare(ctx("example-com", { ...over, deployedDns: deployedDns ?? null }));
+    const run = gcp.prepare(ctx("example-com", { ...over, ...inOwnZone(over, "example-com") }));
     if (stops) expect((await failure(run, SECRETS)).user.title).toContain("already a DNS record");
     else await expect(run).resolves.toEqual({});
   });

@@ -27,7 +27,7 @@ function record(id: string, extra: Partial<DeploymentRecord> = {}): DeploymentRe
       domain: "docs.example.com", name: "draftmesh", region: "nyc3", zone: "", size: "s", diskGb: 20, dnsZone: "",
       signIn: { kind: "builtin" }, image: { kind: "release" },
     },
-    releaseCommit: "0".repeat(40), hasResources: false, applied: false, everApplied: false, deployedDns: null,
+    releaseCommit: "0".repeat(40), hasResources: false, applied: false, everApplied: false, deployedDns: null, attemptedDns: null,
     removing: false, installFailed: false, ready: false, sshCidr: "", server: null, hostKey: null, outputs: null,
     ...extra,
   };
@@ -67,7 +67,7 @@ describe("records", () => {
 
   it.each([true, false])("fills in what a record from an earlier version lacks (applied: %s)", async (applied) => {
     const store = make();
-    const { accountId: _a, everApplied: _b, deployedDns: _c, removing: _d, installFailed: _e, ...old } = record("one", { hasResources: true, applied });
+    const { accountId: _a, everApplied: _b, deployedDns: _c, removing: _d, installFailed: _e, attemptedDns: _f, ...old } = record("one", { hasResources: true, applied });
     write(join(store.folder("one"), "record.json"), JSON.stringify(old));
     const filled = record("one", { hasResources: true, applied, everApplied: applied });
     expect(await store.get("one")).toEqual(filled);

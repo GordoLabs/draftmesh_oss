@@ -185,7 +185,8 @@ already have, follow [deploy/terraform](../deploy/terraform/README.md).)
    `terraform output -raw setup_link_command` prints. The server's log holds a one-time link. Open it
    within 24 hours and create the owner account. Restarting the server prints a new link.
 3. **Close SSH** if you like: set `ssh_allowed_cidrs = []` and apply again. This changes the firewall
-   only, not the machine.
+   only, not the machine. On Google Cloud, also set `close_other_ssh = true`: the `default` network has a
+   rule of its own that opens SSH on every machine, and an empty list does not change that.
 
 If the page does not come up, sign in with the `ssh` output and read
 `/var/log/cloud-init-output.log`.

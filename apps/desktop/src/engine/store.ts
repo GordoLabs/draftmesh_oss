@@ -104,6 +104,7 @@ export function createStore(opts: { root: string; templatesDir: string; locksDir
       accountId: saved.accountId ?? null,
       everApplied: saved.everApplied ?? saved.applied,
       deployedDns: saved.deployedDns ?? null,
+      attemptedDns: saved.attemptedDns ?? null,
       removing: saved.removing ?? false,
       installFailed: saved.installFailed ?? false,
     };

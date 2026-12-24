@@ -13,6 +13,14 @@ export class DeployError extends Error {
   }
 }
 
+/** A delete found nothing of the deployment in the account it was made in, although the state names resources. */
+export class NothingFoundError extends DeployError {
+  constructor(user: UserError) {
+    super(user);
+    this.name = "NothingFoundError";
+  }
+}
+
 // --- What is on disk -------------------------------------------------------
 
 /** One deployment, as persisted (no secrets). */
@@ -35,6 +43,8 @@ export interface DeploymentRecord {
   everApplied: boolean;
   /** The address and zone of the last apply that finished; null before the first. */
   deployedDns: { domain: string; dnsZone: string } | null;
+  /** The address and zone of an apply that has not finished: a DNS record found there may be its own. */
+  attemptedDns: { domain: string; dnsZone: string } | null;
   /** A delete started and has not finished: only another delete (or forget) may follow. */
   removing: boolean;
   /** The first-boot install failed, so the next follow() has to run it again. */
@@ -139,7 +149,11 @@ export interface Terraform {
   apply(run: TerraformRun, onEvent: (e: TerraformEvent) => void): Promise<void>;
   /** Drops the plan file. */
   discard(folder: string): Promise<void>;
-  destroy(run: TerraformRun, onEvent: (e: TerraformEvent) => void): Promise<void>;
+  /**
+   * Plans the delete, then awaits `beforeChange`, then deletes. A failure before that call changed
+   * nothing. Throws NothingFoundError, before it, when the account holds none of the resources.
+   */
+  destroy(run: TerraformRun, onEvent: (e: TerraformEvent) => void, beforeChange: () => Promise<void>): Promise<void>;
   outputs(run: TerraformRun): Promise<Record<string, string>>;
 }
 
@@ -213,8 +227,11 @@ export interface ServerOnboarding {
     privateKey?: string;
     appKey: KeyPair;
   }): Promise<ConnectOutcome & { hostKey?: string }>;
-  /** Stops the DraftMesh containers and leaves the documents. */
-  stopServer(target: SshTarget): Promise<void>;
+  /**
+   * Stops the DraftMesh containers and leaves the documents. Awaits `beforeChange` once signed in,
+   * before anything is stopped.
+   */
+  stopServer(target: SshTarget, beforeChange: () => Promise<void>): Promise<void>;
 }
 
 export interface FinishUpdate {
@@ -227,15 +244,25 @@ export interface FinishUpdate {
   setupUrl: string | null;
 }
 
+/** Where the site is, and so whose answers at its name count. */
+export interface Site {
+  domain: string;
+  publicIp: string;
+  /**
+   * The name must resolve to publicIp (clouds). Without it (a server the user has, perhaps behind a
+   * proxy), another address also counts once the server itself holds a certificate for the domain.
+   */
+  exactAddress: boolean;
+}
+
 export interface Finisher {
   /**
    * Follows a new machine until the site answers: DNS, boot log, setup link, certificate, health.
-   * Calls onUpdate on every change. Resolves when https://<domain>/v1/health answers 200; throws
-   * DeployError when the install failed or a wait ran out; stops on `signal`.
+   * Calls onUpdate on every change. Resolves when https://<domain>/v1/health answers 200 and the name
+   * leads to this machine (see Site); throws DeployError when the install failed or a wait ran out;
+   * stops on `signal`.
    */
-  follow(input: {
-    domain: string;
-    publicIp: string;
+  follow(input: Site & {
     ssh: SshTarget;
     bootLogCommand: string | null;
     /** Run the installed bootstrap.sh again first, and follow that run's log instead. */
@@ -244,7 +271,7 @@ export interface Finisher {
     onUpdate: (u: FinishUpdate) => void;
   }): Promise<void>;
   /** Reads the newest setup link; with `restart`, restarts DraftMesh first. null: owner exists. */
-  setupLink(ssh: SshTarget, domain: string, restart: boolean): Promise<string | null>;
+  setupLink(ssh: SshTarget, site: Site, restart: boolean): Promise<string | null>;
   /** The public IPv4 address a server is reached at, asked from the server itself; null when unknown. */
   serverIpv4(ssh: SshTarget): Promise<string | null>;
   /** This computer's public IPv4 address. */

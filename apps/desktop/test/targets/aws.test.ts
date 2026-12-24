@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StoredCredentials } from "../../src/shared/internal";
 import { createTargets, type AwsClients } from "../../src/targets/index";
 import { profileCredentials } from "../../src/targets/aws";
-import { context, failure, RECORD_CASES, settings } from "./helpers";
+import { context, failure, inOwnZone, RECORD_CASES, settings } from "./helpers";
 
 const ID = ["AK", "IA", "FAKEFAKEFAKEFAKE"].join("");
 const SECRET = "not-a-real-secret-key";
@@ -144,8 +144,7 @@ describe("prepare", () => {
 
   it.each(RECORD_CASES)("an existing record, with %s", async (_, over, refused) => {
     const { adapter } = fakeAws({ ...ready, ListResourceRecordSets: { ResourceRecordSets: [{ Name: "docs.example.com.", Type: "A" }] } });
-    const deployedDns = over.deployedDns && { ...over.deployedDns, dnsZone: over.deployedDns.dnsZone.replace("ZONE", "Z1") };
-    const run = adapter.prepare(ctx("Z1", { ...over, deployedDns: deployedDns ?? null }));
+    const run = adapter.prepare(ctx("Z1", { ...over, ...inOwnZone(over, "Z1") }));
     if (refused) expect((await failure(run, [SECRET])).user.hint).toMatch(/^Delete that record .* turn off/);
     else await expect(run).resolves.toEqual({});
   });

@@ -44,6 +44,8 @@ export interface Runtime {
   hasClientSecret: boolean;
   options: TargetOptions | null;
   setupUrl: string | null;
+  /** The last delete, in this run of the app, failed in a way that allows giving the deployment up. */
+  givenUp: boolean;
 }
 
 /** Saving a form without changing anything is not an edit. */
@@ -62,6 +64,13 @@ export function canDiscard(rt: Runtime): boolean {
   if (rt.stage === "ready" || rt.stage === "finishing") return hasEdits(rt);
   // Planning clears `finishing`, so a failure that still has it is one of the finishing steps.
   return rt.stage === "failed" && (applied || !hasResources) && (rt.finishing === null || hasEdits(rt));
+}
+
+/** Whether forget() may drop a deployment that has resources. */
+export function canAbandon({ record, stage, givenUp }: Runtime): boolean {
+  if (!record.hasResources || stage === "removing") return false;
+  // The user's own server costs nothing here, and a delete the app was closed in has failed too.
+  return givenUp || (record.target === "server" && record.removing);
 }
 
 export function toView(rt: Runtime, appCommit: string): DeploymentView {
@@ -83,6 +92,7 @@ export function toView(rt: Runtime, appCommit: string): DeploymentView {
     error: rt.error,
     problem: rt.problem,
     removalFailed: rt.stage === "failed" && record.removing,
+    canAbandon: canAbandon(rt),
     canDiscard: canDiscard(rt),
     diskFixed: record.target !== "server" && record.everApplied,
     sshOpen: record.target !== "server" && record.hasResources && record.sshCidr !== "",

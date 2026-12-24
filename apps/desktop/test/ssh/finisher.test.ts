@@ -3,13 +3,16 @@ import { chmod, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { bootCommand, readBoot, readSetupLink, RERUN_INSTALL, rerunLogCommand, rerunState, setupLogCommand } from "../../src/ssh/boot-log";
+import { bootCommand, certificateCommand, holdsCertificate, readBoot, readSetupLink, RERUN_INSTALL, rerunLogCommand, rerunState, setupLogCommand } from "../../src/ssh/boot-log";
 import { SshError } from "../../src/ssh/client";
 import { createFinisher } from "../../src/ssh/finisher";
-import { DeployError, type ExecResult, type FinishUpdate, type SshTarget } from "../../src/shared/internal";
+import { DeployError, type ExecResult, type FinishUpdate, type Site, type SshTarget } from "../../src/shared/internal";
 
 const DOMAIN = "docs.example.com";
 const IP = "203.0.113.9";
+const CLOUD: Site = { domain: DOMAIN, publicIp: IP, exactAddress: true };
+const OWN: Site = { ...CLOUD, exactAddress: false };
+const ELSEWHERE = "198.51.100.1";
 const MINUTE = 60_000;
 const LINK = `https://${DOMAIN}/auth/setup?token=first-link`;
 const RUNNING = `DraftMesh is running at https://${DOMAIN}`;
@@ -57,6 +60,8 @@ function setup(world: {
   owner?: boolean;
   /** The body of a setup page that answers 200. */
   setupPage?: string;
+  /** The server holds a certificate for the domain. */
+  certificate?: (t: number) => boolean;
   exec?: (command: string, target: SshTarget) => ExecResult | undefined;
 }) {
   const clock = new Clock();
@@ -85,6 +90,7 @@ function setup(world: {
         if (target.hostKey === null) target.onHostKey?.("SHA256:first");
         const custom = world.exec?.(command, target);
         if (custom) return custom;
+        if (command === certificateCommand(DOMAIN)) return ok(world.certificate?.(clock.time) ? "welcome\ncertificate=yes\n" : "");
         if (command.includes("BOOTLOG")) return ok((world.boot ?? (() => STARTED))(clock.time));
         if (command.includes("logs")) return ok((world.log ?? (() => `${LINK}\n${RUNNING}\n`))(clock.time));
         return ok("");
@@ -94,8 +100,8 @@ function setup(world: {
   const target: SshTarget = {
     host: IP, port: 22, user: "root", auth: { privateKey: "unused" }, hostKey: null, onHostKey: (f) => pinned.push(f),
   };
-  const follow = (bootLogCommand: string | null = "BOOTLOG", rerunInstall = false) => clock.run(finisher.follow({
-    domain: DOMAIN, publicIp: IP, ssh: target, bootLogCommand, rerunInstall, signal: abort.signal, onUpdate: (u) => updates.push(u),
+  const follow = (bootLogCommand: string | null = "BOOTLOG", rerunInstall = false, site = CLOUD) => clock.run(finisher.follow({
+    ...site, ssh: target, bootLogCommand, rerunInstall, signal: abort.signal, onUpdate: (u) => updates.push(u),
   }));
   return { clock, updates, commands, requests, pinned, abort, finisher, target, follow };
 }
@@ -135,26 +141,70 @@ test("waits for hours while the DNS record is wrong and the site does not answer
   const states = w.updates.map((u) => u.dnsState).filter((s, i, all) => s !== all[i - 1]);
   expect(states).toEqual(["waiting", "wrong", "resolved"]);
   expect(w.updates.find((u) => u.dnsState === "wrong")?.dnsFound).toEqual(["198.51.100.1"]);
-  // Nobody to ask before the name exists, and nothing to ask a certificate for before it is right.
-  expect(w.requests[0]!.at).toBe(5 * MINUTE);
+  // Nobody to ask, and nothing to ask a certificate for, before the name is right.
+  expect(w.requests[0]!.at).toBe(300 * MINUTE);
   expect(w.commands.find((c) => c.command.includes("restart caddy"))!.at).toBeGreaterThanOrEqual(300 * MINUTE);
 });
 
-test.each<[string, string | null]>([["a new machine", "BOOTLOG"], ["the user's own server", null]])(
-  "a site that answers is a success, also when its name leads to another address than expected (%s)",
-  async (_name, bootLogCommand) => {
-    const w = setup({ dns: () => ["198.51.100.1"], site: (t) => t >= 3 * MINUTE });
-    await w.follow(bootLogCommand);
-    expect(w.updates.some((u) => u.dnsState === "wrong")).toBe(true);
-    expect(w.updates.at(-1)).toMatchObject({ dnsState: "resolved", dnsFound: ["198.51.100.1"], installState: "done", siteState: "done", setupUrl: LINK });
-    expect(w.clock.time).toBeLessThan(4 * MINUTE);
-  },
-);
+/** An older DraftMesh, with its owner, at the address the name still has. */
+const OLD_SERVER = { site: () => true, owner: true };
+
+test("on a cloud, a site at another address is another server's, however well it answers", async () => {
+  // A certificate from an earlier life of the disk proves nothing here.
+  const w = setup({ ...OLD_SERVER, certificate: () => true, dns: (t) => (t < 60 * MINUTE ? [ELSEWHERE] : [IP]), boot: (t) => (t < 5 * MINUTE ? "building" : STARTED) });
+  await w.follow();
+  const before = w.updates.slice(0, w.updates.findIndex((u) => u.dnsState === "resolved"));
+  expect(before.some((u) => u.dnsState === "wrong" && u.setupUrl === LINK)).toBe(true);
+  expect(before.every((u) => u.siteState !== "done")).toBe(true);
+  expect(w.updates.find((u) => u.installState === "done")!.installLines).toContain("draftmesh-bootstrap: started");
+  expect(w.requests[0]!.at).toBe(60 * MINUTE);
+  expect(w.clock.time).toBe(60 * MINUTE);
+});
+
+test.each<[string, (t: number) => boolean]>([
+  ["", () => true], [", nor when one look at it fails", (t) => t < MINUTE || t >= MINUTE + 10_000],
+])("the site does not count while the server says that it is still installing%s", async (_name, ssh) => {
+  // This computer still has the old address, although the record is right already.
+  const w = setup({ ...OLD_SERVER, ssh, boot: (t) => (t < 5 * MINUTE ? "building" : STARTED) });
+  await w.follow();
+  const first = w.updates.findIndex((u) => u.installState === "done");
+  expect(w.updates[first]!.installLines).toEqual(["draftmesh-bootstrap: started"]);
+  expect(w.updates.slice(0, first).every((u) => u.siteState === "pending")).toBe(true);
+  expect(w.clock.time).toBeGreaterThanOrEqual(5 * MINUTE);
+});
+
+test("the user's own server may be behind another address, once it is installed and holds the certificate", async () => {
+  const w = setup({
+    dns: () => [ELSEWHERE], boot: (t) => (t < 5 * MINUTE ? "building" : STARTED), certificate: (t) => t >= 9 * MINUTE,
+  });
+  await w.follow("BOOTLOG", false, OWN);
+  expect(w.updates.at(-1)).toMatchObject({ dnsState: "resolved", dnsFound: [ELSEWHERE], installState: "done", siteState: "done", setupUrl: LINK });
+  // Nothing is asked about the certificate, and nothing is taken for done, before the installation is.
+  expect(w.commands.find((c) => c.command === certificateCommand(DOMAIN))!.at).toBeGreaterThanOrEqual(5 * MINUTE);
+  expect(w.updates.find((u) => u.installState === "done")!.installLines).toEqual(["draftmesh-bootstrap: started"]);
+  expect(w.clock.time).toBeGreaterThanOrEqual(9 * MINUTE);
+  expect(w.clock.time).toBeLessThan(10 * MINUTE);
+});
+
+test.each<[string, Parameters<typeof setup>[0]]>([
+  ["holds no certificate", {}],
+  ["cannot be asked", { certificate: () => true, ssh: () => false }],
+])("the user's own server is not ready when another host answers and it %s", async (_name, world) => {
+  const w = setup({ ...OLD_SERVER, ...world, dns: () => [ELSEWHERE] });
+  for (const bootLogCommand of ["BOOTLOG", null]) {
+    await expect(w.clock.run(w.finisher.follow({
+      ...OWN, ssh: w.target, bootLogCommand, rerunInstall: false, signal: w.abort.signal, onUpdate: (u) => w.updates.push(u),
+    }), w.clock.time + 3 * 60 * MINUTE)).rejects.toThrow("stuck");
+  }
+  expect(w.updates.every((u) => u.siteState !== "done" && u.dnsState !== "resolved")).toBe(true);
+  // Not even the old server's owner makes the new one's setup link go away.
+  expect(w.requests.some((r) => r.url.endsWith("/auth/setup"))).toBe(false);
+});
 
 test("a slow setup link does not turn the address wrong again after the site answered", async () => {
   // Each look at the log takes 5 seconds, so the address is looked up again meanwhile.
-  const w = setup({ dns: () => ["198.51.100.1"], log: () => { w.clock.time += 5000; return ""; } });
-  await w.follow(null);
+  const w = setup({ dns: () => ["198.51.100.1"], certificate: () => true, log: () => { w.clock.time += 5000; return ""; } });
+  await w.follow(null, false, OWN);
   const first = w.updates.findIndex((u) => u.siteState === "done");
   expect(w.updates.slice(first).every((u) => u.dnsState === "resolved")).toBe(true);
 });
@@ -231,7 +281,7 @@ test("knows single sign-on's page for a server that has an owner, and no other p
   const owned = setup({ setupPage: "<main><h1>Already set up</h1><p>This DraftMesh already has an owner.</p></main>" });
   await owned.follow(null);
   expect(owned.updates.at(-1)).toMatchObject({ siteState: "done", setupUrl: null });
-  expect(await owned.finisher.setupLink(owned.target, DOMAIN, false)).toBeNull();
+  expect(await owned.finisher.setupLink(owned.target, CLOUD, false)).toBeNull();
 
   const free = setup({ setupPage: "<main><h1>Set up DraftMesh</h1><p>Already set up elsewhere?</p></main>" });
   await free.follow(null);
@@ -314,7 +364,7 @@ test("no message says SSH, and none names a command", async () => {
 test("an abort stops everything and reports nothing more", async () => {
   const w = setup({ dns: () => [], boot: () => "working", site: () => false });
   const following = w.clock.run(w.finisher.follow({
-    domain: DOMAIN, publicIp: IP, ssh: w.target, bootLogCommand: "BOOTLOG", rerunInstall: false, signal: w.abort.signal,
+    ...CLOUD, ssh: w.target, bootLogCommand: "BOOTLOG", rerunInstall: false, signal: w.abort.signal,
     onUpdate: (u) => { w.updates.push(u); if (u.installLines.length > 0) w.abort.abort(); },
   }));
   await expect(following).rejects.toMatchObject({ name: "AbortError" });
@@ -327,27 +377,39 @@ test("an abort stops everything and reports nothing more", async () => {
 
 test("setupLink reads the last link, or null once there is an owner", async () => {
   const w = setup({ log: () => `https://${DOMAIN}/auth/setup?token=old\n${RUNNING}\n${LINK}\n${RUNNING}` });
-  expect(await w.finisher.setupLink(w.target, DOMAIN, false)).toBe(LINK);
+  expect(await w.finisher.setupLink(w.target, CLOUD, false)).toBe(LINK);
   const owned = setup({ owner: true });
-  expect(await owned.finisher.setupLink(owned.target, DOMAIN, false)).toBeNull();
+  expect(await owned.finisher.setupLink(owned.target, CLOUD, false)).toBeNull();
+});
+
+test("setupLink does not take another server at the address for this one", async () => {
+  const restart = (command: string) => (command.includes("restart draftmesh") ? ok("since=2026-01-02T03:04:05Z\n") : undefined);
+  for (const [site, certificate, ours] of [[CLOUD, true, false], [OWN, false, false], [OWN, true, true]] as const) {
+    const w = setup({ ...OLD_SERVER, dns: () => [ELSEWHERE], certificate: () => certificate });
+    expect(await w.finisher.setupLink(w.target, site, false)).toBe(ours ? null : LINK);
+    const silent = setup({ ...OLD_SERVER, dns: () => [ELSEWHERE], certificate: () => certificate, exec: restart, log: () => "" });
+    const renewed = silent.clock.run(silent.finisher.setupLink(silent.target, site, true));
+    if (ours) expect(await renewed).toBeNull();
+    else expect((await failure(renewed)).user.title).toContain("did not start again");
+  }
 });
 
 test("setupLink with a restart takes only what was printed after it", async () => {
   const since = "2026-01-02T03:04:05.000000006Z";
   const restart = (command: string) => (command.includes("restart draftmesh") ? ok(`since=${since}\n`) : undefined);
   const fresh = setup({ exec: restart, log: (t) => (t < 6000 ? "" : LINK) });
-  expect(await fresh.clock.run(fresh.finisher.setupLink(fresh.target, DOMAIN, true))).toBe(LINK);
+  expect(await fresh.clock.run(fresh.finisher.setupLink(fresh.target, CLOUD, true))).toBe(LINK);
   expect(fresh.commands.filter((c) => c.command.includes("logs")).every((c) => c.command.includes(`--since ${since}`))).toBe(true);
 
   const owned = setup({ exec: restart, log: () => RUNNING });
-  expect(await owned.clock.run(owned.finisher.setupLink(owned.target, DOMAIN, true))).toBeNull();
+  expect(await owned.clock.run(owned.finisher.setupLink(owned.target, CLOUD, true))).toBeNull();
 
   const dead = setup({ exec: restart, log: () => "", site: () => false });
-  expect((await failure(dead.clock.run(dead.finisher.setupLink(dead.target, DOMAIN, true)))).user.title).toContain("did not start again");
+  expect((await failure(dead.clock.run(dead.finisher.setupLink(dead.target, CLOUD, true)))).user.title).toContain("did not start again");
   expect(dead.clock.time).toBe(90_000);
 
   const refused = setup({ exec: () => ({ code: 1, stdout: "", stderr: "no such service" }) });
-  expect((await failure(refused.finisher.setupLink(refused.target, DOMAIN, true))).user.detail).toBe("no such service");
+  expect((await failure(refused.finisher.setupLink(refused.target, CLOUD, true))).user.detail).toBe("no such service");
 });
 
 test("publicIpv4 falls back to the second service and refuses private addresses", async () => {
@@ -439,6 +501,35 @@ test("the generated commands work in a real shell", async () => {
     expect(readBoot(boot)).toEqual({ verdict: "done", lines: ["hello", "oops"], imageMissing: false });
   } finally {
     await rm(bin, { recursive: true, force: true });
+  }
+});
+
+test("the certificate is found in a real shell, as root, for exactly the domain", async () => {
+  const root = await mkdtemp(join(tmpdir(), "dm-cert-"));
+  const bin = join(root, "bin");
+  const certificates = join(root, "caddy/data/caddy/certificates");
+  const issuer = join(certificates, "acme-v02.api.letsencrypt.org-directory");
+  const holds = (domain: string) => new Promise<boolean>((resolve) =>
+    execFile("/bin/sh", ["-c", certificateCommand(domain).replaceAll("/var/lib/draftmesh", root)],
+      { env: { PATH: `${bin}:${process.env.PATH}` } }, (_error, stdout) => resolve(holdsCertificate(stdout))));
+  try {
+    await mkdir(bin);
+    // Only root may look into the folder, so a pattern the user's shell expands finds nothing.
+    await writeFile(join(bin, "sudo"), `#!/bin/sh\nchmod 700 "${certificates}"\n[ "$1" = -n ] && shift\n"$@"\nchmod 000 "${certificates}"\n`);
+    await chmod(join(bin, "sudo"), 0o755);
+    await mkdir(join(issuer, `www.${DOMAIN}`), { recursive: true });
+    await writeFile(join(issuer, `www.${DOMAIN}`, `www.${DOMAIN}.crt`), "certificate");
+    await mkdir(join(issuer, DOMAIN));
+    await writeFile(join(issuer, DOMAIN, `${DOMAIN}.key`), "key");
+    expect(await holds(DOMAIN)).toBe(false);
+    await chmod(certificates, 0o700);
+    await writeFile(join(issuer, DOMAIN, `${DOMAIN}.crt`), "certificate");
+    await chmod(certificates, 0o000);
+    expect(await holds(DOMAIN)).toBe(true);
+    expect(await holds("example.com")).toBe(false);
+  } finally {
+    await chmod(certificates, 0o700).catch(() => undefined);
+    await rm(root, { recursive: true, force: true });
   }
 });
 

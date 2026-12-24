@@ -177,6 +177,11 @@ export interface DeploymentView {
   problem: UserError | null;
   /** stage "failed" because a delete stopped part-way: "try again" means destroy(), never plan(). */
   removalFailed: boolean;
+  /**
+   * forget(id, true) would be accepted: a delete of the user's own server failed, or the last delete
+   * of a cloud deployment found nothing of it in the account. The stage can be any that is at rest.
+   */
+  canAbandon: boolean;
   /** discardPlan() would be accepted: it drops a plan, a failed plan, or edits not deployed yet. */
   canDiscard: boolean;
   /** The documents disk can no longer be changed. */
@@ -240,8 +245,8 @@ export interface DeployerApi {
   /** Deletes everything, documents included. `confirmDomain` must equal the domain. */
   destroy(id: string, confirmDomain: string): Promise<Result<null>>;
   /**
-   * Removes a deployment from the list. One with resources is refused, except `server` after a failed
-   * delete with `abandon`: the machine is gone or unreachable, and nothing on it is touched.
+   * Removes a deployment from the list. One with resources is refused, except with `abandon` while the
+   * view says canAbandon: the machine is gone or unreachable, and nothing of it is touched.
    */
   forget(id: string, abandon?: boolean): Promise<Result<null>>;
 

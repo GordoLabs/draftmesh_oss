@@ -161,9 +161,17 @@ test("stopServer stops the containers, keeps the volumes, and reports a failure"
   let code = 0;
   server = await startServer({ password: PASSWORD, exec: () => ({ code, stderr: "boom" }) });
   const target = { host: "127.0.0.1", port: server.port, user: "root", auth: { password: PASSWORD }, hostKey: server.fingerprint };
-  await createOnboarding().stopServer(target);
+  const seen: number[] = [];
+  const beforeChange = async (): Promise<void> => void seen.push(server!.commands.length);
+  await createOnboarding().stopServer(target, beforeChange);
+  expect(seen).toEqual([0]);
   expect(server.commands[0]).toContain("docker compose --project-directory /opt/draftmesh down");
   expect(server.commands[0]).not.toMatch(/down\s+(-v|--volumes)/);
   code = 1;
-  expect((await failure(createOnboarding().stopServer(target))).detail).toBe("boom");
+  expect((await failure(createOnboarding().stopServer(target, beforeChange))).detail).toBe("boom");
+  expect(seen).toHaveLength(2);
+
+  // Signing in failed, so nothing was about to change.
+  await failure(createOnboarding().stopServer({ ...target, auth: { password: "nope" } }, beforeChange));
+  expect(seen).toHaveLength(2);
 });

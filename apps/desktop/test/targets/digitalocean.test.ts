@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createTargets } from "../../src/targets/index";
 import { keyFingerprint } from "../../src/targets/digitalocean";
-import { calls, context, deployed, failure, fakeFetch, keyPair, RECORD_CASES, settings } from "./helpers";
+import { calls, context, deployed, failure, fakeFetch, inOwnZone, keyPair, RECORD_CASES, settings } from "./helpers";
 
 const TOKEN = ["dop", "v1", "not-a-real-token"].join("_");
 const credentials = { target: "digitalocean", token: `${TOKEN}\n` } as const;
@@ -136,9 +136,8 @@ describe("prepare and cleanup", () => {
 
   it.each(RECORD_CASES)("an existing DNS record, with %s", async (_, over, refused) => {
     const fetchFn = fakeFetch({ ...EMPTY, [KEY]: {}, "GET /v2/domains/example.com/records": { body: { domain_records: [{ type: "A", data: "203.0.113.5" }] } } });
-    const deployedDns = over.deployedDns && { ...over.deployedDns, dnsZone: over.deployedDns.dnsZone.replace("ZONE", "example.com") };
     const run = adapter(fetchFn).prepare(
-      context("digitalocean", credentials, { ...over, settings: settings({ dnsZone: "example.com" }), deployedDns: deployedDns ?? null }),
+      context("digitalocean", credentials, { ...over, settings: settings({ dnsZone: "example.com" }), ...inOwnZone(over, "example.com") }),
     );
     if (refused) expect((await failure(run, [TOKEN])).user.title).toContain("already a DNS record");
     else await expect(run).resolves.toBeDefined();

@@ -1,9 +1,10 @@
 import { lookup, Resolver } from "node:dns/promises";
 import { BlockList, isIPv4 } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
-import { DeployError, type ExecResult, type Finisher, type FinishUpdate, type Ssh, type SshTarget } from "../shared/internal";
+import { DeployError, type ExecResult, type Finisher, type FinishUpdate, type Site, type Ssh, type SshTarget } from "../shared/internal";
 import {
-  bootCommand, readBoot, readSetupLink, RERUN_INSTALL, rerunLogCommand, rerunState, RESTART, RESTART_CADDY, restartedAt, setupLogCommand,
+  bootCommand, certificateCommand, holdsCertificate, readBoot, readSetupLink, RERUN_INSTALL, rerunLogCommand, rerunState, RESTART,
+  RESTART_CADDY, restartedAt, setupLogCommand,
 } from "./boot-log";
 import { SshError } from "./client";
 import { sh } from "./shell";
@@ -95,6 +96,16 @@ export function createFinisher({
     return response?.status === 302 && (response.headers.get("location") ?? "").endsWith("/auth/login");
   }
 
+  /**
+   * Whether the site's name leads to this server, so that what answers there is not another host: an
+   * older server at the same address, or a site that answers for every name.
+   */
+  async function leadsHere({ domain, publicIp, exactAddress }: Site, exec: (command: string) => Promise<ExecResult>): Promise<boolean> {
+    const found: string[] = await resolve4(domain).catch(() => []);
+    if (found.includes(publicIp)) return true;
+    return !exactAddress && holdsCertificate((await exec(certificateCommand(domain))).stdout);
+  }
+
   /** Trusts the first host key when none is known, and refuses any other from then on. */
   function pinned(target: SshTarget, signal?: AbortSignal): (command: string, timeoutMs?: number) => Promise<ExecResult> {
     let first: string | null = null;
@@ -106,7 +117,7 @@ export function createFinisher({
   }
 
   return {
-    async follow({ domain, publicIp, ssh: target, bootLogCommand, rerunInstall, signal, onUpdate }) {
+    async follow({ domain, publicIp, exactAddress, ssh: target, bootLogCommand, rerunInstall, signal, onUpdate }) {
       signal.throwIfAborted();
       const stop = new AbortController();
       const live = AbortSignal.any([signal, stop.signal]);
@@ -149,10 +160,15 @@ export function createFinisher({
       let dnsAt: number | null = null;
       let installAt = installed ? now() : null;
       let sshLost: { at: number; error: unknown } | null = null;
+      /** The server itself said that it is still installing, and contact with it is not lost for good. */
+      let installing = false;
       /** The site answered, so the name leads to it whatever address it has. */
       let siteUp = false;
-      let named = (): void => undefined;
-      const hasName = new Promise<void>((resolve) => { named = resolve; });
+      const event = () => {
+        let happened = (): void => undefined;
+        return { wait: new Promise<void>((resolve) => { happened = resolve; }), happened: () => happened() };
+      };
+      const [named, resolvedHere, asked] = [event(), event(), event()];
       update({});
 
       // No time limit: the user may be creating the record by hand.
@@ -162,8 +178,8 @@ export function createFinisher({
           const resolved = siteUp || found.includes(publicIp);
           if (resolved) dnsAt = now();
           update({ dnsState: resolved ? "resolved" : found.length > 0 ? "wrong" : "waiting", dnsFound: found });
-          if (found.length > 0) named();
-          if (resolved) return;
+          if (found.length > 0) named.happened();
+          if (resolved) return resolvedHere.happened();
           await pause(10 * SECOND);
         }
       };
@@ -187,8 +203,11 @@ export function createFinisher({
               sshLost = { at: now(), error: result.error };
               update({ installLines: [...state.installLines, "Remote access to the server does not work from this computer. Waiting for the site to answer instead."].slice(-8) });
             }
+            // One failed look, such as while the server restarts a service, says nothing new.
+            if (sshLost !== null) installing = false;
           } else {
             sshLost = null;
+            installing = true;
             lastContact = now();
             if (command === null) {
               const run = rerunState(result.stdout);
@@ -209,6 +228,8 @@ export function createFinisher({
             update({ installLines: boot.lines });
             if (boot.verdict === "done") {
               installAt = now();
+              installing = false;
+              asked.happened();
               update({ installState: "done" });
               return;
             }
@@ -222,6 +243,7 @@ export function createFinisher({
               fail("The installation did not finish within 30 minutes", "The server may be too small or its internet connection too slow. Try again, or choose a bigger server size.");
             }
           }
+          asked.happened();
           await pause(10 * SECOND);
         }
       };
@@ -243,11 +265,25 @@ export function createFinisher({
       const install = followInstall();
       const link = install.then(followLink);
 
+      /** The site answers, and it is this server that does: any other host at the name may answer too. */
+      const answers = async (): Promise<boolean> => {
+        if (dnsAt !== null) {
+          // This computer may still remember the name's old address, where another server answers.
+          return !installing && (await healthy(domain, live));
+        }
+        // Only the user's own server gets here: on a cloud, followSite has waited for the right address.
+        if (installAt === null || !(await healthy(domain, live))) return false;
+        const certificate = await attempt(certificateCommand(domain));
+        return !("error" in certificate) && holdsCertificate(certificate.stdout);
+      };
+
       const followSite = async (): Promise<void> => {
-        // Any address will do: the server may be reached here by another one than the site's public one.
-        await hasName;
+        // The user's own server may have another address in public than the one known here.
+        await (exactAddress ? resolvedHere : named).wait;
+        // The first answer about the installation, unless there is none to wait for.
+        if (!installed) await asked.wait;
         let restarted = false;
-        while (!(await healthy(domain, live))) {
+        while (!(await answers())) {
           if (dnsAt === null) {
             // No time limit, as in followDns.
             await pause(30 * SECOND);
@@ -283,6 +319,7 @@ export function createFinisher({
           await pause(5 * SECOND);
         }
         siteUp = true;
+        // Without remote access, only the site can say that the installation is done.
         update({ dnsState: "resolved", installState: "done", siteState: "done" });
         // The first answer can come a moment before the link is printed.
         for (let tries = 0; tries < 3 && (await readLink()) === "not yet"; tries++) await pause(3 * SECOND);
@@ -304,11 +341,12 @@ export function createFinisher({
       }
     },
 
-    async setupLink(target, domain, restart) {
+    async setupLink(target, site, restart) {
+      const { domain } = site;
       const exec = pinned(target);
       if (!restart) {
         const { link } = readSetupLink((await exec(setupLogCommand())).stdout, domain);
-        return link !== null && (await ownerExists(domain)) ? null : link;
+        return link !== null && (await leadsHere(site, exec)) && (await ownerExists(domain)) ? null : link;
       }
       const restarted = await exec(RESTART, 2 * MINUTE);
       const since = restartedAt(restarted.stdout);
@@ -326,7 +364,7 @@ export function createFinisher({
         if (now() - from >= RESTART_LIMIT) break;
         await sleep(3 * SECOND);
       }
-      if (await healthy(domain)) return null;
+      if ((await leadsHere(site, exec)) && (await healthy(domain))) return null;
       throw new DeployError({ title: "DraftMesh did not start again", hint: "Wait a minute, then try again." });
     },
 

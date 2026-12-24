@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, configure, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
@@ -7,6 +7,8 @@ import type { DeploymentView, SettingsInput } from "../../src/shared/contract";
 import { App } from "../../src/renderer/app";
 import { createFakeApi, FAKE_FINGERPRINT, fakeView, PREVIEWS, type FakeApi, type FakeOptions } from "../../src/renderer/fake-api";
 
+// Many test files run at once, and the default second is short then.
+configure({ asyncUtilTimeout: 5000 });
 afterEach(cleanup);
 // jsdom has none. Chromium's returns a promise, which broke an effect that returned it.
 Element.prototype.scrollIntoView = (() => Promise.resolve()) as unknown as Element["scrollIntoView"];
@@ -645,6 +647,47 @@ describe("after the deployment", () => {
     await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove from list" }));
     await heading(/server of your own/);
     expect(called(api, "forget")).toEqual([["d1", true]]);
+  });
+
+  it("lets a cloud deployment that is gone be removed from the list, with a warning to look first", async () => {
+    const api = await openView(preview("ready"), { gone: true });
+    expect(screen.queryByRole("button", { name: "Remove from list" })).toBeNull();
+    await press("Delete…");
+    const confirm = await screen.findByRole("dialog", { name: "Delete docs.example.com?" });
+    await user.type(within(confirm).getByLabelText("Type docs.example.com to confirm"), "docs.example.com");
+    await user.click(within(confirm).getByRole("button", { name: "Delete" }));
+    await heading("The deployment is not fully deleted");
+    expect(wording()).not.toContain("Trying again deletes the rest.");
+    await press("Remove from list");
+    const dialog = await screen.findByRole("dialog", { name: "Remove docs.example.com from the list?" });
+    expect(dialog.textContent).toMatch(/found nothing of this deployment in the connected account.*provider's console first.*can't delete anything/);
+    expect(dialog.textContent).not.toContain("on the server");
+    expect(called(api, "forget")).toEqual([]);
+    await user.click(within(dialog).getByRole("button", { name: "Remove from list" }));
+    await heading(/server of your own/);
+    expect(called(api, "forget")).toEqual([["d1", true]]);
+  });
+
+  it("offers both ways on when the user's own server could not be reached for a delete", async () => {
+    const api = await openView({ ...preview("ready"), target: "server" }, { gone: true });
+    await press("Delete…");
+    const confirm = await screen.findByRole("dialog", { name: "Delete docs.example.com?" });
+    await user.type(within(confirm).getByLabelText("Type docs.example.com to confirm"), "docs.example.com");
+    await user.click(within(confirm).getByRole("button", { name: "Delete" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("cannot be reached");
+    await heading("Your server is ready");
+    expect(button("Change settings")).toBeTruthy();
+    await press("Remove from list");
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove from list" }));
+    await heading(/server of your own/);
+    expect(called(api, "forget")).toEqual([["d1", true]]);
+    expect(called(api, "openSite")).toEqual([]);
+  });
+
+  it.each(["finishing", "failed", "failed-install"])("offers to give up an unreachable server on the %s screen", async (name) => {
+    await openView({ ...preview(name), target: "server", canAbandon: true });
+    await press("Remove from list");
+    expect((await screen.findByRole("dialog")).textContent).toContain("Nothing on the server is touched.");
   });
 
   it("shows why a request failed after the user has left and come back", async () => {

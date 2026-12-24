@@ -126,12 +126,15 @@ export function createOnboarding(): ServerOnboarding {
       return { kind: "connected", accountLabel: `${user}@${host}`, hostKey: acceptedFingerprint };
     },
 
-    async stopServer(target) {
+    async stopServer(target, beforeChange) {
       // The folder is written before Docker is installed, so an early failure leaves nothing to stop.
-      const { code, stdout, stderr } = await withConnection(target, (exec) => exec(
-        rootSh(`[ -f ${INSTALL_DIR}/docker-compose.yml ] || exit 0; command -v docker >/dev/null 2>&1 || exit 0; ${COMPOSE} down`),
-        { timeoutMs: 180_000 },
-      ));
+      const { code, stdout, stderr } = await withConnection(target, async (exec) => {
+        await beforeChange();
+        return exec(
+          rootSh(`[ -f ${INSTALL_DIR}/docker-compose.yml ] || exit 0; command -v docker >/dev/null 2>&1 || exit 0; ${COMPOSE} down`),
+          { timeoutMs: 180_000 },
+        );
+      });
       if (code !== 0) {
         throw new DeployError({
           title: "DraftMesh could not be stopped on the server",

@@ -6,7 +6,7 @@ import { zipSync } from "fflate";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makeRedactor, terraformError } from "../../src/engine/diagnostics";
 import { createTerraform, terraformPlatform } from "../../src/engine/terraform";
-import { DeployError, type TerraformEvent, type TerraformRun } from "../../src/shared/internal";
+import { DeployError, NothingFoundError, type TerraformEvent, type TerraformRun } from "../../src/shared/internal";
 
 const unix = process.platform !== "win32";
 const SECRET = ["s3cr3t", "value", "for", "tests"].join("-");
@@ -66,7 +66,10 @@ function setup(steps: Record<string, Step>, extra: Partial<TerraformRun> = {}) {
   const run: TerraformRun = { root: "aws", folder, vars: { domain: "docs.example.com" }, env: {}, redact: [SECRET], ...extra };
   const events: TerraformEvent[] = [];
   const terraform = createTerraform({ toolsDir: join(dir, "tools"), binary: fake(steps) });
-  return { terraform, run, folder, events, onEvent: (e: TerraformEvent) => void events.push(e) };
+  /** The commands that had run each time a destroy said that it is about to change something. */
+  const changing: string[][] = [];
+  const beforeChange = async (): Promise<void> => void changing.push(calls().map((c) => c.args[0]!));
+  return { terraform, run, folder, events, changing, beforeChange, onEvent: (e: TerraformEvent) => void events.push(e) };
 }
 
 const shown = (...changes: [string, string[]][]): Step => ({
@@ -229,9 +232,10 @@ describe.skipIf(!unix)("running terraform", () => {
       apply: { lines: [{ type: "apply_start", "@message": "x", hook: { resource: { addr: "a.b" }, action: "delete" } }] },
     });
     holding(t, state(["a", "managed", 1]));
-    await t.terraform.destroy(t.run, t.onEvent);
+    await t.terraform.destroy(t.run, t.onEvent, t.beforeChange);
     expect(t.events).toEqual([{ kind: "start", address: "a.b", action: "delete", message: "x" }]);
     expect(calls().map((c) => c.args[0])).toEqual(["init", "plan", "show", "apply"]);
+    expect(t.changing).toEqual([["init", "plan", "show"]]);
     expect(calls()[1]?.args).toEqual(expect.arrayContaining(["-destroy", `-out=${join(t.folder, "plan.bin")}`]));
     expect(existsSync(join(t.folder, "plan.bin"))).toBe(false);
   });
@@ -244,8 +248,11 @@ describe.skipIf(!unix)("running terraform", () => {
     const held = state(["aws_instance", "managed", 1], ["aws_eip_association", "managed", 1]);
     const path = holding(t, held);
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      expect((await failure(t.terraform.destroy(t.run, t.onEvent))).user.title).toMatch(/Nothing of this deployment was found/);
+      const error = await failure(t.terraform.destroy(t.run, t.onEvent, t.beforeChange));
+      expect(error).toBeInstanceOf(NothingFoundError);
+      expect(error.user.title).toMatch(/Nothing of this deployment was found/);
     }
+    expect(t.changing).toEqual([]);
     expect(readFileSync(path, "utf8")).toBe(held);
     expect(calls().some((c) => c.args[0] === "apply")).toBe(false);
   });
@@ -255,7 +262,21 @@ describe.skipIf(!unix)("running terraform", () => {
   ])("destroys nothing without complaint when there is %s", async (_what, text) => {
     const t = setup({ show: shown() });
     if (text !== null) holding(t, text);
-    await t.terraform.destroy(t.run, t.onEvent);
+    await t.terraform.destroy(t.run, t.onEvent, t.beforeChange);
+  });
+
+  it.each(["init", "plan", "show"])("does not speak of a change when %s fails", async (command) => {
+    const t = setup({ show: shown(["a.b", ["delete"]]), [command]: { code: 1 } });
+    holding(t, state(["a", "managed", 1]));
+    expect(await failure(t.terraform.destroy(t.run, t.onEvent, t.beforeChange))).not.toBeInstanceOf(NothingFoundError);
+    expect(t.changing).toEqual([]);
+  });
+
+  it("deletes nothing when the change could not be put on record", async () => {
+    const t = setup({ show: shown(["a.b", ["delete"]]) });
+    holding(t, state(["a", "managed", 1]));
+    await expect(t.terraform.destroy(t.run, t.onEvent, async () => { throw new Error("disk full"); })).rejects.toThrow("disk full");
+    expect(calls().some((c) => c.args[0] === "apply")).toBe(false);
   });
 
   it("accepts that the rest is gone after a destroy that removed something and then failed", async () => {
@@ -264,9 +285,9 @@ describe.skipIf(!unix)("running terraform", () => {
       apply: { code: 1, lines: [{ type: "apply_complete", "@message": "gone", hook: { resource: { addr: "aws_instance.this" }, action: "delete" } }] },
     });
     holding(t, state(["aws_instance", "managed", 1], ["aws_vpc", "managed", 1]));
-    expect((await failure(t.terraform.destroy(t.run, t.onEvent))).user.title).toMatch(/Not everything/);
+    expect((await failure(t.terraform.destroy(t.run, t.onEvent, t.beforeChange))).user.title).toMatch(/Not everything/);
     fake({ show: shown() });
-    await t.terraform.destroy(t.run, t.onEvent);
+    await t.terraform.destroy(t.run, t.onEvent, t.beforeChange);
   });
 
   it("interrupts once on abort and reports it as stopped", async () => {

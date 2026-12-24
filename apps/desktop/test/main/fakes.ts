@@ -23,7 +23,7 @@ export const input = (over: Partial<SettingsInput> = {}): SettingsInput => ({
 export function record(over: Partial<DeploymentRecord> = {}): DeploymentRecord {
   return {
     version: 1, id: "one", target: "digitalocean", createdAt: "2026-01-02T03:04:05.000Z", settings: input(), accountLabel: "Acme", accountId: "id-acme",
-    releaseCommit: COMMIT, hasResources: true, applied: true, everApplied: true, deployedDns: { domain: DOMAIN, dnsZone: "" },
+    releaseCommit: COMMIT, hasResources: true, applied: true, everApplied: true, deployedDns: { domain: DOMAIN, dnsZone: "" }, attemptedDns: null,
     removing: false, installFailed: false, ready: true, sshCidr: "203.0.113.7/32", server: null, hostKey: "SHA256:old",
     outputs: { publicIp: "203.0.113.50", url: `https://${DOMAIN}` }, ...over,
   };
@@ -82,7 +82,7 @@ export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDep
     plan: async (run) => (runs.push(run), log.push("plan"), state.plan),
     apply: async () => void log.push("apply"),
     discard: async () => void log.push("discard"),
-    destroy: async () => void log.push("destroy"),
+    destroy: async (_run, _onEvent, beforeChange) => (await beforeChange(), void log.push("destroy")),
     outputs: async () => state.outputs,
   };
   const adapter = (id: TargetId): TargetAdapter => ({
@@ -117,7 +117,7 @@ export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDep
     connect: async ({ credentials: c }) => c.acceptedFingerprint
       ? { kind: "connected", accountLabel: `${c.user}@${c.host}`, hostKey: c.acceptedFingerprint }
       : { kind: "confirmHostKey", fingerprint: "SHA256:shown" },
-    stopServer: async () => void log.push("stop server"),
+    stopServer: async (_target, beforeChange) => (await beforeChange(), void log.push("stop server")),
   };
   const released: string[] = [];
   const deps: ManagerDeps = {

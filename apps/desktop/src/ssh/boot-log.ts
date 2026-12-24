@@ -116,6 +116,15 @@ export const RESTART = rootSh(
 export const restartedAt = (stdout: string): string | null =>
   /^since=(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)\s*$/m.exec(stdout)?.[1] ?? null;
 
+/**
+ * Whether Caddy holds a certificate for exactly this name, which it gets only when the name reaches
+ * it. The folder is root's, so the pattern has to be expanded as root.
+ */
+export const certificateCommand = (domain: string): string => rootSh(`$S sh -c ${quote(
+  `for f in /var/lib/draftmesh/caddy/data/caddy/certificates/*/${quote(domain)}/*.crt; do [ -s "$f" ] && echo "certificate=yes" && break; done; exit 0`,
+)}`);
+export const holdsCertificate = (stdout: string): boolean => /^certificate=yes\s*$/m.test(stdout);
+
 export const RESTART_CADDY = rootSh(`${COMPOSE} restart caddy`);
 
 /**

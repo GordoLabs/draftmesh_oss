@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Credentials, Result } from "../../src/shared/contract";
-import { DeployError, type DeploymentRecord } from "../../src/shared/internal";
+import { DeployError, NothingFoundError, type DeploymentRecord } from "../../src/shared/internal";
 import {
   change, COMMIT, DOMAIN, gate, input, NEWER, PRIVATE_KEY, record, SETUP_URL, setup, TOKEN, update,
 } from "./fakes";
@@ -11,6 +11,7 @@ const server = (over: object = {}): Credentials => ({
 });
 /** Flags of a record nothing was made for yet. */
 const NOTHING = { hasResources: false, applied: false, everApplied: false, deployedDns: null, ready: false, outputs: null, sshCidr: "" };
+const VANISHED = new NothingFoundError({ title: "Nothing was found.", hint: "Look in the console." });
 const OWN = { target: "server" as const, server: { host: "a.example.com", port: 22, user: "root" }, sshCidr: "", accountId: null };
 const problem = (r: Result<unknown>): string => (r.ok ? "" : `${r.error.title} ${r.error.hint}`);
 const boom = (title: string, detail?: string): DeployError => new DeployError({ title, hint: "Try again.", detail });
@@ -487,10 +488,13 @@ describe("destroy", () => {
 
   it("keeps the record when it fails", async () => {
     const s = setup([record()]);
-    s.deps.terraform.destroy = async () => { throw boom("Not everything could be removed."); };
+    s.deps.terraform.destroy = async (_run, _onEvent, beforeChange) => {
+      await beforeChange(); 
+      throw boom("Not everything could be removed.");
+    };
     await s.manager.destroy("one", DOMAIN);
     await s.manager.idle("one");
-    expect(await s.view()).toMatchObject({ stage: "failed", hasResources: true, error: { title: "Not everything could be removed." } });
+    expect(await s.view()).toMatchObject({ stage: "failed", hasResources: true, canAbandon: false, error: { title: "Not everything could be removed." } });
     expect(s.saved.get("one")!.hasResources).toBe(true);
     expect(s.removed).toEqual([]);
   });
@@ -636,9 +640,24 @@ describe("the documents disk", () => {
   it("keeps the last deployed address while a later apply fails", async () => {
     const s = setup([record()]);
     await s.manager.saveSettings("one", input({ domain: "wiki.example.com" }));
-    s.deps.terraform.apply = async () => { throw boom("Refused."); };
+    const { apply } = s.deps.terraform;
+    let during: DeploymentRecord | undefined;
+    s.deps.terraform.apply = async () => {
+      during = structuredClone(s.saved.get("one"));
+      throw boom("Refused.");
+    };
     await deploy(s, "one");
-    expect(s.saved.get("one")).toMatchObject({ applied: false, everApplied: true, deployedDns: { domain: DOMAIN }, settings: { domain: "wiki.example.com" } });
+    // On record before Terraform starts, so that the next check knows whose DNS record it may find.
+    const attemptedDns = { domain: "wiki.example.com", dnsZone: "" };
+    expect(during).toMatchObject({ attemptedDns });
+    expect(s.saved.get("one")).toMatchObject({
+      applied: false, everApplied: true, deployedDns: { domain: DOMAIN }, attemptedDns, settings: { domain: "wiki.example.com" },
+    });
+
+    s.deps.terraform.apply = apply;
+    await deploy(s, "one");
+    expect(s.state.prepared.at(-1)).toMatchObject({ attemptedDns, deployedDns: { domain: DOMAIN } });
+    expect(s.saved.get("one")).toMatchObject({ applied: true, deployedDns: { domain: "wiki.example.com" }, attemptedDns: null });
   });
 });
 
@@ -646,7 +665,9 @@ describe("a delete that stopped part-way", () => {
   it("is on record before it starts, and only another delete may follow", async () => {
     const s = setup([record()]);
     let before: DeploymentRecord | undefined;
-    s.deps.terraform.destroy = async () => {
+    s.deps.terraform.destroy = async (_run, _onEvent, beforeChange) => {
+      expect(s.saved.get("one")).toMatchObject({ removing: false, applied: true });
+      await beforeChange();
       before = structuredClone(s.saved.get("one"));
       throw boom("Not everything could be removed.");
     };
@@ -685,13 +706,150 @@ describe("a delete that stopped part-way", () => {
   it("can be given up for the user's own server only, and only after it failed", async () => {
     const s = setup([record(OWN)]);
     expect(problem(await s.manager.forget("one", true))).toContain("still has a server");
-    s.deps.onboarding.stopServer = async () => { throw boom("The server cannot be reached."); };
+    s.deps.onboarding.stopServer = async (_target, beforeChange) => {
+      await beforeChange();
+      throw boom("DraftMesh could not be stopped.");
+    };
     await s.manager.destroy("one", DOMAIN);
     await s.manager.idle("one");
-    expect(await s.view()).toMatchObject({ stage: "failed", removalFailed: true });
+    // Also after a restart of the app.
+    for (const t of [setup([s.saved.get("one")!]), s]) {
+      expect(await t.view()).toMatchObject({ stage: "failed", removalFailed: true, canAbandon: true });
+      expect(problem(await t.manager.forget("one"))).toContain("still has a server");
+      expect(await t.manager.forget("one", true)).toEqual({ ok: true, value: null });
+      expect(t.removed).toEqual(["one"]);
+    }
+  });
+});
+
+describe("a delete that failed before it changed anything", () => {
+  const before = async () => { throw boom("Could not be prepared."); };
+  const title = "Could not be prepared.";
+  const follows = (s: ReturnType<typeof setup>) => {
+    const reruns: boolean[] = [];
+    s.deps.finisher.follow = ({ signal, rerunInstall }) => {
+      reruns.push(rerunInstall);
+      return new Promise((_done, reject) => signal.addEventListener("abort", () => reject(new Error("aborted"))));
+    };
+    return reruns;
+  };
+
+  it.each(["ready", "review", "failed finishing"])("leaves a cloud deployment as it was: %s", async (was) => {
+    const s = setup([record({ ready: was !== "failed finishing", installFailed: was === "failed finishing" })]);
+    let tries = 0;
+    s.deps.finisher.follow = async () => { tries += 1; throw boom("No certificate."); };
+    await s.manager.idle("one");
+    await s.manager.saveSettings("one", input({ size: "s-4vcpu-8gb" }));
+    if (was === "review") await s.manager.plan("one");
+    await s.manager.idle("one");
+    const [old, saved, tried] = [await s.view(), structuredClone(s.saved.get("one")), tries];
+    s.deps.terraform.destroy = before;
+    expect((await s.manager.destroy("one", DOMAIN)).ok).toBe(true);
+    await s.manager.idle("one");
+    expect(s.saved.get("one")).toEqual(saved);
+    expect(await s.view()).toEqual({ ...old, ...(was === "review" ? { stage: "ready", review: null } : {}), problem: { title, hint: "Try again." } });
+    expect((await s.view()).canAbandon).toBe(false);
+    expect(problem(await s.manager.forget("one", true))).toContain("still has a server");
+    // A failed delete must not run the installation again.
+    expect(tries).toBe(tried);
+    expect((await s.manager.plan("one")).ok).toBe(true);
+    await s.manager.idle("one");
+    expect((await s.view()).stage).toBe("review");
+  });
+
+  it("goes on following a machine that is not up yet", async () => {
+    const s = setup([record({ ready: false })]);
+    const reruns = follows(s);
+    await vi.waitFor(() => expect(reruns).toHaveLength(1));
+    s.deps.terraform.destroy = before;
+    await s.manager.destroy("one", DOMAIN);
+    await vi.waitFor(() => expect(reruns).toHaveLength(2));
+    expect(await s.view()).toMatchObject({ stage: "finishing", problem: { title }, canAbandon: false });
+    await s.manager.shutdown();
+  });
+
+  it("stays a stopped delete when an earlier one had begun", async () => {
+    const s = setup([record({ removing: true, applied: false })]);
+    s.deps.terraform.destroy = before;
+    await s.manager.destroy("one", DOMAIN);
+    await s.manager.idle("one");
+    expect(await s.view()).toMatchObject({ stage: "failed", removalFailed: true, canAbandon: false, error: { title } });
+  });
+
+  it("leaves the user's own server running, or lets it be given up", async () => {
+    const s = setup([record(OWN)]);
+    s.deps.onboarding.stopServer = before;
+    await s.manager.destroy("one", DOMAIN);
+    await s.manager.idle("one");
+    expect(s.saved.get("one")).toMatchObject({ removing: false, applied: true });
+    expect(await s.view()).toMatchObject({ stage: "ready", removalFailed: false, canAbandon: true, error: null, problem: { title } });
+    // Back to work: once something was deployed, that delete is history.
+    s.state.plan = [change("terraform_data", "replace")];
+    await deploy(s, "one");
+    expect(await s.view()).toMatchObject({ stage: "ready", canAbandon: false });
+    expect(problem(await s.manager.forget("one", true))).toContain("still has a server");
+
+    await s.manager.destroy("one", DOMAIN);
+    await s.manager.idle("one");
     expect(problem(await s.manager.forget("one"))).toContain("still has a server");
+    expect((await s.manager.forget("one", true)).ok).toBe(true);
+    expect(s.removed).toEqual(["one"]);
+    expect(s.saved.size).toBe(0);
+  });
+
+  it("can be given up while the app still follows the server, for good", async () => {
+    const s = setup([record({ ...OWN, ready: false })]);
+    let ended = false;
+    s.deps.finisher.follow = ({ signal, onUpdate }) => new Promise((_done, reject) => signal.addEventListener("abort", () => {
+      onUpdate(update({ installState: "failed" }));
+      ended = true;
+      reject(new Error("aborted"));
+    }));
+    s.deps.onboarding.stopServer = before;
+    await s.manager.destroy("one", DOMAIN);
+    await vi.waitFor(async () => expect(await s.view()).toMatchObject({ stage: "finishing", canAbandon: true }));
+    ended = false;
+    expect((await s.manager.forget("one", true)).ok).toBe(true);
+    expect(ended).toBe(true);
+    // Nothing saved after the folder is gone: that would bring it back.
+    expect(s.log.at(-1)).toBe("remove folder");
+    expect(s.saved.size).toBe(0);
+  });
+});
+
+describe("a cloud deployment that is gone from the account", () => {
+  const vanish = async (s: ReturnType<typeof setup>) => {
+    s.deps.terraform.destroy = async () => { throw VANISHED; };
+    await s.manager.destroy("one", DOMAIN);
+    await s.manager.idle("one");
+  };
+
+  it("can be removed from the list, but only when asked to give it up", async () => {
+    const s = setup([record()]);
+    expect((await s.view()).canAbandon).toBe(false);
+    await vanish(s);
+    expect(await s.view()).toMatchObject({ stage: "failed", removalFailed: true, canAbandon: true, error: { title: "Nothing was found." } });
+    expect(problem(await s.manager.forget("one"))).toContain("still has a server");
+    expect((await s.manager.connect("one", cloud(), false)).ok).toBe(true);
+    expect((await s.view()).canAbandon).toBe(true);
     expect(await s.manager.forget("one", true)).toEqual({ ok: true, value: null });
     expect(s.removed).toEqual(["one"]);
+  });
+
+  it("no longer can when the next delete ends in another way, or the app was started again", async () => {
+    const s = setup([record()]);
+    await vanish(s);
+    const again = setup([s.saved.get("one")!]);
+    s.deps.terraform.destroy = async () => { throw boom("Offline."); };
+    await s.manager.destroy("one", DOMAIN);
+    await s.manager.idle("one");
+    for (const t of [s, again]) {
+      expect(await t.view()).toMatchObject({ stage: "failed", removalFailed: true, canAbandon: false });
+      expect(problem(await t.manager.forget("one", true))).toContain("still has a server");
+      expect(t.removed).toEqual([]);
+    }
+    await vanish(again);
+    expect((await again.view()).canAbandon).toBe(true);
   });
 });
 
@@ -851,6 +1009,20 @@ describe("the public address of the user's own server", () => {
     s.state.plan = [change("terraform_data")];
     await deploy(s, "one");
     expect(s.saved.get("one")).toMatchObject({ applied: true, ready: true, outputs: { publicIp } });
+  });
+
+  it("is known to be exact on a cloud only", async () => {
+    for (const over of [{}, OWN]) {
+      const s = setup([record({ ...over, ready: false })]);
+      const follow = vi.fn(s.deps.finisher.follow);
+      const setupLink = vi.fn(s.deps.finisher.setupLink);
+      Object.assign(s.deps.finisher, { follow, setupLink });
+      await s.manager.idle("one");
+      await s.manager.renewSetupLink("one");
+      const site = { domain: DOMAIN, publicIp: "203.0.113.50", exactAddress: over !== OWN };
+      expect(follow.mock.calls[0]![0]).toMatchObject(site);
+      expect(setupLink.mock.calls[0]![1]).toEqual(site);
+    }
   });
 
   it("does not speak of a cloud account when a change was cut short", async () => {

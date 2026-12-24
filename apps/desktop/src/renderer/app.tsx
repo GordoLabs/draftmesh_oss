@@ -3,7 +3,7 @@ import type { AppInfo, DeployerApi, DeploymentView, FieldErrors, Result, Setting
 import { Rail } from "./rail";
 import { Connect } from "./screens/connect";
 import { Review } from "./screens/review";
-import { DeleteDialog, Deploying, Failed, Finish, Manage, Removing } from "./screens/run";
+import { AbandonDialog, DeleteDialog, Deploying, Failed, Finish, Manage, Removing } from "./screens/run";
 import { Address, Server, SignIn, type OptionsState, type SettingsProps } from "./screens/settings";
 import { Home, Welcome, Where } from "./screens/start";
 import {
@@ -191,6 +191,7 @@ function Deployment({ api, view, info, onHome, onReplace, replacing }: {
   const [edits, setEdits] = useState<Partial<SettingsInput>>({});
   const [errors, setErrors] = useState<FieldErrors>({});
   const [deleting, setDeleting] = useState(false);
+  const [abandoning, setAbandoning] = useState(false);
   const [connection, setConnection] = useState(0);
 
   // Once the app is at work, whatever screen was open is over.
@@ -201,6 +202,7 @@ function Deployment({ api, view, info, onHome, onReplace, replacing }: {
     setEdits({});
     setErrors({});
     setDeleting(false);
+    setAbandoning(false);
     setError(null);
   }, [working, setError]);
 
@@ -310,6 +312,7 @@ function Deployment({ api, view, info, onHome, onReplace, replacing }: {
   });
 
   const askDelete = () => (connected ? (setError(null), setDeleting(true)) : connectFirst(null));
+  const askAbandon = () => { setError(null); setAbandoning(true); };
   const shared = { api, runner, view };
 
   const content = () => {
@@ -337,12 +340,12 @@ function Deployment({ api, view, info, onHome, onReplace, replacing }: {
           />
         );
       case "deploy": return <Deploying {...shared} />;
-      case "finish": return <Finish {...shared} onChange={() => go({ step: "review" })} onDelete={askDelete} onDiscard={() => void discard()} />;
+      case "finish": return <Finish {...shared} onChange={() => go({ step: "review" })} onDelete={askDelete} onDiscard={() => void discard()} onAbandon={askAbandon} />;
       case "removing": return <Removing {...shared} />;
       case "failed":
         return (
           <Failed
-            {...shared} onChange={() => go({ step: "review" })} onDelete={askDelete}
+            {...shared} onChange={() => go({ step: "review" })} onDelete={askDelete} onAbandon={askAbandon}
             onAllow={() => void setSsh(true)} onDiscard={() => void discard()} onConnect={() => connectFirst(null)}
             onRetry={() => (view.removalFailed ? askDelete() : view.finishing ? void runner.call("resume", () => api.resume(id)) : void plan())}
           />
@@ -350,7 +353,7 @@ function Deployment({ api, view, info, onHome, onReplace, replacing }: {
       case "manage":
         return (
           <Manage
-            {...shared} onChange={() => go({ step: "review" })} onDelete={askDelete}
+            {...shared} onChange={() => go({ step: "review" })} onDelete={askDelete} onAbandon={askAbandon}
             onSsh={(on) => void setSsh(on)} onUpgrade={() => void act("upgrade", () => api.upgrade(id))}
             onDiscard={() => void discard()}
           />
@@ -370,6 +373,7 @@ function Deployment({ api, view, info, onHome, onReplace, replacing }: {
     >
       <div className="screen" key={screen}>{content()}</div>
       {deleting && <DeleteDialog {...shared} onClose={() => setDeleting(false)} />}
+      {abandoning && <AbandonDialog {...shared} onClose={() => setAbandoning(false)} />}
     </Shell>
   );
 }

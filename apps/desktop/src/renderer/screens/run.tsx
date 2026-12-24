@@ -127,8 +127,8 @@ const Undeployed = ({ runner, onDiscard, label = "Drop the changes" }: { runner:
   </Panel>
 );
 
-export function Finish(props: Props & { onChange: () => void; onDelete: () => void; onDiscard: () => void }) {
-  const { api, runner, view, onChange, onDelete, onDiscard } = props;
+export function Finish(props: Props & { onChange: () => void; onDelete: () => void; onDiscard: () => void; onAbandon: () => void }) {
+  const { api, runner, view, onChange, onDelete, onDiscard, onAbandon } = props;
   const { finishing } = view;
   const up = finishing?.site.state === "done" && finishing.setupLinkReady;
   return (
@@ -145,6 +145,7 @@ export function Finish(props: Props & { onChange: () => void; onDelete: () => vo
     >
       {view.canDiscard && <Undeployed runner={runner} onDiscard={onDiscard} />}
       {finishing ? <FinishingTasks {...props} finishing={finishing} /> : <p className="muted">Checking the server…</p>}
+      <ServerGone runner={runner} view={view} onAbandon={onAbandon} />
       {!up && <p className="muted">If you don't have an owner account yet, you can create it when all three are done.</p>}
       <details>
         <summary>I want to stop</summary>
@@ -161,10 +162,11 @@ const UNKNOWN: UserError = { title: "Something stopped the last step.", hint: "T
 
 export function Failed(props: Props & {
   onRetry: () => void; onChange: () => void; onDelete: () => void; onAllow: () => void; onDiscard: () => void; onConnect: () => void;
+  onAbandon: () => void;
 }) {
-  const { api, runner, view, onRetry, onChange, onDelete, onAllow, onDiscard, onConnect } = props;
+  const { api, runner, view, onRetry, onChange, onDelete, onAllow, onDiscard, onConnect, onAbandon } = props;
   const busy = runner.busy !== null;
-  if (view.removalFailed) return <RemovalFailed {...props} onRetry={onRetry} onConnect={onConnect} />;
+  if (view.removalFailed) return <RemovalFailed {...props} />;
   return (
     <Page
       title={view.finishing ? "The site is not up yet" : view.hasResources ? "The last step did not finish" : "The plan could not be checked"}
@@ -183,6 +185,7 @@ export function Failed(props: Props & {
       {view.hasResources && view.canDiscard && (
         <Undeployed runner={runner} onDiscard={onDiscard} label={view.finishing ? undefined : "Go back to the running server"} />
       )}
+      <ServerGone runner={runner} view={view} onAbandon={onAbandon} />
       {view.hasResources ? (
         <Panel title="If you want to stop">
           <p>{leftovers(view)}</p>
@@ -199,42 +202,56 @@ export function Failed(props: Props & {
 }
 
 /** A delete that stopped part-way. Everything here goes on deleting; nothing leads to a new plan. */
-function RemovalFailed({ api, runner, view, onRetry, onConnect }: Props & { onRetry: () => void; onConnect: () => void }) {
-  const [abandoning, setAbandoning] = useState(false);
+function RemovalFailed({ runner, view, onRetry, onConnect, onAbandon }: Props & { onRetry: () => void; onConnect: () => void; onAbandon: () => void }) {
   const busy = runner.busy !== null;
   const server = view.target === "server";
   return (
-    <>
-      <Page
-        title="The deployment is not fully deleted" error={runner.error ?? view.problem}
-        back={server ? { label: "Remove from list", onClick: () => { runner.setError(null); setAbandoning(true); }, disabled: busy } : undefined}
-        primary={{ label: "Try again", onClick: onRetry, disabled: busy }}
-      >
-        <ErrorPanel error={view.error ?? { title: "Something stopped the delete.", hint: "Try again to delete the rest." }} />
-        {server ? (
-          <Panel title="If the server is gone">
-            <p>If you gave up the server, or it can't be reached any more, remove the deployment from the list instead. Nothing on the server is touched.</p>
-          </Panel>
-        ) : (
-          <Panel title="What is left">
-            <p>Parts of the deployment may still exist in your {TARGETS[view.target].account} and cost money. Trying again deletes the rest.</p>
-          </Panel>
-        )}
-        <Panel title={server ? "If the app can't sign in to the server" : "If the app can't sign in to your account"}>
-          <p>Connect again with new sign-in details, then try again.</p>
-          <Button onClick={onConnect} disabled={busy}>Connect again</Button>
+    <Page
+      title="The deployment is not fully deleted" error={runner.error ?? view.problem}
+      back={view.canAbandon ? { label: "Remove from list", onClick: onAbandon, disabled: busy } : undefined}
+      primary={{ label: "Try again", onClick: onRetry, disabled: busy }}
+    >
+      <ErrorPanel error={view.error ?? { title: "Something stopped the delete.", hint: "Try again to delete the rest." }} />
+      {view.canAbandon ? <Panel title="If the server is gone"><p>{goneText(view)}</p></Panel> : (
+        <Panel title="What is left">
+          <p>Parts of the deployment may still exist in your {TARGETS[view.target].account} and cost money. Trying again deletes the rest.</p>
         </Panel>
-      </Page>
-      {abandoning && <AbandonDialog api={api} runner={runner} view={view} onClose={() => setAbandoning(false)} />}
-    </>
+      )}
+      <Panel title={server ? "If the app can't sign in to the server" : "If the app can't sign in to your account"}>
+        <p>Connect again with new sign-in details, then try again.</p>
+        <Button onClick={onConnect} disabled={busy}>Connect again</Button>
+      </Panel>
+    </Page>
   );
 }
 
-function AbandonDialog({ api, runner, view, onClose }: Props & { onClose: () => void }) {
+const goneText = (view: DeploymentView): string => (view.target === "server"
+  ? "If you gave up the server, or it can't be reached any more, remove the deployment from the list instead. Nothing on the server is touched."
+  : `If you already deleted everything in the console of your ${TARGETS[view.target].account}, remove the deployment from the list instead.`);
+
+/** A delete could not even start, so the deployment is as it was. If its server is gone, only this is left. */
+function ServerGone({ runner, view, onAbandon }: Pick<Props, "runner" | "view"> & { onAbandon: () => void }) {
+  if (!view.canAbandon) return null;
+  return (
+    <Panel title="If the server is gone">
+      <p>{goneText(view)}</p>
+      <Button onClick={onAbandon} disabled={runner.busy !== null}>Remove from list</Button>
+    </Panel>
+  );
+}
+
+export function AbandonDialog({ api, runner, view, onClose }: Props & { onClose: () => void }) {
   return (
     <Dialog title={`Remove ${liveDomain(view)} from the list?`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); void runner.call("forget", () => api.forget(view.id, true)); }}>
-        <p>Nothing on the server is touched. If the server still runs, DraftMesh and your documents stay on it, but this app can't change or delete them any more.</p>
+        {view.target === "server" ? (
+          <p>Nothing on the server is touched. If the server still runs, DraftMesh and your documents stay on it, but this app can't change or delete them any more.</p>
+        ) : (
+          <p>
+            The app found nothing of this deployment in the connected account. Check your provider's console first: anything that is still there keeps
+            costing money. After you remove the deployment from the list, the app can't delete anything of it any more.
+          </p>
+        )}
         {runner.error && <ErrorPanel error={runner.error} />}
         <div className="dialog-actions">
           <Button onClick={onClose}>Keep it</Button>
@@ -254,8 +271,9 @@ const BACKUPS = {
   server: "Nothing is backed up until you arrange it. Include the folder /var/lib/draftmesh in your server's backups.",
 };
 
-export function Manage({ api, runner, view, onChange, onDelete, onSsh, onUpgrade, onDiscard }: Props & {
+export function Manage({ api, runner, view, onChange, onDelete, onSsh, onUpgrade, onDiscard, onAbandon }: Props & {
   onChange: () => void; onDelete: () => void; onSsh: (open: boolean) => void; onUpgrade: () => void; onDiscard: () => void;
+  onAbandon: () => void;
 }) {
   const busy = runner.busy !== null;
   const cloud = view.target !== "server";
@@ -270,6 +288,7 @@ export function Manage({ api, runner, view, onChange, onDelete, onSsh, onUpgrade
       title="Your server is ready" lead={<>DraftMesh is running at <b>https://{liveDomain(view)}</b>.</>}
       error={runner.error ?? view.problem} primary={linkReady ? setup : open} back={linkReady ? open : undefined}
     >
+      <ServerGone runner={runner} view={view} onAbandon={onAbandon} />
       {view.canDiscard && <Undeployed runner={runner} onDiscard={onDiscard} />}
       {view.upgradeAvailable && (
         <Panel tone="note" title="An update is available">

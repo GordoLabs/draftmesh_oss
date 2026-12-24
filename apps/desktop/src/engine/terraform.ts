@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { unzipSync } from "fflate";
 import {
-  DeployError,
+  DeployError, NothingFoundError,
   type PlannedChange, type Terraform, type TerraformEvent, type TerraformRun,
 } from "../shared/internal";
 import { makeRedactor, terraformError, type Diagnostic } from "./diagnostics";
@@ -431,7 +431,7 @@ export function createTerraform(opts: {
      * In two steps, because a refresh drops what the provider does not find, and a plain destroy then
      * ends well with nothing destroyed and an empty state. Planning leaves the state as it is.
      */
-    async destroy(run, onEvent) {
+    async destroy(run, onEvent, beforeChange) {
       const file = planFile(run.folder);
       const marker = join(run.folder, "state", REMOVED);
       const failure = "Not everything could be removed.";
@@ -444,11 +444,13 @@ export function createTerraform(opts: {
         await exec(run, ["plan", "-destroy", "-input=false", "-no-color", "-json", varFile(run), `-out=${file}`], failure, { onEvent });
         const finds = (await readPlan(run)).some((r) => isOwnResource(r) && r.change.actions.includes("delete"));
         if (!finds && !existsSync(marker) && holdsResources(run.folder)) {
-          throw new DeployError({
+          throw new NothingFoundError({
             title: "Nothing of this deployment was found in the connected account.",
-            hint: "Nothing was deleted, and the deployment stays in the list because its server may still exist and cost money. Connect with the account it was made in, then delete it again.",
+            hint: "Nothing was deleted. If you already deleted the server in your provider's console, remove the deployment from the list. Otherwise it may still exist and cost money: check the console first.",
           });
         }
+        if (run.signal?.aborted) throw stopped();
+        await beforeChange();
         await exec(run, ["apply", "-input=false", "-no-color", "-json", file], failure, {
           onEvent(event) {
             removed ||= event.kind === "done" && event.action === "delete";

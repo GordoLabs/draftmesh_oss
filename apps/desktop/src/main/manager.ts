@@ -10,7 +10,8 @@
 //   would change the server, setSsh() sees more than a firewall change in its plan and refuses.
 // - What is saved is never more optimistic than the cloud: hasResources before an apply, SSH "open"
 //   before opening and until after closing, not applied while anything is being changed, "removing"
-//   from just before a delete until all of it is gone.
+//   from just before a delete changes anything until all of it is gone. A delete that fails earlier
+//   leaves the deployment as it was.
 import { randomUUID } from "node:crypto";
 import { isIPv4 } from "node:net";
 import type {
@@ -18,16 +19,16 @@ import type {
   TargetId, UserError,
 } from "../shared/contract";
 import {
-  DeployError,
-  type DeploymentRecord, type DeploymentStore, type Finisher, type PlannedChange, type ServerOnboarding, type SshTarget,
-  type StoredCredentials, type TargetAdapter, type Terraform, type TerraformRun,
+  DeployError, NothingFoundError,
+  type DeploymentRecord, type DeploymentStore, type Finisher, type PlannedChange, type ServerOnboarding, type Site,
+  type SshTarget, type StoredCredentials, type TargetAdapter, type Terraform, type TerraformRun,
 } from "../shared/internal";
 import type { Calls } from "./ipc";
 import { LINKS } from "./links";
 import type { Picker } from "./picker";
 import { createResourceSteps, type ResourceSteps } from "./progress";
 import { createRedactor } from "./redact";
-import { canDiscard, canUpgrade, isFirewallOnly, isMachine, labeller, toReview, toView, type Runtime } from "./view";
+import { canAbandon, canDiscard, canUpgrade, isFirewallOnly, isMachine, labeller, toReview, toView, type Runtime } from "./view";
 
 export interface ManagerDeps {
   store: DeploymentStore;
@@ -147,8 +148,8 @@ export function createManager(deps: ManagerDeps): Manager {
   function entryFor(record: DeploymentRecord): Entry {
     return {
       record, pending: null, planned: null, stage: "draft", progress: [], review: null, finishing: null, error: null,
-      problem: null, credentials: "missing", hasClientSecret: false, options: null, setupUrl: null, busy: false, job: null, abort: null,
-      follow: null, saving: Promise.resolve(), secretKnown: false, secretAsked: false,
+      problem: null, credentials: "missing", hasClientSecret: false, options: null, setupUrl: null, givenUp: false, busy: false, job: null,
+      abort: null, follow: null, saving: Promise.resolve(), secretKnown: false, secretAsked: false,
     };
   }
 
@@ -365,6 +366,11 @@ export function createManager(deps: ManagerDeps): Manager {
     return rt.setupUrl !== null;
   }
 
+  /** On a cloud the app knows the address for sure; the user's own server may be behind another one. */
+  const siteOf = (rt: Entry): Site => ({
+    domain: rt.record.settings.domain, publicIp: rt.record.outputs?.publicIp ?? "", exactAddress: isCloud(rt),
+  });
+
   function finishingFor(rt: Entry, state: "pending" | "done"): Finishing {
     return {
       publicIp: rt.record.outputs?.publicIp ?? "",
@@ -394,8 +400,7 @@ export function createManager(deps: ManagerDeps): Manager {
       try {
         const redact = createRedactor([(await store.keyPair(rt.record.id)).privateKey]);
         await finisher.follow({
-          domain: rt.record.settings.domain,
-          publicIp: rt.record.outputs?.publicIp ?? "",
+          ...siteOf(rt),
           ssh: await sshTarget(rt),
           bootLogCommand: adapterOf(rt).bootLogCommand,
           rerunInstall: rt.record.installFailed,
@@ -590,9 +595,11 @@ export function createManager(deps: ManagerDeps): Manager {
     rt.pending = null;
   }
 
+  /** Before an apply starts: from here on, a DNS record at this address may be the deployment's own. */
+  const attempting = ({ domain, dnsZone }: DeploymentSettings) => ({ attemptedDns: { domain, dnsZone } });
   /** What a finished apply leaves in the record. */
   const deployed = ({ settings: { domain, dnsZone } }: DeploymentRecord) =>
-    ({ applied: true, everApplied: true, deployedDns: { domain, dnsZone } });
+    ({ applied: true, everApplied: true, deployedDns: { domain, dnsZone }, attemptedDns: null });
 
   /** The plan is empty: what exists already is what was asked for. */
   async function adopt(rt: Entry, tfRun: TerraformRun, candidate: Partial<DeploymentRecord>): Promise<void> {
@@ -602,6 +609,7 @@ export function createManager(deps: ManagerDeps): Manager {
       await save(rt, deployed(rt.record));
     } else {
       // An apply was cut short after its last resource. This one records the outputs.
+      await save(rt, attempting(rt.record.settings));
       await terraform.apply(tfRun, () => undefined);
       await save(rt, { outputs: await readOutputs(rt, tfRun), ...deployed(rt.record), ready: false });
     }
@@ -615,9 +623,10 @@ export function createManager(deps: ManagerDeps): Manager {
     rt.review = null;
     rt.stage = "applying";
     rt.setupUrl = null;
+    rt.givenUp = false;
     emit(rt);
     await commitPending(rt, {
-      settings, releaseCommit, sshCidr, hasResources: true, applied: false, ready: false,
+      settings, releaseCommit, sshCidr, hasResources: true, applied: false, ready: false, ...attempting(settings),
       ...(newMachine ? { hostKey: null, installFailed: false } : {}),
     });
     const tfRun = { ...planRun, signal };
@@ -787,6 +796,7 @@ export function createManager(deps: ManagerDeps): Manager {
           applied: false,
           everApplied: false,
           deployedDns: null,
+          attemptedDns: null,
           removing: false,
           installFailed: false,
           ready: false,
@@ -920,7 +930,7 @@ export function createManager(deps: ManagerDeps): Manager {
       const wasFollowing = rt.follow !== null;
       await stopFollow(rt);
       try {
-        const link = await finisher.setupLink(await sshTarget(rt), rt.record.settings.domain, true)
+        const link = await finisher.setupLink(await sshTarget(rt), siteOf(rt), true)
           .catch(async (error: unknown) => { throw await withAddressHint(rt, error); });
         if (link === null) throw refuse("The server already has an owner.", "Open the site and sign in. No setup link is needed.");
         if (!takeSetupUrl(rt, link)) throw refuse("The server gave a link to another address.", "Check that the web address in the settings is the one you deployed.");
@@ -994,48 +1004,62 @@ export function createManager(deps: ManagerDeps): Manager {
       await needCredentials(rt);
       await verifyAccount(rt);
     }, async (rt, signal) => {
+      const before = { stage: rt.stage, error: rt.error, progress: rt.progress };
       await stopFollow(rt);
       await terraform.discard(store.folder(id));
-      Object.assign(rt, { stage: "removing", error: null, review: null, planned: null, progress: [] });
+      Object.assign(rt, { stage: "removing", error: null, review: null, planned: null, progress: [], givenUp: false });
       emit(rt);
-      let tfRun: TerraformRun | null = null;
+      const cloud = isCloud(rt);
+      const markRemoving = async (): Promise<void> => {
+        await save(rt, { removing: true, applied: false });
+        Object.assign(rt, { pending: null, finishing: null, setupUrl: null });
+      };
       try {
-        if (isCloud(rt)) {
+        if (cloud) {
           await ensureTools(() => undefined);
-          tfRun = await buildRun(rt, rt.record, await clientSecretOf(rt), false, signal);
+          const tfRun = await buildRun(rt, rt.record, await clientSecretOf(rt), false, signal);
+          await withResourceSteps(rt, [], (onEvent) => terraform.destroy(tfRun, onEvent, markRemoving));
+        } else {
+          setSteps(rt, [["stop", "Stopping DraftMesh on the server"]], "stop");
+          await deps.onboarding.stopServer(await sshTarget(rt), markRemoving);
         }
       } catch (error) {
+        // There is nothing to go back to when all of it is gone.
+        const vanished = cloud && error instanceof NothingFoundError;
+        if (vanished) await markRemoving();
+        rt.givenUp = vanished || !cloud;
         if (rt.record.removing) throw error;
         // Nothing was touched, so nothing has failed but this request.
         const result = await failed(rt, error);
-        settle(rt);
+        // The plan of a review is gone, and a follow has to be started again.
+        if (before.stage === "review" || before.stage === "finishing") settle(rt);
+        else Object.assign(rt, before);
         keepProblem(rt, result);
         return;
       }
-      await save(rt, { removing: true, applied: false });
-      Object.assign(rt, { pending: null, finishing: null, setupUrl: null });
-      if (tfRun) {
-        const cloudRun = tfRun;
-        await withResourceSteps(rt, [], (onEvent) => terraform.destroy(cloudRun, onEvent));
-        await cleanup(rt);
-      } else {
-        setSteps(rt, [["stop", "Stopping DraftMesh on the server"]], "stop");
-        await deps.onboarding.stopServer(await sshTarget(rt));
-      }
+      if (cloud) await cleanup(rt);
       await save(rt, {
-        hasResources: false, removing: false, ready: false, everApplied: false, deployedDns: null, installFailed: false, outputs: null,
-        ...(tfRun ? { sshCidr: "", hostKey: null } : {}),
+        hasResources: false, removing: false, ready: false, everApplied: false, deployedDns: null, attemptedDns: null,
+        installFailed: false, outputs: null, ...(cloud ? { sshCidr: "", hostKey: null } : {}),
       });
       await forgetEntry(rt);
     }),
 
     forget: (id, abandon) => run(id, async (rt) => {
-      const { hasResources, removing } = rt.record;
-      // The user's own server costs nothing here, and may be gone: a delete that failed can be given up.
-      const givenUp = abandon === true && !isCloud(rt) && removing;
-      if (hasResources && !givenUp) throw refuse("This deployment still has a server.", "Delete the server first; that also removes it from the list.");
-      await cleanup(rt);
-      await forgetEntry(rt);
+      if (rt.record.hasResources && !(abandon === true && canAbandon(rt))) {
+        throw refuse("This deployment still has a server.", "Delete the server first; that also removes it from the list.");
+      }
+      const wasFollowing = rt.follow !== null;
+      await stopFollow(rt);
+      // A late save would bring the folder back.
+      await rt.saving;
+      try {
+        await cleanup(rt);
+        await forgetEntry(rt);
+      } catch (error) {
+        if (wasFollowing) startFollow(rt);
+        throw error;
+      }
       return null;
     }),
 

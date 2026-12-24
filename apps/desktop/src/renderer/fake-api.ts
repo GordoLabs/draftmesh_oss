@@ -18,6 +18,8 @@ export interface FakeOptions {
   applyError?: UserError;
   /** Stops the next delete part-way with this error. */
   destroyError?: UserError;
+  /** The next delete finds nothing in the account, or cannot reach the user's own server. */
+  gone?: boolean;
   /** The fingerprint a server's address had before: its identity has changed. */
   previousFingerprint?: string;
 }
@@ -130,7 +132,7 @@ export function fakeView(change: Partial<DeploymentView> = {}): DeploymentView {
     id: "d1", target: "digitalocean", stage: "draft", createdAt: "2026-01-15T10:00:00.000Z",
     settings: BLANK, hasClientSecret: false, credentials: "missing", accountLabel: null, hasResources: false,
     url: "", progress: [], review: null, finishing: null, error: null, problem: null, removalFailed: false,
-    canDiscard: false, diskFixed: false, sshOpen: false,
+    canAbandon: false, canDiscard: false, diskFixed: false, sshOpen: false,
     releaseCommit: COMMIT, upgradeAvailable: false, ...change,
   };
 }
@@ -147,6 +149,11 @@ const FAILURE: UserError = {
 const REMOVAL_FAILURE: UserError = {
   title: "Not everything could be deleted.", hint: "Check your internet connection, then try again to delete the rest.",
 };
+const VANISHED: UserError = {
+  title: "Nothing of this deployment was found in the connected account.",
+  hint: "Nothing was deleted. If you already deleted the server in your provider's console, remove the deployment from the list.",
+};
+const UNREACHABLE: UserError = { title: "The server cannot be reached.", hint: "Check that it is running, then try again." };
 const created = (credentials: DeploymentView["credentials"]): Partial<DeploymentView> =>
   ({ ...settled, credentials, hasResources: true, sshOpen: true });
 const finished = finishing({
@@ -193,7 +200,14 @@ export const PREVIEWS: Record<string, () => DeploymentView[]> = {
   "failed-removal": () => [fakeView({ ...created("session"), stage: "failed", removalFailed: true, diskFixed: true, error: REMOVAL_FAILURE })],
   "failed-removal-server": () => [fakeView({
     ...created("remembered"), target: "server", accountLabel: "root at your server", sshOpen: false, stage: "failed", removalFailed: true,
-    error: { title: "The server cannot be reached.", hint: "Check that it is running, then try again." },
+    canAbandon: true, error: UNREACHABLE,
+  })],
+  vanished: () => [fakeView({
+    ...created("session"), stage: "failed", removalFailed: true, canAbandon: true, diskFixed: true, error: VANISHED,
+  })],
+  "unreachable-server": () => [fakeView({
+    ...created("remembered"), target: "server", accountLabel: "root at your server", sshOpen: false, stage: "ready",
+    canAbandon: true, problem: UNREACHABLE,
   })],
   "applying-server": () => [fakeView({
     ...created("remembered"), target: "server", sshOpen: false, stage: "applying", progress: steps(applyLabels("server"), 1),
@@ -237,7 +251,7 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
   const calls: FakeApi["calls"] = [];
   const zones = options.zones ?? [{ value: "example.com", label: "example.com" }];
   let nextId = views.size + 1;
-  let { applyError, destroyError } = options;
+  let { applyError, destroyError, gone: missing } = options;
   /** Deployments whose site has been up: what a dropped plan goes back to. */
   const sound = new Set([...views.values()].filter((v) => v.stage === "ready").map((v) => v.id));
   /** What the last finished apply deployed: what dropped edits go back to. */
@@ -309,7 +323,7 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
 
   async function runApply(id: string, target: TargetId) {
     const labels = applyLabels(target);
-    patch(id, { url: `https://${views.get(id)?.settings.domain}`, canDiscard: false });
+    patch(id, { url: `https://${views.get(id)?.settings.domain}`, canDiscard: false, canAbandon: false });
     for (let i = 0; i < labels.length; i++) {
       patch(id, { stage: "applying", review: null, hasResources: true, progress: steps(labels, i) });
       await pause();
@@ -327,10 +341,22 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
   }
 
   async function runDestroy(id: string) {
-    patch(id, { stage: "removing", error: null, finishing: null, progress: steps(["Delete the server", "Delete the data disk"], 0) });
+    const before = views.get(id)!;
+    const server = before.target === "server";
+    patch(id, {
+      stage: "removing", error: null, problem: null, canAbandon: false, finishing: null, progress: steps(["Delete the server", "Delete the data disk"], 0),
+    });
     await pause(2);
+    if (missing) {
+      missing = false;
+      // Nothing was changed on the server, so it goes back to how it was.
+      patch(id, server
+        ? { ...before, problem: UNREACHABLE, canAbandon: true }
+        : { stage: "failed", removalFailed: true, canAbandon: true, canDiscard: false, error: VANISHED, progress: [] });
+      return;
+    }
     if (destroyError) {
-      patch(id, { stage: "failed", removalFailed: true, canDiscard: false, error: destroyError, progress: [] });
+      patch(id, { stage: "failed", removalFailed: true, canAbandon: server, canDiscard: false, error: destroyError, progress: [] });
       destroyError = undefined;
       return;
     }
@@ -457,8 +483,7 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
     },
     async forget(id, abandon) {
       const view = views.get(id);
-      const abandoned = abandon === true && view?.target === "server" && view.removalFailed;
-      if (view?.hasResources && !abandoned) return fail("This deployment still has a server.", "Delete it first.");
+      if (view?.hasResources && !(abandon === true && view.canAbandon)) return fail("This deployment still has a server.", "Delete it first.");
       drop(id);
       return done;
     },
