@@ -66,7 +66,7 @@ export function Page(props: {
 }) {
   const { title, lead, error, errorAction, primary, back, children } = props;
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => heading.current?.focus(), []);
+  useEffect(() => { heading.current?.focus(); }, []);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (primary && !primary.disabled) primary.onClick();
@@ -108,7 +108,8 @@ export function Button(props: {
 
 export function ErrorPanel({ error, action }: { error: UserError; action?: PageAction }) {
   const box = useRef<HTMLDivElement>(null);
-  useEffect(() => box.current?.scrollIntoView?.({ block: "nearest" }), [error]);
+  // Braces matter: Chromium's scrollIntoView returns a promise, which React would call as a cleanup.
+  useEffect(() => { box.current?.scrollIntoView?.({ block: "nearest" }); }, [error]);
   return (
     <div className="panel error" role="alert" ref={box}>
       <h2>{error.title}</h2>

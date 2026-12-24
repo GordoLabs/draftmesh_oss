@@ -23,12 +23,22 @@ export interface DeploymentRecord {
   createdAt: string;
   settings: DeploymentSettings;
   accountLabel: string | null;
+  /** The provider's stable id for the account (TargetAdapter.verify). The one thing accounts are compared by. */
+  accountId: string | null;
   /** 40 hex characters: what `image.kind === "release"` builds. Changes only on upgrade. */
   releaseCommit: string;
   /** Written before the first apply starts; cleared only after a destroy that succeeded. */
   hasResources: boolean;
   /** The last apply finished. */
   applied: boolean;
+  /** Some apply finished since the resources were created: the data disk exists, so its size is fixed. */
+  everApplied: boolean;
+  /** The address and zone of the last apply that finished; null before the first. */
+  deployedDns: { domain: string; dnsZone: string } | null;
+  /** A delete started and has not finished: only another delete (or forget) may follow. */
+  removing: boolean;
+  /** The first-boot install failed, so the next follow() has to run it again. */
+  installFailed: boolean;
   /** The site answered and the finishing steps completed. */
   ready: boolean;
   /** The user's address SSH is open to ("203.0.113.7/32"), or "" when closed. */
@@ -144,7 +154,7 @@ export interface TargetContext {
 export interface TargetAdapter {
   id: TargetId;
   /** Checks the credentials against the provider and names the account. Throws DeployError. */
-  verify(credentials: StoredCredentials): Promise<{ accountLabel: string }>;
+  verify(credentials: StoredCredentials): Promise<{ accountId: string; accountLabel: string }>;
   options(credentials: StoredCredentials, region: string | undefined): Promise<TargetOptions>;
   /** Target-specific settings checks, on top of the shared ones. */
   validate(settings: SettingsInput): FieldErrors;
@@ -228,11 +238,15 @@ export interface Finisher {
     publicIp: string;
     ssh: SshTarget;
     bootLogCommand: string | null;
+    /** Run the installed bootstrap.sh again first, and follow that run's log instead. */
+    rerunInstall: boolean;
     signal: AbortSignal;
     onUpdate: (u: FinishUpdate) => void;
   }): Promise<void>;
   /** Reads the newest setup link; with `restart`, restarts DraftMesh first. null: owner exists. */
   setupLink(ssh: SshTarget, domain: string, restart: boolean): Promise<string | null>;
+  /** The public IPv4 address a server is reached at, asked from the server itself; null when unknown. */
+  serverIpv4(ssh: SshTarget): Promise<string | null>;
   /** This computer's public IPv4 address. */
   publicIpv4(): Promise<string>;
 }

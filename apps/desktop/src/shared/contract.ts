@@ -97,7 +97,12 @@ export type Result<T> = { ok: true; value: T } | { ok: false; error: UserError; 
 export type ConnectOutcome =
   | { kind: "connected"; accountLabel: string }
   /** `server` only: ask the user to confirm the fingerprint, then connect again with it. */
-  | { kind: "confirmHostKey"; fingerprint: string };
+  | {
+      kind: "confirmHostKey";
+      fingerprint: string;
+      /** The fingerprint this address had before, when it is a different one: warn, don't greet. */
+      previous?: string;
+    };
 
 export type Stage =
   /** Being configured; nothing exists yet. */
@@ -130,7 +135,7 @@ export interface PlanReview {
   remove: { label: string; count: number }[];
   /** The machine is replaced: a few minutes of downtime, documents kept. */
   replacesMachine: boolean;
-  /** Sum of the parts whose price the provider's API gave; null when unknown. */
+  /** The server's price from the provider's API (the documents disk is extra); null when unknown. */
   monthlyUsd: number | null;
   /** Where to look up prices when monthlyUsd is null. */
   pricingUrl: string | null;
@@ -168,6 +173,14 @@ export interface DeploymentView {
   review: PlanReview | null;
   finishing: Finishing | null;
   error: UserError | null;
+  /** The last remote access, setup link or similar request failed; the deployment itself is as it was. */
+  problem: UserError | null;
+  /** stage "failed" because a delete stopped part-way: "try again" means destroy(), never plan(). */
+  removalFailed: boolean;
+  /** discardPlan() would be accepted: it drops a plan, a failed plan, or edits not deployed yet. */
+  canDiscard: boolean;
+  /** The documents disk can no longer be changed. */
+  diskFixed: boolean;
   /** Clouds only: SSH is reachable from the user's address. */
   sshOpen: boolean;
   /** The commit the server runs or will run, for `image.kind === "release"`. */
@@ -210,7 +223,7 @@ export interface DeployerApi {
   plan(id: string): Promise<Result<null>>;
   /** Carries out the reviewed plan. Refused unless the stage is "review". */
   apply(id: string): Promise<Result<null>>;
-  /** Leaves "review" without applying. */
+  /** Leaves "review" (or a failed plan) without applying, and drops edits that were not deployed. */
   discardPlan(id: string): Promise<Result<null>>;
   /** Runs the finishing checks again (after a failure there, or an app restart). */
   resume(id: string): Promise<Result<null>>;
@@ -226,8 +239,11 @@ export interface DeployerApi {
   upgrade(id: string): Promise<Result<null>>;
   /** Deletes everything, documents included. `confirmDomain` must equal the domain. */
   destroy(id: string, confirmDomain: string): Promise<Result<null>>;
-  /** Removes a deployment with no resources from the list. */
-  forget(id: string): Promise<Result<null>>;
+  /**
+   * Removes a deployment from the list. One with resources is refused, except `server` after a failed
+   * delete with `abandon`: the machine is gone or unreachable, and nothing on it is touched.
+   */
+  forget(id: string, abandon?: boolean): Promise<Result<null>>;
 
   copyText(text: string): Promise<void>;
   openLink(link: LinkId): Promise<void>;

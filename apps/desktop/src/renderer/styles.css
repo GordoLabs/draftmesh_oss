@@ -36,7 +36,8 @@ ul, ol, dl, dd { padding: 0; margin: 0; }
   position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
 .muted { color: var(--muted); }
-.loading { padding: 48px; color: var(--muted); }
+.loading, .crash { padding: 48px; color: var(--muted); }
+.crash .button { margin-top: 24px; }
 
 /* Layout */
 .shell { display: grid; grid-template-columns: 256px minmax(0, 1fr); height: 100%; }
@@ -93,9 +94,11 @@ main { position: relative; min-height: 0; min-width: 0; }
 .failed .node { border-color: #ffb4a8; color: #ffb4a8; }
 .node svg, .mark svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .version { margin-top: auto; padding-top: 24px; font-size: 13px; color: #b4bfc7; }
-.rail .weave {
+/* Clipped by its own box: hanging out of the rail itself would give the rail a scrollbar. */
+.rail > .weave-clip { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
+.weave {
   position: absolute; right: -96px; bottom: -72px; width: 300px; fill: none; stroke: #202f3b;
-  stroke-width: 10; stroke-linecap: square; stroke-linejoin: round; pointer-events: none; z-index: 0;
+  stroke-width: 10; stroke-linecap: square; stroke-linejoin: round;
 }
 
 /* Buttons */

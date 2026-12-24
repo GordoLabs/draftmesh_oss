@@ -3,6 +3,7 @@ import "./styles.css";
 import { createRoot } from "react-dom/client";
 import type { DeployerApi } from "../shared/contract";
 import { App } from "./app";
+import { CrashScreen } from "./crash";
 import { createFakeApi, PREVIEWS } from "./fake-api";
 
 const root = createRoot(document.getElementById("root")!);
@@ -10,7 +11,7 @@ const api = (window as { deployer?: DeployerApi }).deployer;
 const query = new URLSearchParams(location.search);
 
 if (api) {
-  root.render(<App api={api} />);
+  root.render(<CrashScreen><App api={api} /></CrashScreen>);
 } else if (query.get("preview") === "1") {
   // Looking at the screens in a browser: &stage=<a key of PREVIEWS>.
   const stage = query.get("stage") ?? "welcome";

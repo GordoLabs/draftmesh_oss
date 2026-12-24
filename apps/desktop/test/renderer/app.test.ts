@@ -8,6 +8,8 @@ import { App } from "../../src/renderer/app";
 import { createFakeApi, FAKE_FINGERPRINT, fakeView, PREVIEWS, type FakeApi, type FakeOptions } from "../../src/renderer/fake-api";
 
 afterEach(cleanup);
+// jsdom has none. Chromium's returns a promise, which broke an effect that returned it.
+Element.prototype.scrollIntoView = (() => Promise.resolve()) as unknown as Element["scrollIntoView"];
 
 const BANNED = /terminal|command line|npm |sudo|ssh |terraform (init|apply)/i;
 

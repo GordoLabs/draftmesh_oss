@@ -44,9 +44,9 @@ export function Rail({ target, current, view, failed, canOpen, onOpen, onHome, v
         </nav>
       )}
       <p className="version">{version && `Version ${version}`}</p>
-      <svg className="weave" viewBox="0 0 96 96" aria-hidden="true">
+      <span className="weave-clip"><svg className="weave" viewBox="0 0 96 96" aria-hidden="true">
         <path d="M20 16H48C67 16 80 29 80 48S67 80 48 80H20Z" /><path d="M20 35H41L54 48L41 61H20" />
-      </svg>
+      </svg></span>
     </aside>
   );
 }
