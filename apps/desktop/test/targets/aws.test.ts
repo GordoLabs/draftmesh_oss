@@ -1,7 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StoredCredentials } from "../../src/shared/internal";
 import { createTargets, type AwsClients } from "../../src/targets/index";
-import { context, failure, settings } from "./helpers";
+import { profileCredentials } from "../../src/targets/aws";
+import { context, failure, RECORD_CASES, settings } from "./helpers";
 
 const ID = ["AK", "IA", "FAKEFAKEFAKEFAKE"].join("");
 const SECRET = "not-a-real-secret-key";
@@ -42,7 +46,16 @@ function awsError(name: string, status?: number): Error {
 describe("verify", () => {
   it("labels the account with the end of the ARN", async () => {
     const { adapter } = fakeAws({ GetCallerIdentity: { Account: "123456789012", Arn: "arn:aws:iam::123456789012:user/pat" } });
-    expect(await adapter.verify(keys)).toEqual({ accountLabel: "Account 123456789012 (user/pat)" });
+    expect(await adapter.verify(keys)).toEqual({ accountId: "123456789012", accountLabel: "Account 123456789012 (user/pat)" });
+  });
+
+  it("gives every sign-in to one account the same id, and refuses an answer without one", async () => {
+    const as = (Arn: string) => fakeAws({ GetCallerIdentity: { Account: "123456789012", Arn } }).adapter.verify(keys);
+    const one = await as("arn:aws:sts::123456789012:assumed-role/Admin/session-1");
+    const other = await as("arn:aws:sts::123456789012:assumed-role/Admin/session-2");
+    expect(one.accountId).toBe(other.accountId);
+    expect(one.accountLabel).not.toBe(other.accountLabel);
+    await failure(fakeAws({ GetCallerIdentity: {} }).adapter.verify(keys), []);
   });
 
   it.each<[string, number | undefined, StoredCredentials, RegExp]>([
@@ -127,7 +140,50 @@ describe("prepare", () => {
     expect((await failure(gone.adapter.prepare(ctx("Z1")), [SECRET])).user.title).toContain("no longer exists");
     const taken = fakeAws({ ...ready, ListResourceRecordSets: { ResourceRecordSets: [{ Name: "docs.example.com.", Type: "A" }] } });
     expect((await failure(taken.adapter.prepare(ctx("Z1")), [SECRET])).user.title).toContain("already a DNS record");
-    await expect(taken.adapter.prepare(ctx("Z1", { applied: true }))).resolves.toEqual({});
+  });
+
+  it.each(RECORD_CASES)("an existing record, with %s", async (_, over, refused) => {
+    const { adapter } = fakeAws({ ...ready, ListResourceRecordSets: { ResourceRecordSets: [{ Name: "docs.example.com.", Type: "A" }] } });
+    const deployedDns = over.deployedDns && { ...over.deployedDns, dnsZone: over.deployedDns.dnsZone.replace("ZONE", "Z1") };
+    const run = adapter.prepare(ctx("Z1", { ...over, deployedDns: deployedDns ?? null }));
+    if (refused) expect((await failure(run, [SECRET])).user.hint).toMatch(/^Delete that record .* turn off/);
+    else await expect(run).resolves.toEqual({});
+  });
+});
+
+describe("a saved sign-in", () => {
+  let folder = "";
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await rm(folder, { recursive: true, force: true });
+  });
+  /** ~/.aws in a temporary home folder, and the files the user's environment names instead. */
+  async function files(home: { credentials?: string; config?: string }, elsewhere: { credentials?: string; config?: string }) {
+    folder = await mkdtemp(join(tmpdir(), "dm-aws-"));
+    await mkdir(join(folder, ".aws"));
+    await writeFile(join(folder, ".aws/credentials"), home.credentials ?? "");
+    await writeFile(join(folder, ".aws/config"), home.config ?? "");
+    await writeFile(join(folder, "credentials"), elsewhere.credentials ?? "");
+    await writeFile(join(folder, "config"), elsewhere.config ?? "");
+    for (const name of ["HOME", "USERPROFILE"]) vi.stubEnv(name, folder);
+    vi.stubEnv("AWS_SHARED_CREDENTIALS_FILE", join(folder, "credentials"));
+    vi.stubEnv("AWS_CONFIG_FILE", join(folder, "config"));
+  }
+  const entry = (id: string) => `[work]\naws_access_key_id = ${id}\n${["aws", "secret", "access", "key"].join("_")} = ${SECRET}\n`;
+
+  it("comes from ~/.aws, as Terraform's does, whatever the environment names", async () => {
+    await files({ credentials: entry("home-id") }, { credentials: entry("elsewhere-id") });
+    expect(await profileCredentials("work", "us-east-1")()).toMatchObject({ accessKeyId: "home-id" });
+    // The file changes while the app is open.
+    await writeFile(join(folder, ".aws/credentials"), entry("new-id"));
+    expect(await profileCredentials("work", "us-east-1")()).toMatchObject({ accessKeyId: "new-id" });
+  });
+
+  it("also when it uses single sign-on", async () => {
+    const sso = "sso_session = s\nsso_account_id = 123456789012\nsso_role_name = r\n[sso-session s]\nsso_start_url = https://sso.example.com\nsso_region = us-east-1\n";
+    await files({ config: `[profile work]\n${sso}` }, {});
+    // The profile and its session are found; only the sign-in itself has not happened in this folder.
+    await expect(profileCredentials("work", "us-east-1")()).rejects.toThrow(/token associated with profile=work was not found/);
   });
 });
 

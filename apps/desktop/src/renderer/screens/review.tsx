@@ -67,10 +67,10 @@ function Plan({ api, runner, view, review }: { api: DeployerApi; runner: Runner;
         {list("Will be removed", review.remove)}
       </div>
       {cloud && (
-        <Panel tone="note" title={review.monthlyUsd !== null ? `About ${usd(review.monthlyUsd)} a month` : "This costs money"}>
+        <Panel tone="note" title={review.monthlyUsd !== null ? `About ${usd(review.monthlyUsd)} a month for the server` : "This costs money"}>
           <p>
-            These are paid resources in your {TARGETS[view.target].account}. {TARGETS[view.target].name} bills you for them until you delete them
-            {review.monthlyUsd !== null ? "; taxes and extra traffic are not included." : "."}
+            These are paid resources in your {TARGETS[view.target].account}. {TARGETS[view.target].name} bills you for them until you delete them.
+            {review.monthlyUsd !== null && " This price is for the server only: the documents disk, taxes and extra traffic are not included."}
           </p>
           {review.monthlyUsd === null && pricing && <LinkButton api={api} link={pricing} runner={runner}>See the prices</LinkButton>}
         </Panel>

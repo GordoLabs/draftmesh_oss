@@ -7,7 +7,7 @@ import { DeleteDialog, Deploying, Failed, Finish, Manage, Removing } from "./scr
 import { Address, Server, SignIn, type OptionsState, type SettingsProps } from "./screens/settings";
 import { Home, Welcome, Where } from "./screens/start";
 import {
-  firstIncomplete, isBefore, mergeSettings, neighbour, railStep, screenFor, sortErrors, stepsFor,
+  firstIncomplete, isBefore, mergeSettings, neighbour, numberErrors, railStep, screenFor, sortErrors, stepsFor, withClientSecret,
   type ConfigStep, type StepId, type Visit,
 } from "./steps";
 import { Page, useFocusInvalid, useRunner, type Runner } from "./ui";
@@ -212,7 +212,8 @@ function Deployment({ api, view, info, onHome, onReplace, replacing }: {
   );
   const form = useMemo(() => mergeSettings(view, edits, options.value), [view, edits, options.value]);
 
-  useFocusInvalid(errors, screen);
+  // The server step has no fields until the lists are there.
+  useFocusInvalid(errors, `${screen} ${options.value !== null}`);
 
   const go = (next: Visit | null) => {
     setError(null);
@@ -225,7 +226,10 @@ function Deployment({ api, view, info, onHome, onReplace, replacing }: {
     go(visit?.then !== undefined ? visit.then : next && { step: next });
   };
   const connectFirst = (then: Visit | null) => go({ step: "connect", then });
-  const visitStep = (next: Visit) => (next.step === "server" && !connected ? connectFirst(next) : go(next));
+  /** The server's choices come from the account, and so does the address record the app creates. */
+  const needsAccount = (step: ConfigStep) =>
+    step === "server" || (step === "address" && target !== "server" && view.settings.dnsZone !== "");
+  const visitStep = (next: Visit) => (needsAccount(next.step) && !connected ? connectFirst(next) : go(next));
 
   /** Shows field errors on the step that owns them. */
   const showErrors = (fields: FieldErrors, error: UserError, then: Visit | null = { step: "review" }) => {
@@ -248,7 +252,11 @@ function Deployment({ api, view, info, onHome, onReplace, replacing }: {
     const next = { ...edits, ...change };
     setEdits(next);
     setErrors({});
-    const result = await runner.call("save", () => api.saveSettings(id, mergeSettings(view, next, options.current ? options.value : null)), true);
+    const input = withClientSecret(view, mergeSettings(view, next, options.current ? options.value : null));
+    const wrong = numberErrors(target, input);
+    const result: Result<DeploymentView> | undefined = Object.keys(wrong).length > 0
+      ? { ok: false, error: { title: "Some settings need your attention.", hint: "Correct the marked fields, then save again." }, fields: wrong }
+      : await runner.call("save", () => api.saveSettings(id, input), true);
     if (!result) return;
     if (result.ok) {
       setEdits({});
@@ -329,14 +337,14 @@ function Deployment({ api, view, info, onHome, onReplace, replacing }: {
           />
         );
       case "deploy": return <Deploying {...shared} />;
-      case "finish": return <Finish {...shared} onChange={() => go({ step: "review" })} onDelete={askDelete} />;
+      case "finish": return <Finish {...shared} onChange={() => go({ step: "review" })} onDelete={askDelete} onDiscard={() => void discard()} />;
       case "removing": return <Removing {...shared} />;
       case "failed":
         return (
           <Failed
             {...shared} onChange={() => go({ step: "review" })} onDelete={askDelete}
-            onAllow={() => void setSsh(true)} onLeave={() => void discard()}
-            onRetry={() => (view.finishing ? void runner.call("resume", () => api.resume(id)) : void plan())}
+            onAllow={() => void setSsh(true)} onDiscard={() => void discard()} onConnect={() => connectFirst(null)}
+            onRetry={() => (view.removalFailed ? askDelete() : view.finishing ? void runner.call("resume", () => api.resume(id)) : void plan())}
           />
         );
       case "manage":
@@ -344,6 +352,7 @@ function Deployment({ api, view, info, onHome, onReplace, replacing }: {
           <Manage
             {...shared} onChange={() => go({ step: "review" })} onDelete={askDelete}
             onSsh={(on) => void setSsh(on)} onUpgrade={() => void act("upgrade", () => api.upgrade(id))}
+            onDiscard={() => void discard()}
           />
         );
     }

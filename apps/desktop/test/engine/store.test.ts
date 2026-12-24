@@ -22,12 +22,13 @@ const make = () => createStore({ root: join(dir, "deployments"), templatesDir: j
 
 function record(id: string, extra: Partial<DeploymentRecord> = {}): DeploymentRecord {
   return {
-    version: 1, id, target: "digitalocean", createdAt: "2026-01-01T00:00:00.000Z", accountLabel: null,
+    version: 1, id, target: "digitalocean", createdAt: "2026-01-01T00:00:00.000Z", accountLabel: null, accountId: null,
     settings: {
       domain: "docs.example.com", name: "draftmesh", region: "nyc3", zone: "", size: "s", diskGb: 20, dnsZone: "",
       signIn: { kind: "builtin" }, image: { kind: "release" },
     },
-    releaseCommit: "0".repeat(40), hasResources: false, applied: false, ready: false, sshCidr: "", server: null, hostKey: null, outputs: null,
+    releaseCommit: "0".repeat(40), hasResources: false, applied: false, everApplied: false, deployedDns: null,
+    removing: false, installFailed: false, ready: false, sshCidr: "", server: null, hostKey: null, outputs: null,
     ...extra,
   };
 }
@@ -62,6 +63,15 @@ describe("records", () => {
     await store.remove("one");
     expect(existsSync(store.folder("one"))).toBe(false);
     expect((await store.list()).map((r) => r.id)).toEqual(["a-newer"]);
+  });
+
+  it.each([true, false])("fills in what a record from an earlier version lacks (applied: %s)", async (applied) => {
+    const store = make();
+    const { accountId: _a, everApplied: _b, deployedDns: _c, removing: _d, installFailed: _e, ...old } = record("one", { hasResources: true, applied });
+    write(join(store.folder("one"), "record.json"), JSON.stringify(old));
+    const filled = record("one", { hasResources: true, applied, everApplied: applied });
+    expect(await store.get("one")).toEqual(filled);
+    expect(await store.list()).toEqual([filled]);
   });
 
   it("skips folders it cannot read", async () => {

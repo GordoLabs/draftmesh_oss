@@ -120,7 +120,7 @@ export function createOnboarding(): ServerOnboarding {
         if (!(error instanceof SshError && error.kind === "auth")) throw error;
         throw new DeployError({
           title: "The server does not accept sign-in with a key",
-          hint: "The app added its own key for this user, but the server refused it. Ask the server's administrator to allow SSH sign-in with keys, or use another user.",
+          hint: "The app added its own key for this user, but the server refused it. Ask the server's administrator to allow sign-in with keys, or use another user.",
         }, { cause: error });
       }
       return { kind: "connected", accountLabel: `${user}@${host}`, hostKey: acceptedFingerprint };

@@ -36,7 +36,7 @@ export function Connect({ api, runner, view, info, back, onDone }: {
   const [file, setFile] = useState<PickedFile | null>(null);
   const [server, setServer] = useState({ host: "", port: "22", user: "root" });
   const [auth, setAuth] = useState<"password" | "keyFile">("password");
-  const [fingerprint, setFingerprint] = useState<string | null>(null);
+  const [offered, setOffered] = useState<{ fingerprint: string; previous?: string } | null>(null);
   const [remember, setRemember] = useState(false);
   const [errors, setErrors] = useState<FieldErrors>({});
   useFocusInvalid(errors);
@@ -108,7 +108,7 @@ export function Connect({ api, runner, view, info, back, onDone }: {
     const credentials = collect();
     if (!("target" in credentials)) {
       setErrors(credentials as FieldErrors);
-      setFingerprint(null);
+      setOffered(null);
       return;
     }
     setErrors({});
@@ -117,13 +117,13 @@ export function Connect({ api, runner, view, info, back, onDone }: {
     if (!result) return;
     if (!result.ok) {
       if (result.fields) setErrors(result.fields);
-      setFingerprint(null);
+      setOffered(null);
     } else if (result.value.kind === "confirmHostKey") {
-      setFingerprint(result.value.fingerprint);
+      setOffered(result.value);
     } else {
       setSecrets(NO_SECRETS);
       setFile(null);
-      setFingerprint(null);
+      setOffered(null);
       setAgain(false);
       onDone();
     }
@@ -146,12 +146,36 @@ export function Connect({ api, runner, view, info, back, onDone }: {
     );
   }
 
-  if (fingerprint) {
+  if (offered?.previous) {
+    const { fingerprint, previous } = offered;
+    return (
+      <Page
+        key="changed" title="The server's identity has changed" error={runner.error}
+        lead={`${server.host} does not have the fingerprint the app knows it by. Your sign-in details have not been sent.`}
+        primary={{ label: "Go back", onClick: () => setOffered(null), disabled: busy }}
+      >
+        <Panel tone="warn">
+          <h2>The fingerprint the app knows</h2>
+          <p className="code">{previous}</p>
+          <h2>The fingerprint it has now</h2>
+          <p className="code">{fingerprint}</p>
+        </Panel>
+        <p>This happens when the server was reinstalled, or when its address now belongs to another machine. It can also mean that someone is between you and the server, and could read what you send.</p>
+        <Panel title="If you know why it changed">
+          <p>Continue only if the server was reinstalled, or if your hosting provider or administrator confirms the new fingerprint.</p>
+          <Button kind="danger" onClick={() => void connect(fingerprint)} disabled={busy}>{busy ? "Connecting…" : "Trust the new identity and connect"}</Button>
+        </Panel>
+      </Page>
+    );
+  }
+
+  if (offered) {
+    const { fingerprint } = offered;
     return (
       <Page
         key="fingerprint" title="Is this your server?" error={runner.error}
         lead={`This is the first time the app has reached ${server.host}. Every server has its own fingerprint, so you can tell that nobody is posing as yours.`}
-        back={{ label: "No, go back", onClick: () => setFingerprint(null), disabled: busy }}
+        back={{ label: "No, go back", onClick: () => setOffered(null), disabled: busy }}
         primary={{ label: busy ? "Connecting…" : "Yes, this is my server", onClick: () => void connect(fingerprint), disabled: busy }}
       >
         <Panel>

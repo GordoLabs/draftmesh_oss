@@ -213,11 +213,60 @@ describe.skipIf(!unix)("running terraform", () => {
     }
   });
 
-  it("destroys without a prompt", async () => {
-    const t = setup({ destroy: { lines: [{ type: "apply_start", "@message": "x", hook: { resource: { addr: "a.b" }, action: "delete" } }] } });
+  const state = (...resources: [string, string, number][]) => JSON.stringify({
+    resources: resources.map(([type, mode, n]) => ({ type, mode, instances: Array(n).fill({}) })),
+  });
+  const holding = (t: ReturnType<typeof setup>, text: string): string => {
+    const path = join(t.folder, "state", "terraform.tfstate");
+    mkdirSync(join(path, ".."), { recursive: true });
+    writeFileSync(path, text);
+    return path;
+  };
+
+  it("destroys what a destroy plan names, without a prompt", async () => {
+    const t = setup({
+      show: shown(["a.b", ["delete"]]),
+      apply: { lines: [{ type: "apply_start", "@message": "x", hook: { resource: { addr: "a.b" }, action: "delete" } }] },
+    });
+    holding(t, state(["a", "managed", 1]));
     await t.terraform.destroy(t.run, t.onEvent);
     expect(t.events).toEqual([{ kind: "start", address: "a.b", action: "delete", message: "x" }]);
-    expect(calls().at(-1)?.args).toEqual(expect.arrayContaining(["destroy", "-auto-approve", "-json"]));
+    expect(calls().map((c) => c.args[0])).toEqual(["init", "plan", "show", "apply"]);
+    expect(calls()[1]?.args).toEqual(expect.arrayContaining(["-destroy", `-out=${join(t.folder, "plan.bin")}`]));
+    expect(existsSync(join(t.folder, "plan.bin"))).toBe(false);
+  });
+
+  it.each([
+    ["nothing is left to destroy", []],
+    ["only links between resources are", [["aws_eip_association.this", ["delete"]]]],
+  ] as [string, [string, string[]][]][])("refuses to destroy when the account holds none of the resources: %s", async (_what, changes) => {
+    const t = setup({ show: shown(...changes) });
+    const held = state(["aws_instance", "managed", 1], ["aws_eip_association", "managed", 1]);
+    const path = holding(t, held);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      expect((await failure(t.terraform.destroy(t.run, t.onEvent))).user.title).toMatch(/Nothing of this deployment was found/);
+    }
+    expect(readFileSync(path, "utf8")).toBe(held);
+    expect(calls().some((c) => c.args[0] === "apply")).toBe(false);
+  });
+
+  it.each([
+    ["no state", null], ["an empty state", state()], ["nothing but data in the state", state(["aws_ami", "data", 1], ["aws_eip", "managed", 0])],
+  ])("destroys nothing without complaint when there is %s", async (_what, text) => {
+    const t = setup({ show: shown() });
+    if (text !== null) holding(t, text);
+    await t.terraform.destroy(t.run, t.onEvent);
+  });
+
+  it("accepts that the rest is gone after a destroy that removed something and then failed", async () => {
+    const t = setup({
+      show: shown(["aws_instance.this", ["delete"]]),
+      apply: { code: 1, lines: [{ type: "apply_complete", "@message": "gone", hook: { resource: { addr: "aws_instance.this" }, action: "delete" } }] },
+    });
+    holding(t, state(["aws_instance", "managed", 1], ["aws_vpc", "managed", 1]));
+    expect((await failure(t.terraform.destroy(t.run, t.onEvent))).user.title).toMatch(/Not everything/);
+    fake({ show: shown() });
+    await t.terraform.destroy(t.run, t.onEvent);
   });
 
   it("interrupts once on abort and reports it as stopped", async () => {

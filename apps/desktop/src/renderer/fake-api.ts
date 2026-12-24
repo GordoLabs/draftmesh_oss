@@ -16,6 +16,10 @@ export interface FakeOptions {
   dns?: "resolved" | "waiting" | "wrong";
   /** Fails the next apply with this error. */
   applyError?: UserError;
+  /** Stops the next delete part-way with this error. */
+  destroyError?: UserError;
+  /** The fingerprint a server's address had before: its identity has changed. */
+  previousFingerprint?: string;
 }
 
 export interface FakeApi extends DeployerApi {
@@ -125,7 +129,8 @@ export function fakeView(change: Partial<DeploymentView> = {}): DeploymentView {
   return {
     id: "d1", target: "digitalocean", stage: "draft", createdAt: "2026-01-15T10:00:00.000Z",
     settings: BLANK, hasClientSecret: false, credentials: "missing", accountLabel: null, hasResources: false,
-    url: "", progress: [], review: null, finishing: null, error: null, sshOpen: false,
+    url: "", progress: [], review: null, finishing: null, error: null, problem: null, removalFailed: false,
+    canDiscard: false, diskFixed: false, sshOpen: false,
     releaseCommit: COMMIT, upgradeAvailable: false, ...change,
   };
 }
@@ -139,6 +144,9 @@ const FAILURE: UserError = {
   hint: "This region has no servers of that size left right now. Choose another region or size, then try again.",
   detail: "Error: creating Droplet: 422 size is not available in this region",
 };
+const REMOVAL_FAILURE: UserError = {
+  title: "Not everything could be deleted.", hint: "Check your internet connection, then try again to delete the rest.",
+};
 const created = (credentials: DeploymentView["credentials"]): Partial<DeploymentView> =>
   ({ ...settled, credentials, hasResources: true, sshOpen: true });
 const finished = finishing({
@@ -150,7 +158,7 @@ const finished = finishing({
 export const PREVIEWS: Record<string, () => DeploymentView[]> = {
   welcome: () => [],
   home: () => [
-    fakeView({ ...created("missing"), stage: "ready" }),
+    fakeView({ ...created("missing"), stage: "ready", diskFixed: true }),
     fakeView({ id: "d2", target: "aws", ...settled, stage: "failed", error: FAILURE, settings: { ...BLANK, domain: "wiki.example.com" } }),
     fakeView({ id: "d3", target: "server" }),
   ],
@@ -162,16 +170,34 @@ export const PREVIEWS: Record<string, () => DeploymentView[]> = {
   server: () => [fakeView({ credentials: "session", accountLabel: "Example team", settings: { ...BLANK, domain: "docs.example.com" } })],
   draft: () => [fakeView(settled)],
   planning: () => [fakeView({ ...settled, stage: "planning", progress: planSteps(1) })],
-  review: () => [fakeView({ ...settled, stage: "review", review: reviewFor("digitalocean", false) })],
-  replace: () => [fakeView({ ...created("session"), stage: "review", review: reviewFor("digitalocean", true) })],
+  review: () => [fakeView({ ...settled, stage: "review", canDiscard: true, review: reviewFor("digitalocean", false) })],
+  replace: () => [fakeView({ ...created("session"), stage: "review", canDiscard: true, diskFixed: true, review: reviewFor("digitalocean", true) })],
   applying: () => [fakeView({ ...created("session"), stage: "applying", progress: steps(applyLabels("digitalocean"), 2) })],
-  finishing: () => [fakeView({ ...created("session"), stage: "finishing", finishing: finishing() })],
+  finishing: () => [fakeView({ ...created("session"), stage: "finishing", diskFixed: true, finishing: finishing() })],
   "wrong-dns": () => [fakeView({
-    ...created("session"), stage: "finishing",
+    ...created("session"), stage: "finishing", diskFixed: true,
     finishing: finishing({ dns: { automatic: false, state: "wrong", found: ["198.51.100.4"] } }),
   })],
-  ready: () => [fakeView({ ...created("session"), stage: "ready", finishing: finished, upgradeAvailable: true })],
+  ready: () => [fakeView({ ...created("session"), stage: "ready", diskFixed: true, finishing: finished, upgradeAvailable: true })],
+  undeployed: () => [fakeView({
+    ...created("session"), stage: "ready", diskFixed: true, canDiscard: true, finishing: finished,
+    settings: { ...settled.settings!, size: "s-4vcpu-8gb" },
+    problem: { title: "Remote access could not be changed.", hint: "Check your internet connection, then try again." },
+  })],
   failed: () => [fakeView({ ...created("session"), stage: "failed", error: FAILURE })],
+  "failed-plan": () => [fakeView({ ...created("session"), stage: "failed", diskFixed: true, canDiscard: true, error: FAILURE })],
+  "failed-install": () => [fakeView({
+    ...created("session"), stage: "failed", diskFixed: true, error: { title: "DraftMesh could not be installed.", hint: "Try again." },
+    finishing: finishing({ dns: { automatic: false, state: "resolved", found: [] }, install: { state: "failed", lines: LOG.slice(0, 3) } }),
+  })],
+  "failed-removal": () => [fakeView({ ...created("session"), stage: "failed", removalFailed: true, diskFixed: true, error: REMOVAL_FAILURE })],
+  "failed-removal-server": () => [fakeView({
+    ...created("remembered"), target: "server", accountLabel: "root at your server", sshOpen: false, stage: "failed", removalFailed: true,
+    error: { title: "The server cannot be reached.", hint: "Check that it is running, then try again." },
+  })],
+  "applying-server": () => [fakeView({
+    ...created("remembered"), target: "server", sshOpen: false, stage: "applying", progress: steps(applyLabels("server"), 1),
+  })],
   removing: () => [fakeView({ ...created("session"), stage: "removing", progress: steps(["Delete the server", "Delete the data disk"], 0) })],
 };
 
@@ -181,24 +207,23 @@ function reviewFor(target: TargetId, replaces: boolean): DeploymentView["review"
     change: replaces ? [{ label: "Server", count: 1 }] : [],
     remove: [],
     replacesMachine: replaces,
-    monthlyUsd: target === "digitalocean" ? 26 : null,
+    monthlyUsd: target === "digitalocean" ? 24 : null,
     pricingUrl: target === "aws" || target === "gcp" ? "https://example.com/pricing" : null,
   };
 }
 
-function validate(target: TargetId, s: SettingsInput, hasSecret: boolean): FieldErrors {
+function validate(target: TargetId, s: SettingsInput): FieldErrors {
   const errors: FieldErrors = {};
   if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(s.domain)) errors.domain = "Enter a domain name, such as docs.example.com.";
   if (target !== "server") {
     if (s.region === "") errors.region = "Choose a region.";
     if (s.size === "") errors.size = "Choose a size.";
-    if (!(s.diskGb >= 10)) errors.diskGb = "Choose at least 10 GB.";
+    if (!(s.diskGb >= 10)) errors.diskGb = "Enter a whole number of GB from 10 to 1000.";
     if (!/^[a-z][a-z0-9-]*$/.test(s.name)) errors.name = "Use lowercase letters, digits and hyphens.";
   }
   if (s.signIn.kind === "oidc") {
     if (!s.signIn.issuer.startsWith("https://")) errors.issuer = "Enter the issuer address. It starts with https://.";
     if (s.signIn.clientId === "") errors.clientId = "Enter the client ID.";
-    if (!s.clientSecret && !hasSecret) errors.clientSecret = "Enter the client secret.";
   }
   if (s.image.kind === "custom" && s.image.image === "") errors.image = "Enter the image address.";
   return errors;
@@ -212,9 +237,11 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
   const calls: FakeApi["calls"] = [];
   const zones = options.zones ?? [{ value: "example.com", label: "example.com" }];
   let nextId = views.size + 1;
-  let applyError = options.applyError;
+  let { applyError, destroyError } = options;
   /** Deployments whose site has been up: what a dropped plan goes back to. */
   const sound = new Set([...views.values()].filter((v) => v.stage === "ready").map((v) => v.id));
+  /** What the last finished apply deployed: what dropped edits go back to. */
+  const deployed = new Map([...views.values()].filter((v) => v.diskFixed).map((v) => [v.id, { settings: v.settings, hasClientSecret: v.hasClientSecret }]));
 
   const pause = (ticks = 1) => new Promise<void>((resolve) => setTimeout(resolve, tick * ticks));
   const patch = (id: string, change: Partial<DeploymentView>) => {
@@ -228,9 +255,15 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
     views.delete(id);
     for (const listener of removed) listener(id);
   };
-  const settle = (id: string) => patch(id, {
-    stage: sound.has(id) ? "ready" : views.get(id)?.hasResources ? "failed" : "draft", review: null, error: null,
-  });
+  /** Leaves the plan; edits that were not deployed stay. */
+  const settle = (id: string) => {
+    const base = { review: null, error: null, canDiscard: deployed.has(id) && views.get(id)?.canDiscard === true };
+    if (!sound.has(id) && deployed.has(id)) {
+      patch(id, base);
+      return void runFinish(id);
+    }
+    patch(id, { ...base, stage: sound.has(id) ? "ready" : views.get(id)?.hasResources ? "failed" : "draft" });
+  };
   const gone = fail("This deployment is no longer in the list.", "Go back to your deployments.");
   const wrongStage = fail("This can't be done right now.", "Wait for the current step to finish, then try again.");
   const reconnect = fail("The app is not connected to your account.", "Connect again, then retry.");
@@ -238,17 +271,17 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
 
   async function runPlan(id: string) {
     for (let i = 0; i < planLabels.length; i++) {
-      patch(id, { stage: "planning", progress: planSteps(i), error: null, review: null, finishing: null });
+      patch(id, { stage: "planning", progress: planSteps(i), error: null, problem: null, review: null, finishing: null });
       await pause();
       if (!during(id, "planning")) return;
     }
     const view = views.get(id);
-    if (view) patch(id, { stage: "review", progress: [], review: reviewFor(view.target, view.hasResources) });
+    if (view) patch(id, { stage: "review", progress: [], canDiscard: true, review: reviewFor(view.target, view.hasResources) });
   }
 
   async function runFinish(id: string) {
     const target = views.get(id)?.target;
-    const automatic = views.get(id)?.settings.dnsZone !== "";
+    const automatic = (deployed.get(id)?.settings ?? views.get(id)?.settings)?.dnsZone !== "";
     const dns = options.dns ?? "resolved";
     const base = finishing({ dns: { automatic, state: "waiting", found: [] } });
     const show = (change: Partial<Finishing>) => patch(id, { stage: "finishing", progress: [], error: null, finishing: { ...base, ...change } });
@@ -276,7 +309,7 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
 
   async function runApply(id: string, target: TargetId) {
     const labels = applyLabels(target);
-    patch(id, { url: `https://${views.get(id)?.settings.domain}` });
+    patch(id, { url: `https://${views.get(id)?.settings.domain}`, canDiscard: false });
     for (let i = 0; i < labels.length; i++) {
       patch(id, { stage: "applying", review: null, hasResources: true, progress: steps(labels, i) });
       await pause();
@@ -286,12 +319,21 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
         return;
       }
     }
+    const view = views.get(id);
+    if (!view) return;
+    deployed.set(id, { settings: view.settings, hasClientSecret: view.hasClientSecret });
+    patch(id, { diskFixed: target !== "server" });
     await runFinish(id);
   }
 
   async function runDestroy(id: string) {
-    patch(id, { stage: "removing", error: null, progress: steps(["Delete the server", "Delete the data disk"], 0) });
+    patch(id, { stage: "removing", error: null, finishing: null, progress: steps(["Delete the server", "Delete the data disk"], 0) });
     await pause(2);
+    if (destroyError) {
+      patch(id, { stage: "failed", removalFailed: true, canDiscard: false, error: destroyError, progress: [] });
+      destroyError = undefined;
+      return;
+    }
     drop(id);
   }
 
@@ -323,7 +365,8 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
         return fail("DigitalOcean did not accept this token.", "Check that you copied all of it, or generate a new one.");
       }
       if (credentials.target === "server" && !credentials.acceptedFingerprint) {
-        return { ok: true, value: { kind: "confirmHostKey", fingerprint: FAKE_FINGERPRINT } };
+        const previous = options.previousFingerprint;
+        return { ok: true, value: { kind: "confirmHostKey", fingerprint: FAKE_FINGERPRINT, ...(previous ? { previous } : {}) } };
       }
       const accountLabel = { digitalocean: "Example team", aws: "Account 111122223333", gcp: "example-project", server: "root at your server" }[credentials.target];
       patch(id, { credentials: remember || credentials.target === "server" ? "remembered" : "session", accountLabel });
@@ -339,12 +382,12 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
     async saveSettings(id, input) {
       const view = views.get(id);
       if (!view) return gone;
-      const fields = validate(view.target, input, view.hasClientSecret);
-      if (view.hasResources && input.diskGb < view.settings.diskGb) fields.diskGb = "The disk can only grow.";
+      const fields = validate(view.target, input);
+      if (view.diskFixed && input.diskGb !== view.settings.diskGb) fields.diskGb = "The disk can't be changed any more.";
       if (Object.keys(fields).length > 0) return fail("Some settings need attention.", "Check the marked fields.", fields);
       const { clientSecret, ...settings } = input;
       patch(id, {
-        settings, ...(view.hasResources ? {} : { url: `https://${settings.domain}` }),
+        settings, canDiscard: view.canDiscard || deployed.has(id), ...(view.hasResources ? {} : { url: `https://${settings.domain}` }),
         ...(clientSecret === undefined ? {} : { hasClientSecret: clientSecret !== "" }),
       });
       if (during(id, "review")) settle(id);
@@ -354,7 +397,7 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
       const view = views.get(id);
       if (!view) return gone;
       if (view.credentials === "missing") return reconnect;
-      if (!["draft", "failed", "ready", "finishing"].includes(view.stage)) return wrongStage;
+      if (view.removalFailed || !["draft", "failed", "ready", "finishing"].includes(view.stage)) return wrongStage;
       void runPlan(id);
       return done;
     },
@@ -367,12 +410,13 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
       return done;
     },
     async discardPlan(id) {
-      if (!during(id, "review") && !(during(id, "failed") && sound.has(id))) return wrongStage;
-      settle(id);
+      if (!views.get(id)?.canDiscard) return wrongStage;
+      patch(id, { ...deployed.get(id), canDiscard: false });
+      if (!during(id, "finishing")) settle(id);
       return done;
     },
     async resume(id) {
-      if (!during(id, "failed")) return wrongStage;
+      if (!during(id, "failed") || views.get(id)?.removalFailed) return wrongStage;
       void runFinish(id);
       return done;
     },
@@ -385,14 +429,14 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
       if (!view) return gone;
       if (view.target !== "server" && !view.sshOpen) return fail("This computer can't reach the server.", "Choose Allow this computer, then try again.");
       await pause();
-      patch(id, { finishing: { ...(view.finishing ?? finished), setupLinkReady: true } });
+      patch(id, { problem: null, finishing: { ...(view.finishing ?? finished), setupLinkReady: true } });
       return done;
     },
     async setSsh(id, open) {
       const view = views.get(id);
       if (!view) return gone;
       if (view.credentials === "missing") return reconnect;
-      patch(id, { stage: "applying", progress: steps(["Check the firewall", "Change the firewall"], 1) });
+      patch(id, { stage: "applying", problem: null, progress: steps(["Check the firewall", "Change the firewall"], 1) });
       await pause();
       patch(id, { stage: view.stage, progress: [], sshOpen: open });
       return done;
@@ -411,8 +455,10 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
       void runDestroy(id);
       return done;
     },
-    async forget(id) {
-      if (views.get(id)?.hasResources) return fail("This deployment still has a server.", "Delete it first.");
+    async forget(id, abandon) {
+      const view = views.get(id);
+      const abandoned = abandon === true && view?.target === "server" && view.removalFailed;
+      if (view?.hasResources && !abandoned) return fail("This deployment still has a server.", "Delete it first.");
       drop(id);
       return done;
     },

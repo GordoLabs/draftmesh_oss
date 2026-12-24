@@ -69,12 +69,29 @@ export function nameTaken(vendor: string, kind: string, name: string): DeployErr
   );
 }
 
+/**
+ * An address record found in the chosen zone was not made by this deployment, so it must go first:
+ * also one that already points here, because Terraform cannot take over a record made by hand.
+ */
+export function mustCheckRecord(record: DeploymentRecord): boolean {
+  const { domain, dnsZone } = record.settings;
+  if (!dnsZone) return false;
+  if (isFresh(record)) return true;
+  // The first apply stopped part-way: the record may be the one it made.
+  if (!record.everApplied) return false;
+  return record.deployedDns?.domain !== domain || record.deployedDns.dnsZone !== dnsZone;
+}
+
 export function recordTaken(domain: string): DeployError {
   return fail(
     `There is already a DNS record for ${domain}.`,
-    "Delete that record where you manage the domain, or choose another address for this server, then try again.",
+    'Delete that record where you manage the domain, then try again. Or turn off "Create the address record for me" in the settings, or choose another address for this server.',
   );
 }
+
+/** The provider said yes but not who we are, so accounts could not be told apart later. */
+export const unnamedAccount = (vendor: string): DeployError =>
+  fail(`${vendor} did not say which account this is.`, "Wait a minute, then try again.");
 
 export function zoneMismatch(domain: string, zone: string): DeployError {
   return fail(

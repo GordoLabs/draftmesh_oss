@@ -23,13 +23,30 @@ export function context(target: TargetId, credentials: StoredCredentials, over: 
     credentials,
     keyPair,
     record: {
-      version: 1, id: "d1", target, createdAt: "2026-01-01T00:00:00.000Z", settings: settings(), accountLabel: null,
-      releaseCommit: COMMIT, hasResources: false, applied: false, ready: false, sshCidr: "",
+      version: 1, id: "d1", target, createdAt: "2026-01-01T00:00:00.000Z", settings: settings(), accountLabel: null, accountId: null,
+      releaseCommit: COMMIT, hasResources: false, applied: false, everApplied: false, deployedDns: null,
+      removing: false, installFailed: false, ready: false, sshCidr: "",
       server: target === "server" ? { host: "203.0.113.9", port: 2222, user: "admin" } : null,
       hostKey: null, outputs: null, ...over,
     },
   };
 }
+
+/** A record some apply has finished for, with the address record as given ("" = the user's own). */
+export const deployed = (dnsZone = "", domain = "docs.example.com"): Partial<DeploymentRecord> => ({
+  hasResources: true, applied: true, everApplied: true, deployedDns: { domain, dnsZone }, outputs: { publicIp: "203.0.113.5", url: `https://${domain}` },
+});
+
+/** [case, what the record says, whether an address record that is there already must stop the plan]. */
+export const RECORD_CASES: [string, Partial<DeploymentRecord>, boolean][] = [
+  ["nothing deployed yet", {}, true],
+  ["a first apply that stopped part-way", { hasResources: true }, false],
+  ["the record this deployment made", deployed("ZONE"), false],
+  ["the same, after a later apply failed", { ...deployed("ZONE"), applied: false }, false],
+  ["a record the user made by hand before", deployed(""), true],
+  ["another address than the deployed one", deployed("ZONE", "old.example.com"), true],
+  ["another zone than the deployed one", deployed("OTHER"), true],
+];
 
 export type Route = { status?: number; body?: unknown };
 

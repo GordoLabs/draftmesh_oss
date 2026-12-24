@@ -2,8 +2,11 @@ import { lookup, Resolver } from "node:dns/promises";
 import { BlockList, isIPv4 } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { DeployError, type ExecResult, type Finisher, type FinishUpdate, type Ssh, type SshTarget } from "../shared/internal";
-import { bootCommand, readBoot, readSetupLink, RESTART, RESTART_CADDY, restartedAt, setupLogCommand } from "./boot-log";
+import {
+  bootCommand, readBoot, readSetupLink, RERUN_INSTALL, rerunLogCommand, rerunState, RESTART, RESTART_CADDY, restartedAt, setupLogCommand,
+} from "./boot-log";
 import { SshError } from "./client";
+import { sh } from "./shell";
 
 const SECOND = 1000;
 const MINUTE = 60 * SECOND;
@@ -45,6 +48,8 @@ for (const [net, prefix] of [
   ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 3],
 ] as const) notPublic.addSubnet(net, prefix);
 
+const isPublicIpv4 = (address: string): boolean => isIPv4(address) && !notPublic.check(address);
+
 const later = (promise: Promise<unknown>): Promise<never> => promise.then(() => new Promise<never>(() => undefined));
 
 export function createFinisher({
@@ -84,6 +89,8 @@ export function createFinisher({
   /** The setup page sends everyone to sign-in once there is an owner; the log still has the old link. */
   async function ownerExists(domain: string, signal?: AbortSignal): Promise<boolean> {
     const response = await get(`https://${domain}/auth/setup`, signal);
+    // Single sign-on answers with a page instead (apps/server/src/auth/providers/external.ts).
+    if (response?.status === 200) return (await response.text().catch(() => "")).includes("<h1>Already set up</h1>");
     await response?.body?.cancel().catch(() => undefined);
     return response?.status === 302 && (response.headers.get("location") ?? "").endsWith("/auth/login");
   }
@@ -99,15 +106,16 @@ export function createFinisher({
   }
 
   return {
-    async follow({ domain, publicIp, ssh: target, bootLogCommand, signal, onUpdate }) {
+    async follow({ domain, publicIp, ssh: target, bootLogCommand, rerunInstall, signal, onUpdate }) {
       signal.throwIfAborted();
       const stop = new AbortController();
       const live = AbortSignal.any([signal, stop.signal]);
+      const installed = bootLogCommand === null && !rerunInstall;
       const state: FinishUpdate = {
         publicIp,
         dnsState: "waiting",
         dnsFound: [],
-        installState: bootLogCommand === null ? "done" : "active",
+        installState: installed ? "done" : "active",
         installLines: [],
         siteState: "pending",
         setupUrl: null,
@@ -139,42 +147,63 @@ export function createFinisher({
       };
 
       let dnsAt: number | null = null;
-      let installAt = bootLogCommand === null ? now() : null;
+      let installAt = installed ? now() : null;
       let sshLost: { at: number; error: unknown } | null = null;
+      /** The site answered, so the name leads to it whatever address it has. */
+      let siteUp = false;
+      let named = (): void => undefined;
+      const hasName = new Promise<void>((resolve) => { named = resolve; });
       update({});
 
       // No time limit: the user may be creating the record by hand.
       const followDns = async (): Promise<void> => {
         for (;;) {
           const found = [...new Set(await resolve4(domain).catch(() => []))].sort();
-          const resolved = found.includes(publicIp);
+          const resolved = siteUp || found.includes(publicIp);
           if (resolved) dnsAt = now();
           update({ dnsState: resolved ? "resolved" : found.length > 0 ? "wrong" : "waiting", dnsFound: found });
+          if (found.length > 0) named();
           if (resolved) return;
           await pause(10 * SECOND);
         }
       };
 
       const followInstall = async (): Promise<void> => {
-        if (bootLogCommand === null) return;
-        const fail = (title: string, hint: string): never => {
+        if (installed) return;
+        const fail = (title: string, hint: string, detail = state.installLines.join("\n")): never => {
           update({ installState: "failed" });
-          throw new DeployError({ title, hint, detail: state.installLines.join("\n") });
+          throw new DeployError({ title, hint, detail });
         };
-        const command = bootCommand(bootLogCommand);
+        const bootLog = bootCommand(bootLogCommand ?? ":");
+        /** null until the server said that the new run has started. */
+        let command = rerunInstall ? null : bootLog;
         let lastContact = now();
         let firstContact: number | null = null;
         for (;;) {
-          const result = await attempt(command);
+          const result = await attempt(command ?? RERUN_INSTALL);
           if ("error" in result) {
             // The site may still come up: many office networks block SSH, not https.
             if (sshLost === null && now() - lastContact >= SSH_PATIENCE) {
               sshLost = { at: now(), error: result.error };
-              update({ installLines: [...state.installLines, "This computer cannot reach the server over SSH. Waiting for the site to answer instead."].slice(-8) });
+              update({ installLines: [...state.installLines, "Remote access to the server does not work from this computer. Waiting for the site to answer instead."].slice(-8) });
             }
           } else {
             sshLost = null;
             lastContact = now();
+            if (command === null) {
+              const run = rerunState(result.stdout);
+              if (run === "missing") {
+                fail(
+                  "The installation cannot be repeated on this server",
+                  "The server never received its installation files. Delete this deployment, then start again. If it held documents, save a copy of them first: deleting removes them too.",
+                );
+              }
+              if (run === null) {
+                fail("The installation could not be started again", "Wait a minute, then try again.", (result.stderr || result.stdout).trim().slice(-2000));
+              }
+              command = run === "started" ? rerunLogCommand : bootLog;
+              continue;
+            }
             firstContact ??= lastContact;
             const boot = readBoot(result.stdout);
             update({ installLines: boot.lines });
@@ -215,16 +244,22 @@ export function createFinisher({
       const link = install.then(followLink);
 
       const followSite = async (): Promise<void> => {
-        await dns;
+        // Any address will do: the server may be reached here by another one than the site's public one.
+        await hasName;
         let restarted = false;
         while (!(await healthy(domain, live))) {
+          if (dnsAt === null) {
+            // No time limit, as in followDns.
+            await pause(30 * SECOND);
+            continue;
+          }
           if (installAt !== null) {
             update({ siteState: "active" });
             if (!restarted) {
               // Caddy waits longer after each failed certificate request; a restart asks again now.
               restarted = true;
               await attempt(RESTART_CADDY, 2 * MINUTE);
-            } else if (now() - Math.max(dnsAt!, installAt) >= SITE_LIMIT) {
+            } else if (now() - Math.max(dnsAt, installAt) >= SITE_LIMIT) {
               update({ siteState: "failed" });
               if (nameUnknown) {
                 throw new DeployError({
@@ -237,17 +272,18 @@ export function createFinisher({
                 hint: `The server runs, but https://${domain} does not answer. Check that ports 80 and 443 are open to everyone and that the domain has no other A or AAAA records, then try again.`,
               });
             }
-          } else if (sshLost !== null && now() - Math.max(dnsAt!, sshLost.at) >= SITE_LIMIT) {
+          } else if (sshLost !== null && now() - Math.max(dnsAt, sshLost.at) >= SITE_LIMIT) {
             update({ installState: "failed" });
             throw new DeployError({
               title: "The server cannot be reached",
-              hint: "The site does not answer, and this computer cannot sign in to the server over SSH. Some office networks block SSH: try another network, then try again.",
+              hint: "The site does not answer, and this computer cannot sign in to the server. Some office networks block remote access: try another network, then try again.",
               detail: sshLost.error instanceof DeployError ? sshLost.error.user.title : String(sshLost.error),
             }, { cause: sshLost.error });
           }
           await pause(5 * SECOND);
         }
-        update({ installState: "done", siteState: "done" });
+        siteUp = true;
+        update({ dnsState: "resolved", installState: "done", siteState: "done" });
         // The first answer can come a moment before the link is printed.
         for (let tries = 0; tries < 3 && (await readLink()) === "not yet"; tries++) await pause(3 * SECOND);
         if (state.setupUrl !== null && (await ownerExists(domain, live))) update({ setupUrl: null });
@@ -294,11 +330,25 @@ export function createFinisher({
       throw new DeployError({ title: "DraftMesh did not start again", hint: "Wait a minute, then try again." });
     },
 
+    async serverIpv4(target) {
+      try {
+        // Without a proxy, whose address would come back instead.
+        const { code, stdout } = await pinned(target)(
+          sh(`curl -4 -fsS --noproxy "*" --max-time 10 https://checkip.amazonaws.com`), 20 * SECOND,
+        );
+        // A login script may have printed something first.
+        const address = stdout.trim().split("\n").at(-1)!.trim();
+        return code === 0 && isPublicIpv4(address) ? address : null;
+      } catch {
+        return null;
+      }
+    },
+
     async publicIpv4() {
       for (const url of ["https://checkip.amazonaws.com", "https://api.ipify.org"]) {
         const response = await get(url);
         const address = response?.status === 200 ? (await response.text().catch(() => "")).trim() : "";
-        if (isIPv4(address) && !notPublic.check(address)) return address;
+        if (isPublicIpv4(address)) return address;
       }
       throw new DeployError({
         title: "This computer's internet address could not be found",

@@ -57,7 +57,7 @@ export function checkPrivateKey(privateKey: string, passphrase?: string): void {
   }
   throw new SshError("key", {
     title: "This file is not a private key the app can read",
-    hint: "Choose an OpenSSH or PEM private key file. A newer PuTTY key (.ppk) has to be exported as an OpenSSH key first.",
+    hint: "Choose a private key file, such as id_ed25519 or a file ending in .pem. A newer PuTTY key file (.ppk) has to be converted first, in the Conversions menu of PuTTY's key generator.",
     detail: parsed.message,
   });
 }
@@ -78,8 +78,8 @@ function connectionError(error: Error & { level?: string; code?: unknown }): Ssh
     }, options);
   }
   return new SshError("unreachable", {
-    title: "The server cannot be reached over SSH",
-    hint: "Check the address and the port, and that the server is running. Its firewall may be closed to this computer's address, and some office networks block SSH.",
+    title: "The server cannot be reached",
+    hint: "Check the address and the port, and that the server is running. Its firewall may be closed to this computer's address, and some office networks block remote access.",
     detail: error.message,
   }, options);
 }
@@ -87,7 +87,7 @@ function connectionError(error: Error & { level?: string; code?: unknown }): Ssh
 const hostKeyChanged = (): SshError =>
   new SshError("hostKey", {
     title: "The server's identity has changed",
-    hint: "Its SSH host key is not the one this app trusted before, so nothing was sent to it. This is expected only if the server was reinstalled. Otherwise, ask the server's administrator before you continue.",
+    hint: "It does not identify itself with the key this app trusted before, so nothing was sent to it. This is expected only if the server was reinstalled. Otherwise, ask the server's administrator before you continue.",
   });
 
 const connectionLost = (detail?: string): SshError =>

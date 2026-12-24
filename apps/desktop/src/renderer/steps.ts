@@ -81,7 +81,9 @@ export function screenFor(view: DeploymentView, visit: Visit | null): Screen {
     case "finishing": return visit?.step ?? "finish";
     case "removing": return "removing";
     case "draft": return visit?.step ?? firstIncomplete(view);
-    case "failed": return visit?.step ?? "failed";
+    case "failed":
+      // After a delete that stopped, only deleting goes on: no step may lead to a new plan.
+      return view.removalFailed && visit?.step !== "connect" ? "failed" : visit?.step ?? "failed";
     case "ready": return visit?.step ?? "manage";
   }
 }
@@ -92,7 +94,7 @@ export const liveDomain = (view: DeploymentView): string => view.url.replace(/^h
 /** The numbered step the rail marks for a screen. */
 export function railStep(view: DeploymentView, screen: Screen): StepId | null {
   switch (screen) {
-    case "failed": return view.finishing ? "finish" : view.hasResources ? "deploy" : "review";
+    case "failed": return view.removalFailed ? null : view.finishing ? "finish" : view.hasResources ? "deploy" : "review";
     case "manage":
     case "removing": return null;
     default: return screen;
@@ -175,6 +177,24 @@ export function mergeSettings(
     ? merged.size
     : pick("", sizes, defaults.size);
   return merged;
+}
+
+/** What is wrong with the numbers, before they go to the app: it takes nothing but real ones. */
+export function numberErrors(target: TargetId, input: SettingsInput): FieldErrors {
+  if (target === "server" || (Number.isInteger(input.diskGb) && input.diskGb >= 10 && input.diskGb <= 1000)) return {};
+  return { diskGb: "Enter a whole number of GB from 10 to 1000." };
+}
+
+/** The saved client secret belongs to another provider or client than the one in the form. */
+export function secretIsStale(view: DeploymentView, { signIn }: Pick<SettingsInput, "signIn">): boolean {
+  if (!view.hasClientSecret || signIn.kind !== "oidc") return false;
+  const saved = view.settings.signIn;
+  return saved.kind !== "oidc" || saved.issuer !== signIn.issuer.trim() || saved.clientId !== signIn.clientId.trim();
+}
+
+/** An empty secret keeps the saved one, unless that one belongs to another provider or client. */
+export function withClientSecret(view: DeploymentView, input: SettingsInput): SettingsInput {
+  return !input.clientSecret && secretIsStale(view, input) ? { ...input, clientSecret: "" } : input;
 }
 
 export function usd(amount: number): string {

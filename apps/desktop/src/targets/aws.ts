@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import {
   DescribeAvailabilityZonesCommand, DescribeInstanceTypeOfferingsCommand, DescribeRegionsCommand, EC2Client, type _InstanceType,
 } from "@aws-sdk/client-ec2";
@@ -7,7 +9,8 @@ import { fromIni } from "@aws-sdk/credential-providers";
 import type { Choice } from "../shared/contract";
 import { DeployError, type StoredCredentials, type TargetAdapter } from "../shared/internal";
 import {
-  ADDRESS_RECORDS, cloudVars, credentialsFor, fail, inZone, isFresh, noSuitableRegion, recordTaken, sshAt, unreachable, zoneMismatch,
+  ADDRESS_RECORDS, cloudVars, credentialsFor, fail, inZone, mustCheckRecord, noSuitableRegion, recordTaken, sshAt, unnamedAccount, unreachable,
+  zoneMismatch,
 } from "./common";
 import { validateCloud } from "./validate";
 
@@ -27,10 +30,27 @@ function keysOf(c: Extract<AwsCredentials, { kind: "keys" }>) {
   return { accessKeyId: c.accessKeyId.trim(), secretAccessKey: c.secretAccessKey.trim(), ...(sessionToken ? { sessionToken } : {}) };
 }
 
+/**
+ * A saved sign-in, always from ~/.aws: the files listAwsProfiles offers and the ones Terraform reads,
+ * whose process gets no AWS_* variable of the user's. Otherwise the app could check one account and
+ * deploy to another.
+ */
+export function profileCredentials(profile: string, region: string): ReturnType<typeof fromIni> {
+  // The SDK drops the paths below when the profile, or the one it builds on, uses single sign-on.
+  delete process.env.AWS_SHARED_CREDENTIALS_FILE;
+  delete process.env.AWS_CONFIG_FILE;
+  const folder = join(homedir(), ".aws");
+  return fromIni({
+    profile, filepath: join(folder, "credentials"), configFilepath: join(folder, "config"), clientConfig: { region },
+    // The SDK would remember the files for as long as the app runs; Terraform reads them each time.
+    ignoreCache: true,
+  });
+}
+
 function clientConfig(c: AwsCredentials, region: string) {
   return {
     region,
-    credentials: c.kind === "keys" ? keysOf(c) : fromIni({ profile: c.profile, clientConfig: { region } }),
+    credentials: c.kind === "keys" ? keysOf(c) : profileCredentials(c.profile, region),
     maxAttempts: 3,
     requestHandler: { connectionTimeout: 10_000, requestTimeout: 30_000 },
   };
@@ -126,14 +146,14 @@ export function awsTarget(clients: AwsClients = realClients): TargetAdapter {
     return zones.sort((a, b) => a.label.localeCompare(b.label));
   }
 
-  async function checkZone(c: AwsCredentials, Id: string, domain: string, fresh: boolean): Promise<void> {
+  async function checkZone(c: AwsCredentials, Id: string, domain: string, mustBeFree: boolean): Promise<void> {
     const route53 = clients.route53(c);
     const { HostedZone: zone } = await route53.send(new GetHostedZoneCommand({ Id })).catch((error: unknown) => {
       if ((error as { name?: string } | null)?.name !== "NoSuchHostedZone") throw error;
       throw fail("The chosen DNS zone no longer exists in this AWS account.", "Choose another zone in the settings, or choose to add the DNS record yourself.");
     });
     if (!inZone(domain, bareName(zone))) throw zoneMismatch(domain, bareName(zone));
-    if (!fresh) return;
+    if (!mustBeFree) return;
     const records = await route53.send(new ListResourceRecordSetsCommand({ HostedZoneId: Id, StartRecordName: domain, MaxItems: 20 }));
     if (records.ResourceRecordSets?.some((r) => r.Name === `${domain}.` && ADDRESS_RECORDS.includes(r.Type ?? ""))) throw recordTaken(domain);
   }
@@ -144,8 +164,10 @@ export function awsTarget(clients: AwsClients = realClients): TargetAdapter {
     async verify(credentials) {
       const c = credentialsFor(credentials, "aws");
       const who = await run(c, () => clients.sts(c).send(new GetCallerIdentityCommand({})));
+      if (!who.Account) throw unnamedAccount("AWS");
+      // The rest of the ARN is the user or the session, which differs between sign-ins to one account.
       const tail = who.Arn?.split(":").slice(5).join(":");
-      return { accountLabel: `Account ${who.Account ?? "unknown"}${tail ? ` (${tail})` : ""}` };
+      return { accountId: who.Account, accountLabel: `Account ${who.Account}${tail ? ` (${tail})` : ""}` };
     },
 
     async options(credentials, region) {
@@ -202,7 +224,7 @@ export function awsTarget(clients: AwsClients = realClients): TargetAdapter {
         if (!offered || !offered.InstanceTypeOfferings?.length) {
           throw fail(`AWS does not offer the size ${size} in ${REGION_NAMES[region] ?? region}.`, "Choose another size or another region in the settings.");
         }
-        if (dnsZone) await checkZone(c, dnsZone, domain, isFresh(record));
+        if (dnsZone) await checkZone(c, dnsZone, domain, mustCheckRecord(record));
       });
       return {};
     },
@@ -245,7 +267,7 @@ export function awsTarget(clients: AwsClients = realClients): TargetAdapter {
       aws_internet_gateway: "Internet connection",
       aws_route_table: "Network routes",
       aws_route_table_association: "Network routes connection",
-      aws_key_pair: "SSH key",
+      aws_key_pair: "Remote access key",
       aws_route53_record: "DNS record",
     },
     pricingUrl: "https://aws.amazon.com/ec2/pricing/on-demand/",

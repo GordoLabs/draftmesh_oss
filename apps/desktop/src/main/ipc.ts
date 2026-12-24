@@ -113,7 +113,7 @@ const ARGUMENTS: { [K in CallName]: Check<unknown>[] } = {
   setSsh: [id, bool],
   upgrade: [id],
   destroy: [id, text],
-  forget: [id],
+  forget: [id, optional(bool)],
   copyText: [str(20_000)],
   openLink: [oneOf(...LINK_IDS)],
   revealFolder: [id],

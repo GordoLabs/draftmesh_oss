@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { DeployerApi, DeploymentView, FieldErrors, SettingsInput, TargetOptions, UserError } from "../../shared/contract";
-import { cleanDomain, matchZone, sizeText, TARGETS, usableSizes, usd } from "../steps";
+import { cleanDomain, matchZone, secretIsStale, sizeText, TARGETS, usableSizes, usd } from "../steps";
 import { Checkbox, CopyRow, Page, Panel, RadioCards, SelectField, TextField, type PageAction, type Runner } from "../ui";
 
 export interface OptionsState {
@@ -36,9 +36,12 @@ export function Address({ runner, view, form, edit, options, errors, saveLabel, 
   const domain = cleanDomain(form.domain);
   const zones = options.value?.dnsZones ?? [];
   const zone = matchZone(domain, zones);
-  // When the zones could not be listed, an unchanged address keeps the zone it was saved with.
-  const kept = domain === view.settings.domain && zones.length === 0 ? view.settings.dnsZone : "";
-  const save = () => onSave({ domain, dnsZone: create ? zone?.value ?? kept : "" });
+  const saved = view.settings.dnsZone;
+  // The saved zone is not among the account's, or the account can't be asked. Dropping it silently
+  // would delete the record of a running site, so it stays until the user turns it off.
+  const keeps = !zone && saved !== "" && !zones.some((z) => z.value === saved)
+    && (zones.length === 0 || domain === view.settings.domain);
+  const save = () => onSave({ domain, dnsZone: create ? zone?.value ?? (keeps ? saved : "") : "" });
   const provider = TARGETS[view.target].name;
   return (
     <Page
@@ -66,13 +69,25 @@ export function Address({ runner, view, form, edit, options, errors, saveLabel, 
           <p>{zones.map((z) => z.label.replace(/\.$/, "")).join(", ")}. For an address in one of these, the app can create the address record itself.</p>
         </Panel>
       ) : (
-        <Panel tone="note" title="You will add one record">
-          <p>
-            {view.target === "server"
-              ? "Your domain has to point at your server. After you deploy, the app shows the exact record to add where you manage the domain."
-              : "The new server gets its own public address. After you deploy, the app shows the exact record to add where you manage the domain."}
-          </p>
-        </Panel>
+        <>
+          {keeps && (
+            <Checkbox
+              label="Keep creating the address record for me" checked={create} onChange={setCreate}
+              hint={options.value
+                ? `The connected ${provider} account does not offer the domain this was set up with. Connect the account that manages the domain, or turn this off and add the record yourself.`
+                : `This stays as you saved it: the app can't look up the domains in your ${provider} account right now. Turn it off to add the record yourself.`}
+            />
+          )}
+          {!(keeps && create) && (
+            <Panel tone="note" title="You will add one record">
+              <p>
+                {view.target === "server"
+                  ? "Your domain has to point at your server. After you deploy, the app shows the exact record to add where you manage the domain."
+                  : "The new server gets its own public address. After you deploy, the app shows the exact record to add where you manage the domain."}
+              </p>
+            </Panel>
+          )}
+        </>
       )}
     </Page>
   );
@@ -117,8 +132,10 @@ export function Server({ runner, view, form, edit, options, errors, saveLabel, b
           )}
           <TextField
             label="Disk for documents" type="number" min={10} suffix="GB"
-            value={Number.isNaN(form.diskGb) ? "" : String(form.diskGb)} error={errors.diskGb}
-            hint="20 GB is a good start. You can make it bigger later, but not smaller."
+            value={Number.isNaN(form.diskGb) ? "" : String(form.diskGb)} error={errors.diskGb} disabled={view.diskFixed}
+            hint={view.diskFixed
+              ? "The disk can't be changed any more, because it holds your documents."
+              : "20 GB is a good start. Leave room to grow: you can't change it after the deployment."}
             onChange={(text) => edit({ diskGb: text === "" ? Number.NaN : Number(text) })}
           />
           <details open={errors.name !== undefined || undefined}>
@@ -142,6 +159,7 @@ export function SignIn({ api, runner, view, form, edit, errors, saveLabel, back,
   );
   const [image, setImage] = useState(form.image.kind === "custom" ? form.image.image : "");
   const on = form.signIn.kind === "oidc";
+  const stale = secretIsStale(view, form);
   const change = (part: Partial<typeof oidc>) => {
     const next = { ...oidc, ...part };
     setOidc(next);
@@ -176,9 +194,17 @@ export function SignIn({ api, runner, view, form, edit, errors, saveLabel, back,
           <TextField label="Client ID" value={oidc.clientId} error={errors.clientId} onChange={(clientId) => change({ clientId })} />
           <TextField
             label="Client secret" secret value={form.clientSecret ?? ""} error={errors.clientSecret}
-            hint={view.hasClientSecret ? "A secret is saved. Leave this empty to keep it." : undefined}
+            hint={stale
+              ? "The issuer or client ID is new, so the saved secret is removed when you save. Enter the new one, or leave this empty if there is none."
+              : view.hasClientSecret && form.clientSecret !== "" ? "A secret is saved. Leave this empty to keep it." : undefined}
             onChange={(clientSecret) => edit({ clientSecret: clientSecret || undefined })}
           />
+          {view.hasClientSecret && !stale && !form.clientSecret && (
+            <Checkbox
+              label="Remove the saved secret" checked={form.clientSecret === ""}
+              hint="For a client that has no secret." onChange={(remove) => edit({ clientSecret: remove ? "" : undefined })}
+            />
+          )}
           <TextField
             label="Button name" placeholder="Single sign-on" value={oidc.name} error={errors.oidcName}
             hint="Shown on the sign-in page, such as the name of your organization." onChange={(name) => change({ name })}

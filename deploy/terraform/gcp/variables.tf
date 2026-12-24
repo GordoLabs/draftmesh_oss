@@ -75,6 +75,12 @@ variable "ssh_allowed_cidrs" {
   default     = ["35.235.240.0/20"]
 }
 
+variable "close_other_ssh" {
+  description = "Refuse SSH to this VM from everywhere but var.ssh_allowed_cidrs, also when another rule of the network allows it, as the default-allow-ssh rule of Google's `default` network does. False leaves the network's own rules in force."
+  type        = bool
+  default     = false
+}
+
 variable "dns_managed_zone" {
   description = "The name of a Cloud DNS managed zone to create the DNS record for var.domain in. Empty leaves DNS to you."
   type        = string

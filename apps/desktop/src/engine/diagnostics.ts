@@ -60,7 +60,7 @@ const KNOWN: { match: RegExp; title: string; hint: string }[] = [
   {
     match: /ssh: (handshake failed|unable to authenticate)|timeout - last error|error connecting to (the )?(remote )?host/i,
     title: "The app could not sign in to the server.",
-    hint: "Check that the server is on, that its address is right and that it accepts SSH connections. Then connect to it again.",
+    hint: "Check that the server is on, that its address is right and that it allows remote access. Then connect to it again.",
   },
   {
     match: /remote-exec provisioner error|error executing "/i,

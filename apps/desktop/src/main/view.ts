@@ -1,4 +1,5 @@
 // What the renderer is shown, computed from what main knows.
+import { isDeepStrictEqual } from "node:util";
 import type { DeploymentSettings, DeploymentView, Finishing, PlanReview, ProgressStep, Stage, TargetOptions, UserError } from "../shared/contract";
 import type { DeploymentRecord, PlannedChange, TargetAdapter, TerraformRun } from "../shared/internal";
 import { OTHER_LABEL } from "./progress";
@@ -15,6 +16,8 @@ export interface Pending {
   /** As SettingsInput: "" clears it. */
   clientSecret?: string;
   releaseCommit?: string;
+  /** With these edits, the user has said what the client secret is (Entry.secretKnown). */
+  secretKnown?: boolean;
 }
 
 /** A reviewed plan and what it was made from. */
@@ -36,10 +39,29 @@ export interface Runtime {
   review: PlanReview | null;
   finishing: Finishing | null;
   error: UserError | null;
+  problem: UserError | null;
   credentials: DeploymentView["credentials"];
   hasClientSecret: boolean;
   options: TargetOptions | null;
   setupUrl: string | null;
+}
+
+/** Saving a form without changing anything is not an edit. */
+function hasEdits({ record, pending, hasClientSecret }: Runtime): boolean {
+  if (!pending) return false;
+  return (pending.settings !== undefined && !isDeepStrictEqual(pending.settings, record.settings)) ||
+    (pending.clientSecret !== undefined && (pending.clientSecret !== "" || hasClientSecret)) ||
+    (pending.releaseCommit !== undefined && pending.releaseCommit !== record.releaseCommit);
+}
+
+/** Whether discardPlan() has something to drop, and something sound to go back to. */
+export function canDiscard(rt: Runtime): boolean {
+  const { applied, hasResources, removing } = rt.record;
+  if (removing) return false;
+  if (rt.stage === "review") return true;
+  if (rt.stage === "ready" || rt.stage === "finishing") return hasEdits(rt);
+  // Planning clears `finishing`, so a failure that still has it is one of the finishing steps.
+  return rt.stage === "failed" && (applied || !hasResources) && (rt.finishing === null || hasEdits(rt));
 }
 
 export function toView(rt: Runtime, appCommit: string): DeploymentView {
@@ -59,6 +81,10 @@ export function toView(rt: Runtime, appCommit: string): DeploymentView {
     review: rt.review,
     finishing: rt.finishing,
     error: rt.error,
+    problem: rt.problem,
+    removalFailed: rt.stage === "failed" && record.removing,
+    canDiscard: canDiscard(rt),
+    diskFixed: record.target !== "server" && record.everApplied,
     sshOpen: record.target !== "server" && record.hasResources && record.sshCidr !== "",
     releaseCommit: record.releaseCommit,
     upgradeAvailable: canUpgrade(record, appCommit),

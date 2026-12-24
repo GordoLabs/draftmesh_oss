@@ -332,14 +332,15 @@ export function StateMark({ state }: { state: StepState }) {
   );
 }
 
-export function Progress({ steps }: { steps: ProgressStep[] }) {
+/** `activeHint` is shown under the step that is running. */
+export function Progress({ steps, activeHint }: { steps: ProgressStep[]; activeHint?: string }) {
   if (steps.length === 0) return <p className="muted">Starting…</p>;
   return (
     <ol className="strand">
       {steps.map((s) => (
         <li key={s.id} className={s.state}>
           <StateMark state={s.state} />
-          <span className="strand-label">{s.label}</span>
+          <span className="strand-label">{s.label}{activeHint && s.state === "active" && <span className="strand-hint">{activeHint}</span>}</span>
           {s.note && <span className="strand-note">{s.note}</span>}
         </li>
       ))}

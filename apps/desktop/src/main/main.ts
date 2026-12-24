@@ -120,7 +120,7 @@ const secretBox: SecretBox = {
 async function chooseFile(purpose: "gcp-key" | "ssh-key"): Promise<string | null> {
   const options: Electron.OpenDialogOptions = purpose === "gcp-key"
     ? { title: "Choose the service account key", properties: ["openFile"], filters: [{ name: "Key file", extensions: ["json"] }] }
-    : { title: "Choose your SSH private key", properties: ["openFile", "showHiddenFiles"], defaultPath: join(homedir(), ".ssh") };
+    : { title: "Choose your private key", properties: ["openFile", "showHiddenFiles"], defaultPath: join(homedir(), ".ssh") };
   const picked = await (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options));
   return picked.canceled ? null : picked.filePaths[0] ?? null;
 }

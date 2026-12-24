@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createTargets } from "../../src/targets/index";
 import { keyFingerprint } from "../../src/targets/digitalocean";
-import { calls, context, failure, fakeFetch, keyPair, settings } from "./helpers";
+import { calls, context, deployed, failure, fakeFetch, keyPair, RECORD_CASES, settings } from "./helpers";
 
 const TOKEN = ["dop", "v1", "not-a-real-token"].join("_");
 const credentials = { target: "digitalocean", token: `${TOKEN}\n` } as const;
@@ -20,9 +20,17 @@ const size = (slug: string, memory: number, over = {}) => ({
 
 describe("verify", () => {
   it("names the account and sends the trimmed token", async () => {
-    const fetchFn = fakeFetch({ "GET /v2/account": { body: { account: { email: "pat@example.com", team: { name: "Docs" } } } } });
-    expect(await adapter(fetchFn).verify(credentials)).toEqual({ accountLabel: "pat@example.com (Docs)" });
+    const fetchFn = fakeFetch({ "GET /v2/account": { body: { account: { uuid: "a1", email: "pat@example.com", team: { uuid: "t1", name: "Docs" } } } } });
+    expect(await adapter(fetchFn).verify(credentials)).toEqual({ accountId: "team:t1", accountLabel: "pat@example.com (Docs)" });
     expect(new Headers(fetchFn.mock.calls[0]![1]!.headers).get("authorization")).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it("tells accounts apart by the team, or by the account without one", async () => {
+    const as = (account: object) => adapter(fakeFetch({ "GET /v2/account": { body: { account } } })).verify(credentials);
+    const team = { uuid: "t1", name: "Docs" };
+    expect((await as({ uuid: "a2", email: "sam@example.com", team })).accountId).toBe("team:t1");
+    expect(await as({ uuid: "a1", email: "pat@example.com" })).toEqual({ accountId: "account:a1", accountLabel: "pat@example.com" });
+    await failure(as({ email: "pat@example.com" }), [TOKEN]);
   });
 
   it.each([[401, /did not accept/], [403, /not allowed/], [429, /too many/], [500, /\(500\)/]])("maps %i", async (status, title) => {
@@ -124,6 +132,47 @@ describe("prepare and cleanup", () => {
     const ctx = context("digitalocean", credentials, { settings: settings({ dnsZone: "example.com" }) });
     expect((await failure(adapter(record("A")).prepare(ctx), [TOKEN])).user.title).toContain("docs.example.com");
     await expect(adapter(record("TXT")).prepare(ctx)).resolves.toBeDefined();
+  });
+
+  it.each(RECORD_CASES)("an existing DNS record, with %s", async (_, over, refused) => {
+    const fetchFn = fakeFetch({ ...EMPTY, [KEY]: {}, "GET /v2/domains/example.com/records": { body: { domain_records: [{ type: "A", data: "203.0.113.5" }] } } });
+    const deployedDns = over.deployedDns && { ...over.deployedDns, dnsZone: over.deployedDns.dnsZone.replace("ZONE", "example.com") };
+    const run = adapter(fetchFn).prepare(
+      context("digitalocean", credentials, { ...over, settings: settings({ dnsZone: "example.com" }), deployedDns: deployedDns ?? null }),
+    );
+    if (refused) expect((await failure(run, [TOKEN])).user.title).toContain("already a DNS record");
+    else await expect(run).resolves.toBeDefined();
+  });
+
+  describe("a new size for a server that exists", () => {
+    const droplet = { name: "draftmesh", region: { slug: "nyc3" }, size_slug: "s-2vcpu-4gb", disk: 80 };
+    const prepare = (wanted: string, over = deployed(), droplets: object[] = [droplet]) => {
+      const fetchFn = fakeFetch({
+        ...EMPTY,
+        "GET /v2/droplets": { body: { droplets } },
+        "GET /v2/sizes": {
+          body: { sizes: [size("s-2vcpu-4gb", 4096, { disk: 80 }), size("g-2vcpu-8gb", 8192, { disk: 25 }), size("s-4vcpu-8gb", 8192, { disk: 160 })] },
+        },
+        "POST /v2/account/keys": { status: 201 },
+      });
+      return { fetchFn, run: adapter(fetchFn).prepare(context("digitalocean", credentials, { ...over, settings: settings({ size: wanted }) })) };
+    };
+
+    it("is refused before anything changes when its disk is smaller, with sizes that fit", async () => {
+      for (const over of [deployed(), { hasResources: true }]) {
+        const { fetchFn, run } = prepare("g-2vcpu-8gb", over);
+        const { user } = await failure(run, [TOKEN]);
+        expect(user.title).toContain("g-2vcpu-8gb");
+        expect(user.hint).toContain("such as s-2vcpu-4gb, s-4vcpu-8gb.");
+        expect(calls(fetchFn, "POST")).toEqual([]);
+      }
+    });
+
+    it("is fine with an equal or bigger disk, or when that server is gone", async () => {
+      await expect(prepare("s-4vcpu-8gb").run).resolves.toBeDefined();
+      await expect(prepare("s-2vcpu-4gb").run).resolves.toBeDefined();
+      await expect(prepare("g-2vcpu-8gb", deployed(), []).run).resolves.toBeDefined();
+    });
   });
 
   it("deletes the key afterwards, and never fails over it", async () => {

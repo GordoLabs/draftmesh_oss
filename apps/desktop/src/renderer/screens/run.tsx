@@ -11,12 +11,14 @@ interface Props {
 }
 
 export function Deploying({ runner, view }: Props) {
+  // On a server the user has, the installation itself is one of these steps.
+  const long = view.target === "server";
   return (
     <Page
       title={runner.busy === "ssh" ? "Changing remote access" : "Deploying"} error={runner.error}
-      lead="This takes a few minutes. You can keep using your computer, but keep this app open until it is done."
+      lead={`${long ? "Installing DraftMesh can take up to 15 minutes." : "This takes a few minutes."} You can keep using your computer, but keep this app open until it is done.`}
     >
-      <Progress steps={view.progress} />
+      <Progress steps={view.progress} activeHint={long ? "In progress. This can take up to 15 minutes." : undefined} />
     </Page>
   );
 }
@@ -83,14 +85,19 @@ function Dns({ api, runner, view, finishing }: Props & { finishing: Finishing })
 }
 
 function FinishingTasks(props: Props & { finishing: Finishing }) {
-  const { finishing: { install, site } } = props;
+  const { view, finishing: { install, site } } = props;
   return (
     <>
       <Dns {...props} />
       <section className="panel task">
         <h2><StateMark state={install.state} /> Install DraftMesh</h2>
-        {install.state === "active" && <p>The server is installing DraftMesh. This can take 10 minutes or more.</p>}
-        {install.state === "failed" && <p>The installation stopped. The log below shows where.</p>}
+        {install.state === "active" && <p>The server is installing DraftMesh. This can take up to 15 minutes.</p>}
+        {install.state === "failed" && (
+          <p>
+            The installation stopped.{install.lines.length > 0 && " The log below shows where."}
+            {view.stage === "failed" && " When you try again, the app runs the installation again."}
+          </p>
+        )}
         {install.lines.length > 0 && (
           <details>
             <summary>Show the installation log</summary>
@@ -112,13 +119,21 @@ const leftovers = (view: DeploymentView) => view.target === "server"
   ? "Parts of DraftMesh may already be on your server. If you don't want to continue, delete the deployment."
   : `Parts of the deployment may already exist in your ${TARGETS[view.target].account} and cost money. If you don't want to continue, delete it.`;
 
-export function Finish(props: Props & { onChange: () => void; onDelete: () => void }) {
-  const { api, runner, view, onChange, onDelete } = props;
+/** Saved edits the server does not have yet. */
+const Undeployed = ({ runner, onDiscard, label = "Drop the changes" }: { runner: Runner; onDiscard: () => void; label?: string }) => (
+  <Panel tone="note" title="Some changes are not deployed">
+    <p>These changes have not reached the server. You can drop them and leave it as it is.</p>
+    <Button onClick={onDiscard} disabled={runner.busy !== null}>{label}</Button>
+  </Panel>
+);
+
+export function Finish(props: Props & { onChange: () => void; onDelete: () => void; onDiscard: () => void }) {
+  const { api, runner, view, onChange, onDelete, onDiscard } = props;
   const { finishing } = view;
   const up = finishing?.site.state === "done" && finishing.setupLinkReady;
   return (
     <Page
-      title="Finish setting up" error={runner.error}
+      title="Finish setting up" error={runner.error ?? view.problem}
       lead={!finishing || finishing.dns.state === "resolved" || (finishing.dns.automatic && finishing.dns.state !== "wrong")
         ? "Nothing to do for now. The app checks each part and tells you when it is ready."
         : "One part needs you: the address record. The rest happens by itself."}
@@ -128,6 +143,7 @@ export function Finish(props: Props & { onChange: () => void; onDelete: () => vo
         onClick: () => void runner.call("setup", () => api.openSetupLink(view.id)),
       }}
     >
+      {view.canDiscard && <Undeployed runner={runner} onDiscard={onDiscard} />}
       {finishing ? <FinishingTasks {...props} finishing={finishing} /> : <p className="muted">Checking the server…</p>}
       {!up && <p className="muted">If you don't have an owner account yet, you can create it when all three are done.</p>}
       <details>
@@ -144,14 +160,15 @@ export function Finish(props: Props & { onChange: () => void; onDelete: () => vo
 const UNKNOWN: UserError = { title: "Something stopped the last step.", hint: "Try again. If it stops at the same place, change the settings." };
 
 export function Failed(props: Props & {
-  onRetry: () => void; onChange: () => void; onDelete: () => void; onAllow: () => void; onLeave: () => void;
+  onRetry: () => void; onChange: () => void; onDelete: () => void; onAllow: () => void; onDiscard: () => void; onConnect: () => void;
 }) {
-  const { api, runner, view, onRetry, onChange, onDelete, onAllow, onLeave } = props;
+  const { api, runner, view, onRetry, onChange, onDelete, onAllow, onDiscard, onConnect } = props;
   const busy = runner.busy !== null;
+  if (view.removalFailed) return <RemovalFailed {...props} onRetry={onRetry} onConnect={onConnect} />;
   return (
     <Page
       title={view.finishing ? "The site is not up yet" : view.hasResources ? "The last step did not finish" : "The plan could not be checked"}
-      error={runner.error}
+      error={runner.error ?? view.problem}
       back={{ label: "Change settings", onClick: onChange, disabled: busy }}
       primary={{ label: "Try again", onClick: onRetry, disabled: busy }}
     >
@@ -163,11 +180,8 @@ export function Failed(props: Props & {
           <Button onClick={onAllow} disabled={busy}>Allow this computer</Button>
         </Panel>
       )}
-      {view.hasResources && view.progress.some((s) => s.id === "plan") && (
-        <Panel title="If your site was already running">
-          <p>When a plan can't be checked, nothing on the server changes. You can drop the changes and leave it as it is.</p>
-          <Button onClick={onLeave} disabled={busy}>Go back to the running server</Button>
-        </Panel>
+      {view.hasResources && view.canDiscard && (
+        <Undeployed runner={runner} onDiscard={onDiscard} label={view.finishing ? undefined : "Go back to the running server"} />
       )}
       {view.hasResources ? (
         <Panel title="If you want to stop">
@@ -184,6 +198,53 @@ export function Failed(props: Props & {
   );
 }
 
+/** A delete that stopped part-way. Everything here goes on deleting; nothing leads to a new plan. */
+function RemovalFailed({ api, runner, view, onRetry, onConnect }: Props & { onRetry: () => void; onConnect: () => void }) {
+  const [abandoning, setAbandoning] = useState(false);
+  const busy = runner.busy !== null;
+  const server = view.target === "server";
+  return (
+    <>
+      <Page
+        title="The deployment is not fully deleted" error={runner.error ?? view.problem}
+        back={server ? { label: "Remove from list", onClick: () => { runner.setError(null); setAbandoning(true); }, disabled: busy } : undefined}
+        primary={{ label: "Try again", onClick: onRetry, disabled: busy }}
+      >
+        <ErrorPanel error={view.error ?? { title: "Something stopped the delete.", hint: "Try again to delete the rest." }} />
+        {server ? (
+          <Panel title="If the server is gone">
+            <p>If you gave up the server, or it can't be reached any more, remove the deployment from the list instead. Nothing on the server is touched.</p>
+          </Panel>
+        ) : (
+          <Panel title="What is left">
+            <p>Parts of the deployment may still exist in your {TARGETS[view.target].account} and cost money. Trying again deletes the rest.</p>
+          </Panel>
+        )}
+        <Panel title={server ? "If the app can't sign in to the server" : "If the app can't sign in to your account"}>
+          <p>Connect again with new sign-in details, then try again.</p>
+          <Button onClick={onConnect} disabled={busy}>Connect again</Button>
+        </Panel>
+      </Page>
+      {abandoning && <AbandonDialog api={api} runner={runner} view={view} onClose={() => setAbandoning(false)} />}
+    </>
+  );
+}
+
+function AbandonDialog({ api, runner, view, onClose }: Props & { onClose: () => void }) {
+  return (
+    <Dialog title={`Remove ${liveDomain(view)} from the list?`} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); void runner.call("forget", () => api.forget(view.id, true)); }}>
+        <p>Nothing on the server is touched. If the server still runs, DraftMesh and your documents stay on it, but this app can't change or delete them any more.</p>
+        {runner.error && <ErrorPanel error={runner.error} />}
+        <div className="dialog-actions">
+          <Button onClick={onClose}>Keep it</Button>
+          <button type="submit" className="button danger-solid" disabled={runner.busy !== null}>Remove from list</button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
 // --- Ready -----------------------------------------------------------------
 
 const BACKUPS = {
@@ -193,8 +254,8 @@ const BACKUPS = {
   server: "Nothing is backed up until you arrange it. Include the folder /var/lib/draftmesh in your server's backups.",
 };
 
-export function Manage({ api, runner, view, onChange, onDelete, onSsh, onUpgrade }: Props & {
-  onChange: () => void; onDelete: () => void; onSsh: (open: boolean) => void; onUpgrade: () => void;
+export function Manage({ api, runner, view, onChange, onDelete, onSsh, onUpgrade, onDiscard }: Props & {
+  onChange: () => void; onDelete: () => void; onSsh: (open: boolean) => void; onUpgrade: () => void; onDiscard: () => void;
 }) {
   const busy = runner.busy !== null;
   const cloud = view.target !== "server";
@@ -207,8 +268,9 @@ export function Manage({ api, runner, view, onChange, onDelete, onSsh, onUpgrade
   return (
     <Page
       title="Your server is ready" lead={<>DraftMesh is running at <b>https://{liveDomain(view)}</b>.</>}
-      error={runner.error} primary={linkReady ? setup : open} back={linkReady ? open : undefined}
+      error={runner.error ?? view.problem} primary={linkReady ? setup : open} back={linkReady ? open : undefined}
     >
+      {view.canDiscard && <Undeployed runner={runner} onDiscard={onDiscard} />}
       {view.upgradeAvailable && (
         <Panel tone="note" title="An update is available">
           <p>This app comes with a newer version of DraftMesh. You see the plan before anything changes. Take a backup first.</p>
@@ -248,7 +310,7 @@ export function Manage({ api, runner, view, onChange, onDelete, onSsh, onUpgrade
         <section>
           <div>
             <h2>Settings</h2>
-            <p>Change the address, {cloud ? "size, disk " : ""}or sign-in. You see the plan before anything changes.</p>
+            <p>Change the address, {cloud ? (view.diskFixed ? "size " : "size, disk ") : ""}or sign-in. You see the plan before anything changes.</p>
           </div>
           <Button onClick={onChange} disabled={busy}>Change settings</Button>
         </section>

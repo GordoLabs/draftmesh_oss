@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { createElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import type { DeploymentView } from "../../src/shared/contract";
+import type { DeploymentView, SettingsInput } from "../../src/shared/contract";
 import { App } from "../../src/renderer/app";
 import { createFakeApi, FAKE_FINGERPRINT, fakeView, PREVIEWS, type FakeApi, type FakeOptions } from "../../src/renderer/fake-api";
 
@@ -11,7 +11,8 @@ afterEach(cleanup);
 // jsdom has none. Chromium's returns a promise, which broke an effect that returned it.
 Element.prototype.scrollIntoView = (() => Promise.resolve()) as unknown as Element["scrollIntoView"];
 
-const BANNED = /terminal|command line|npm |sudo|ssh |terraform (init|apply)/i;
+// The DigitalOcean permission "ssh_key" is a literal name on their page, and passes.
+const BANNED = /terminal|command line|npm |sudo|\bssh\b|terraform (init|apply)/i;
 
 /** Everything a person can read or hear on the screen, placeholders and labels included. */
 function wording(): string {
@@ -79,7 +80,8 @@ describe("setting up on DigitalOcean", () => {
     await press("Check the plan");
 
     await screen.findByText("Will be created");
-    expect(screen.getByText("About $26 a month")).toBeTruthy();
+    const price = screen.getByRole("heading", { name: "About $24 a month for the server" }).closest("section")!;
+    expect(price.textContent).toContain("the documents disk, taxes and extra traffic are not included");
     expect(called(api, "apply")).toEqual([]);
     await press("Deploy");
 
@@ -181,14 +183,173 @@ describe("connecting", () => {
     await press("Yes, this is my server");
     await heading("Choose the web address");
     expect((called(api, "connect").at(-1)?.[1] as { acceptedFingerprint?: string }).acceptedFingerprint).toBe(FAKE_FINGERPRINT);
+    // A first contact is not a warning.
+    expect(screen.queryByText("The server's identity has changed")).toBeNull();
     // The server step does not apply here.
     await user.type(screen.getByLabelText("Domain"), "docs.example.com");
     await press("Continue");
     await heading("Choose how people sign in");
   });
+
+  it("warns when a known server's identity has changed, and goes back by default", async () => {
+    const before = "SHA256:" + "k".repeat(43);
+    const api = await openView(fakeView({ target: "server" }), { previousFingerprint: before });
+    await user.type(await screen.findByLabelText("Server address"), "203.0.113.10");
+    const password = () => screen.getByLabelText<HTMLInputElement>("Password", { selector: "input:not([type=radio])" });
+    await user.type(password(), "example");
+    await press("Connect");
+    await heading("The server's identity has changed");
+    expect(screen.getByText(before)).toBeTruthy();
+    expect(screen.getByText(FAKE_FINGERPRINT)).toBeTruthy();
+    expect(wording()).toMatch(/reinstalled/);
+    expect(wording()).toMatch(/someone is between you and the server/);
+    expect(wording()).not.toMatch(/first time/i);
+    expect(wording()).not.toMatch(BANNED);
+    // What Enter does.
+    expect(button("Go back").getAttribute("type")).toBe("submit");
+    await press("Go back");
+    await heading("Connect to your server");
+    expect(called(api, "connect")).toHaveLength(1);
+    await press("Connect");
+    await press("Trust the new identity and connect");
+    await heading("Choose the web address");
+    expect((called(api, "connect").at(-1)?.[1] as { acceptedFingerprint?: string }).acceptedFingerprint).toBe(FAKE_FINGERPRINT);
+  });
 });
 
+/** A running deployment whose address record the app created. */
+const automatic = (change: Partial<DeploymentView> = {}): DeploymentView => ({
+  ...preview("ready"), upgradeAvailable: false, settings: { ...preview("ready").settings, dnsZone: "example.com" }, ...change,
+});
+const saved = (api: FakeApi) => called(api, "saveSettings").at(-1)?.[1] as SettingsInput;
+
 describe("settings", () => {
+  it("lets the automatic address record be turned off when the account does not offer its domain", async () => {
+    const draft = { ...preview("draft"), settings: { ...preview("draft").settings, dnsZone: "example.com" } };
+    for (const zones of [[], [{ value: "example.org", label: "example.org" }]]) {
+      const api = await openView(draft, { zones });
+      await press("Edit address");
+      const box = await screen.findByRole<HTMLInputElement>("checkbox", { name: "Keep creating the address record for me" });
+      expect(box.checked).toBe(true);
+      expect(document.getElementById(box.getAttribute("aria-describedby")!)?.textContent).toContain("does not offer the domain");
+      expect(screen.queryByText("You will add one record")).toBeNull();
+      await user.click(box);
+      expect(screen.getByText("You will add one record")).toBeTruthy();
+      expect(document.activeElement).toBe(box);
+      await press("Save");
+      await heading("Review your choices");
+      expect(saved(api).dnsZone).toBe("");
+      cleanup();
+    }
+  });
+
+  it("connects before the address when the app manages its record, so the record is not dropped", async () => {
+    const api = await openView(automatic({ credentials: "missing" }));
+    await press("Change settings");
+    await press("Edit address");
+    await user.type(await screen.findByLabelText("API token"), "example");
+    await press("Connect");
+    await heading("Choose the web address");
+    const field = screen.getByLabelText("Domain");
+    await user.clear(field);
+    await user.type(field, "wiki.example.com");
+    expect((await screen.findByRole<HTMLInputElement>("checkbox", { name: "Create the address record for me" })).checked).toBe(true);
+    await press("Save");
+    await heading("Change settings");
+    expect(saved(api)).toMatchObject({ domain: "wiki.example.com", dnsZone: "example.com" });
+  });
+
+  it("keeps the automatic record, and says so, when the address is edited without the account", async () => {
+    const api = await openView(automatic({ credentials: "missing" }));
+    await press("Change settings");
+    await press("Edit address");
+    await heading("Connect your DigitalOcean account");
+    await press("Cancel");
+    await heading("Choose the web address");
+    const field = screen.getByLabelText("Domain");
+    await user.clear(field);
+    await user.type(field, "wiki.example.com");
+    expect(screen.getByRole<HTMLInputElement>("checkbox", { name: "Keep creating the address record for me" }).checked).toBe(true);
+    expect(wording()).toContain("This stays as you saved it");
+    await press("Save");
+    await heading("Change settings");
+    expect(saved(api)).toMatchObject({ domain: "wiki.example.com", dnsZone: "example.com" });
+  });
+
+  it("marks an empty or impossible disk size without sending it", async () => {
+    const api = await openView(preview("server"));
+    for (const text of ["", "5", "20.5", "2000"]) {
+      const disk = await screen.findByLabelText<HTMLInputElement>("Disk for documents");
+      await user.clear(disk);
+      if (text) await user.type(disk, text);
+      await press("Continue");
+      expect(await screen.findByText("Enter a whole number of GB from 10 to 1000.")).toBeTruthy();
+      expect(disk.getAttribute("aria-invalid")).toBe("true");
+      await waitFor(() => expect(document.activeElement).toBe(disk));
+    }
+    // The size travels with the other steps' edits.
+    await press("Address (done)");
+    await heading("Choose the web address");
+    await waitFor(() => expect((button("Continue") as HTMLButtonElement).disabled).toBe(false));
+    await press("Continue");
+    await heading("Choose the server");
+    expect(called(api, "saveSettings")).toEqual([]);
+  });
+
+  /** On single sign-on, with a saved secret. */
+  const withSecret = (): DeploymentView => ({
+    ...preview("draft"), hasClientSecret: true,
+    settings: { ...preview("draft").settings, signIn: { kind: "oidc", issuer: "https://id.example.com", clientId: "draftmesh", name: "Team" } },
+  });
+
+  it("drops the saved client secret when the provider or client changes", async () => {
+    for (const label of ["Issuer", "Client ID"]) {
+      const api = await openView(withSecret());
+      await press("Edit sign-in");
+      expect(wording()).toContain("Leave this empty to keep it.");
+      await user.type(await screen.findByLabelText(label), "2");
+      expect(wording()).toContain("the saved secret is removed when you save");
+      expect(screen.queryByRole("checkbox", { name: "Remove the saved secret" })).toBeNull();
+      await press("Save");
+      await heading("Review your choices");
+      expect(saved(api).clientSecret).toBe("");
+      expect((await api.list())[0]!.hasClientSecret).toBe(false);
+      cleanup();
+    }
+  });
+
+  it("drops the old client secret even when the sign-in edit is saved from another step", async () => {
+    const api = await openView({ ...withSecret(), credentials: "missing" });
+    await user.type(await screen.findByLabelText("API token"), "example");
+    await press("Connect");
+    await press("Continue");
+    await heading("Choose the server");
+    await screen.findByLabelText("Region");
+    await press("Continue");
+    await user.type(await screen.findByLabelText("Client ID"), "2");
+    await press("Server (done)");
+    await screen.findByLabelText("Region");
+    await press("Continue");
+    await heading("Choose how people sign in");
+    expect(saved(api)).toMatchObject({ clientSecret: "", signIn: { clientId: "draftmesh2" } });
+  });
+
+  it("removes the saved client secret when asked, and keeps it otherwise", async () => {
+    const api = await openView(withSecret());
+    await press("Edit sign-in");
+    const box = () => screen.findByRole<HTMLInputElement>("checkbox", { name: "Remove the saved secret" });
+    await user.click(await box());
+    await user.click(await box());
+    await press("Save");
+    await heading("Review your choices");
+    expect(saved(api).clientSecret).toBeUndefined();
+    await press("Edit sign-in");
+    await user.click(await box());
+    await press("Save");
+    await heading("Review your choices");
+    expect(saved(api).clientSecret).toBe("");
+  });
+
   it("waits for the account's domains before going on, and says when they can't be loaded", async () => {
     const api = createFakeApi({ tick: 5, deployments: [preview("address")] });
     let answer = (_ok: boolean) => {};
@@ -287,19 +448,18 @@ describe("settings", () => {
     await heading("Your server is ready");
   });
 
-  it("keeps the region and name of a running server fixed, and its disk from shrinking", async () => {
-    const api = await openView({ ...preview("ready"), upgradeAvailable: false });
+  it("keeps the region, name and disk of a running server fixed, and says why", async () => {
+    await openView({ ...preview("ready"), upgradeAvailable: false });
+    expect(wording()).not.toContain("size, disk");
     await press("Change settings");
     await heading("Change settings");
     expect(screen.queryByRole("button", { name: "Edit where" })).toBeNull();
     await press("Edit server");
     expect((await screen.findByLabelText<HTMLSelectElement>("Region")).disabled).toBe(true);
     expect(screen.getByLabelText<HTMLInputElement>("Name in your account").disabled).toBe(true);
-    const disk = screen.getByLabelText("Disk for documents");
-    await user.clear(disk);
-    await user.type(disk, "10");
-    await press("Save");
-    expect(await screen.findByText("The disk can only grow.")).toBeTruthy();
+    const disk = screen.getByLabelText<HTMLInputElement>("Disk for documents");
+    expect(disk.disabled).toBe(true);
+    expect(document.getElementById(disk.getAttribute("aria-describedby")!)?.textContent).toContain("can't be changed any more");
   });
 });
 
@@ -402,13 +562,143 @@ describe("after the deployment", () => {
     await screen.findByText("Will be changed");
   });
 
-  it("offers the running server only when just the plan failed", async () => {
-    await openView(preview("failed"));
-    await heading("The last step did not finish");
-    expect(screen.queryByRole("button", { name: "Go back to the running server" })).toBeNull();
-    cleanup();
+  it("offers to go back to the running server only when that is possible", async () => {
+    // A plan that failed after a first deployment that failed: nothing runs yet.
     await openView({ ...preview("failed"), progress: [{ id: "plan", label: "Working out what will change", state: "failed" }] });
-    expect(await screen.findByRole("button", { name: "Go back to the running server" })).toBeTruthy();
+    await heading("The last step did not finish");
+    expect(screen.queryByRole("button", { name: /Go back to the running server|Drop the changes/ })).toBeNull();
+    cleanup();
+    const api = await openView(preview("failed-plan"));
+    await press("Go back to the running server");
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "The last step did not finish" })).toBeNull());
+    expect(called(api, "discardPlan")).toEqual([["d1"]]);
+  });
+
+  it("offers to drop changes that were saved but not deployed", async () => {
+    const api = await openView(automatic());
+    expect(await screen.findByRole("button", { name: "Change settings" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Drop the changes" })).toBeNull();
+    await press("Change settings");
+    await press("Edit address");
+    const field = await screen.findByLabelText("Domain");
+    await user.clear(field);
+    await user.type(field, "wiki.example.com");
+    await screen.findByRole("checkbox", { name: "Create the address record for me" });
+    await press("Save");
+    await heading("Change settings");
+    await press("Cancel");
+    await heading("Your server is ready");
+    await press("Drop the changes");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Drop the changes" })).toBeNull());
+    expect((await api.list())[0]!.settings.domain).toBe("docs.example.com");
+    cleanup();
+
+    await openView({ ...preview("finishing"), canDiscard: true });
+    await heading("Finish setting up");
+    expect(button("Drop the changes")).toBeTruthy();
+  });
+
+  it("goes on deleting after a delete that stopped, and never plans", async () => {
+    const api = await openView(preview("ready"), { destroyError: { title: "The connection dropped.", hint: "Try again." } });
+    const confirm = async () => {
+      const dialog = await screen.findByRole("dialog", { name: "Delete docs.example.com?" });
+      await user.type(within(dialog).getByLabelText("Type docs.example.com to confirm"), "docs.example.com");
+      await user.click(within(dialog).getByRole("button", { name: "Delete" }));
+    };
+    await press("Delete…");
+    await confirm();
+    await heading("The deployment is not fully deleted");
+    expect(screen.getByRole("alert").textContent).toContain("The connection dropped.");
+    // No way to a plan: not from the screen, and not from the steps.
+    expect(screen.queryByRole("button", { name: "Change settings" })).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Steps" })).toBeNull();
+    // Nothing on a cloud account may be left behind unseen.
+    expect(screen.queryByRole("button", { name: "Remove from list" })).toBeNull();
+    await press("Try again");
+    await confirm();
+    await heading(/server of your own/);
+    expect(called(api, "destroy")).toHaveLength(2);
+    expect(called(api, "plan")).toEqual([]);
+    expect(called(api, "resume")).toEqual([]);
+  });
+
+  it("comes back to the stopped delete after connecting again", async () => {
+    const api = await openView({ ...preview("failed-removal"), credentials: "missing" });
+    await press("Try again");
+    await user.type(await screen.findByLabelText("API token"), "example");
+    await press("Connect");
+    await heading("The deployment is not fully deleted");
+    await press("Connect again");
+    await press("Continue");
+    await heading("The deployment is not fully deleted");
+    expect(called(api, "plan")).toEqual([]);
+  });
+
+  it("lets a server that is gone be removed from the list, after a confirmation", async () => {
+    const api = await openView(preview("failed-removal-server"));
+    await press("Remove from list");
+    const dialog = await screen.findByRole("dialog", { name: "Remove docs.example.com from the list?" });
+    expect(dialog.textContent).toContain("Nothing on the server is touched.");
+    await user.click(within(dialog).getByRole("button", { name: "Keep it" }));
+    expect(called(api, "forget")).toEqual([]);
+    await press("Remove from list");
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove from list" }));
+    await heading(/server of your own/);
+    expect(called(api, "forget")).toEqual([["d1", true]]);
+  });
+
+  it("shows why a request failed after the user has left and come back", async () => {
+    const api = createFakeApi({ tick: 5, deployments: [preview("ready")] });
+    const problem = { title: "This would change more than the firewall.", hint: "Deploy the update first." };
+    let answer = () => {};
+    api.setSsh = async (id) => {
+      api.patch(id, { stage: "applying" });
+      await new Promise<void>((resolve) => { answer = resolve; });
+      api.patch(id, { stage: "ready", problem });
+      return { ok: false, error: problem };
+    };
+    render(createElement(App, { api }));
+    await press(/^Open /);
+    await press("Allow this computer");
+    await heading("Changing remote access");
+    await press("All deployments");
+    await heading("Your deployments");
+    answer();
+    expect(await screen.findByText(problem.title)).toBeTruthy();
+    await press(/^Open /);
+    await heading("Your server is ready");
+    expect(screen.getByRole("alert").textContent).toContain(problem.title);
+  });
+
+  it("clears an old problem once the request works", async () => {
+    await openView(preview("undeployed"));
+    expect((await screen.findByRole("alert")).textContent).toContain("Remote access could not be changed.");
+    await press("Allow this computer");
+    await heading("Changing remote access");
+    await heading("Your server is ready");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says that trying again repeats a failed installation", async () => {
+    const api = await openView(preview("failed-install"));
+    await heading("The site is not up yet");
+    expect(wording()).toContain("the app runs the installation again");
+    await press("Try again");
+    await waitFor(() => expect(called(api, "resume")).toHaveLength(1));
+    cleanup();
+    await openView({ ...preview("wrong-dns"), stage: "failed" });
+    await heading("The site is not up yet");
+    expect(wording()).not.toContain("the app runs the installation again");
+  });
+
+  it("says how long an installation on the user's own server can take", async () => {
+    await openView(preview("applying-server"));
+    await heading("Deploying");
+    expect(screen.getByText("In progress. This can take up to 15 minutes.").closest("li")!.className).toBe("active");
+    cleanup();
+    await openView(preview("applying"));
+    await heading("Deploying");
+    expect(wording()).not.toContain("15 minutes");
   });
 
   it("tries a failed finish again without a new plan", async () => {

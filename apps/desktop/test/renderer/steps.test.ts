@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { DeploymentView, SettingsInput, Stage, TargetOptions } from "../../src/shared/contract";
 import { fakeView } from "../../src/renderer/fake-api";
 import {
-  cleanDomain, firstIncomplete, matchZone, mergeSettings, neighbour, railStep, screenFor, sortErrors, stepsFor, usableSizes,
+  cleanDomain, firstIncomplete, matchZone, mergeSettings, neighbour, numberErrors, railStep, screenFor, sortErrors, stepsFor, usableSizes,
+  withClientSecret,
 } from "../../src/renderer/steps";
 
 const zone = (label: string, value = label) => ({ label, value });
@@ -34,6 +35,35 @@ describe("steps", () => {
     expect(at("ready")).toBe("address");
     expect(at("ready", null)).toBe("manage");
     expect(at("failed", null)).toBe("failed");
+  });
+
+  it("leaves only connecting open after a delete that stopped", () => {
+    const view = fakeView({ stage: "failed", hasResources: true, removalFailed: true });
+    expect(screenFor(view, { step: "review" })).toBe("failed");
+    expect(screenFor(view, { step: "address" })).toBe("failed");
+    expect(screenFor(view, { step: "connect", then: null })).toBe("connect");
+    expect(railStep(view, "failed")).toBeNull();
+  });
+
+  it("checks numbers only where they are asked for", () => {
+    const input = (diskGb: number) => ({ ...fakeView().settings, diskGb });
+    for (const good of [10, 20, 1000]) expect(numberErrors("aws", input(good))).toEqual({});
+    for (const bad of [Number.NaN, 0, 9, 1001, 20.5, Infinity]) expect(Object.keys(numberErrors("aws", input(bad)))).toEqual(["diskGb"]);
+    expect(numberErrors("server", input(Number.NaN))).toEqual({});
+  });
+
+  it("never sends a saved secret on to another provider", () => {
+    const signIn = { kind: "oidc", issuer: "https://id.example.com", clientId: "a", name: "Team" } as const;
+    const base = fakeView();
+    const view = { ...base, hasClientSecret: true, settings: { ...base.settings, signIn } };
+    const sent = (change: Partial<SettingsInput>, v: DeploymentView = view) => withClientSecret(v, { ...v.settings, ...change }).clientSecret;
+    expect(sent({})).toBeUndefined();
+    expect(sent({ signIn: { ...signIn, name: "Other", clientId: " a " } })).toBeUndefined();
+    expect(sent({ signIn: { ...signIn, issuer: "https://login.example.com" } })).toBe("");
+    expect(sent({ signIn: { ...signIn, clientId: "b" }, clientSecret: "new" })).toBe("new");
+    expect(sent({ signIn: { kind: "builtin" } })).toBeUndefined();
+    expect(sent({ signIn }, { ...view, settings: { ...view.settings, signIn: { kind: "builtin" } } })).toBe("");
+    expect(sent({ signIn: { ...signIn, clientId: "b" } }, { ...view, hasClientSecret: false })).toBeUndefined();
   });
 
   it("resumes a draft at its first missing part", () => {

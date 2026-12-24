@@ -12,7 +12,7 @@ export function serverTarget(): TargetAdapter {
     id: "server",
     async verify(credentials) {
       credentialsFor(credentials, "server");
-      return { accountLabel: "Your own server" };
+      return { accountId: "server", accountLabel: "Your own server" };
     },
     async options() {
       return { regions: [], zones: [], sizes: [], dnsZones: [], defaults: { region: "", zone: "", size: "" }, notices: [] };

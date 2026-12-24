@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Credentials, Result } from "../../src/shared/contract";
-import { DeployError } from "../../src/shared/internal";
+import { DeployError, type DeploymentRecord } from "../../src/shared/internal";
 import {
   change, COMMIT, DOMAIN, gate, input, NEWER, PRIVATE_KEY, record, SETUP_URL, setup, TOKEN, update,
 } from "./fakes";
@@ -9,6 +9,9 @@ const cloud = (token = TOKEN): Credentials => ({ target: "digitalocean", token }
 const server = (over: object = {}): Credentials => ({
   target: "server", host: "203.0.113.60", port: 22, user: "root", auth: { kind: "password", password: "fake-password" }, ...over,
 });
+/** Flags of a record nothing was made for yet. */
+const NOTHING = { hasResources: false, applied: false, everApplied: false, deployedDns: null, ready: false, outputs: null, sshCidr: "" };
+const OWN = { target: "server" as const, server: { host: "a.example.com", port: 22, user: "root" }, sshCidr: "", accountId: null };
 const problem = (r: Result<unknown>): string => (r.ok ? "" : `${r.error.title} ${r.error.hint}`);
 const boom = (title: string, detail?: string): DeployError => new DeployError({ title, hint: "Try again.", detail });
 
@@ -171,10 +174,10 @@ describe("one operation at a time", () => {
 describe("connect", () => {
   it("refuses another account once resources exist, and keeps the old credentials", async () => {
     const s = setup([record()]);
-    s.state.account = "Someone else";
+    s.state.account = { accountId: "id-other", accountLabel: "Someone else" };
     expect(problem(await s.manager.connect("one", cloud("other-fake-token"), false))).toMatch(/different account.*"Acme"/);
     expect(s.secrets.get("one")!.credentials).toEqual(cloud());
-    s.state.account = "Acme";
+    s.state.account = { accountId: "id-acme", accountLabel: "Acme" };
     expect(await s.manager.connect("one", cloud(), false)).toEqual({ ok: true, value: { kind: "connected", accountLabel: "Acme" } });
   });
 
@@ -224,15 +227,15 @@ describe("connect", () => {
 describe("changing a deployment that exists", () => {
   it("refuses what would strand the machine and allows the rest", async () => {
     const s = setup([record({ settings: input({ dnsZone: "example.com" }) })]);
-    const refused = await s.manager.saveSettings("one", input({ name: "other", region: "ams3", zone: "b", diskGb: 10 }));
+    const refused = await s.manager.saveSettings("one", input({ name: "other", region: "ams3", zone: "b", diskGb: 40 }));
     expect(Object.keys(refused.ok ? {} : refused.fields!).sort()).toEqual(["diskGb", "name", "region", "zone"]);
-    const allowed = input({ domain: "wiki.example.com", size: "s-4vcpu-8gb", diskGb: 40, image: { kind: "custom", image: "registry.example.com/x:1" } });
+    const allowed = input({ domain: "wiki.example.com", size: "s-4vcpu-8gb", image: { kind: "custom", image: "registry.example.com/x:1" } });
     expect(await s.manager.saveSettings("one", allowed)).toMatchObject({ ok: true, value: { settings: allowed } });
   });
 
   it("records the new settings only when their plan is applied", async () => {
     const s = setup([record()]);
-    await s.manager.saveSettings("one", input({ domain: "wiki.example.com", diskGb: 500, clientSecret: "new-fake-secret" }));
+    await s.manager.saveSettings("one", input({ domain: "wiki.example.com", clientSecret: "new-fake-secret" }));
     expect(s.saved.get("one")!.settings).toEqual(input());
     s.state.plan = [change("digitalocean_droplet", "replace")];
     await s.manager.plan("one");
@@ -269,7 +272,7 @@ describe("changing a deployment that exists", () => {
 
   it("completes an apply that was cut short after its last resource", async () => {
     const s = setup([record({ applied: false, ready: false, outputs: null })]);
-    expect(await s.view()).toMatchObject({ stage: "failed", hasResources: true, error: { hint: expect.stringContaining("remove") } });
+    expect(await s.view()).toMatchObject({ stage: "failed", hasResources: true, error: { hint: expect.stringContaining("in your account") } });
     s.state.plan = [];
     await s.manager.plan("one");
     await s.manager.idle("one");
@@ -502,9 +505,378 @@ describe("destroy", () => {
   });
 });
 
+describe("the account behind the sign-in details", () => {
+  const OTHER = { accountId: "id-other", accountLabel: "Someone else" };
+
+  it("is compared by its id, not by how it is named", async () => {
+    const s = setup([record()]);
+    s.state.account = { accountId: "id-acme", accountLabel: "Acme (new user)" };
+    expect((await s.manager.connect("one", cloud(), false)).ok).toBe(true);
+    expect(s.saved.get("one")).toMatchObject({ accountId: "id-acme", accountLabel: "Acme (new user)" });
+    s.state.account = { accountId: "id-other", accountLabel: "Acme (new user)" };
+    expect(problem(await s.manager.connect("one", cloud(), false))).toContain("different account");
+  });
+
+  it.each<[string, string, string, boolean]>([
+    ["the same label", "Acme", "Acme", true],
+    ["the same account number", "Account 123456789012 (user/a)", "Account 123456789012 (assumed-role/b/c)", true],
+    ["another account number", "Account 123456789013 (user/a)", "Account 123456789012 (user/a)", false],
+    ["another label", "Acme", "Someone else", false],
+  ])("adopts the id for a record from before there were ids: %s", async (_what, accountLabel, now, same) => {
+    const s = setup([record({ accountId: null, accountLabel })]);
+    s.state.account = { accountId: "123456789012", accountLabel: now };
+    expect((await s.manager.connect("one", cloud(), false)).ok).toBe(same);
+    expect(s.saved.get("one")!.accountId).toBe(same ? "123456789012" : null);
+    s.state.plan = [change("digitalocean_firewall", "update")];
+    expect((await s.manager.setSsh("one", true)).ok).toBe(same);
+    expect(s.log.includes("apply")).toBe(same);
+  });
+
+  it("is checked again before a plan, a firewall change and a delete", async () => {
+    const s = setup([record()]);
+    s.state.account = OTHER;
+    expect(problem(await s.manager.setSsh("one", false))).toMatch(/different account.*"Acme".*"Someone else"/);
+    expect(problem(await s.manager.destroy("one", DOMAIN))).toContain("different account");
+    expect(await s.view()).toMatchObject({ stage: "ready", removalFailed: false });
+    await s.manager.plan("one");
+    await s.manager.idle("one");
+    expect(await s.view()).toMatchObject({ stage: "failed", error: { title: "This is a different account." } });
+    expect(s.log).not.toContain("plan");
+    expect(s.log).not.toContain("destroy");
+    expect(s.saved.has("one")).toBe(true);
+  });
+
+  it("is checked again before an apply, also for a deployment that has nothing yet", async () => {
+    const s = setup();
+    const id = await draft(s);
+    await s.manager.plan(id);
+    await s.manager.idle(id);
+    const { account } = s.state;
+    s.state.account = OTHER;
+    expect(problem(await s.manager.apply(id))).toMatch(/different account.*connect again/);
+    expect(await s.view(id)).toMatchObject({ stage: "review", hasResources: false });
+    expect(s.log).not.toContain("apply");
+    s.state.account = account;
+    expect((await s.manager.apply(id)).ok).toBe(true);
+    await s.manager.idle(id);
+    expect((await s.view(id)).stage).toBe("ready");
+  });
+});
+
+describe("a server's identity", () => {
+  const known = { ...OWN, server: { host: "203.0.113.60", port: 22, user: "root" }, hostKey: "SHA256:shown" };
+
+  it("is not asked about again while it stays the same", async () => {
+    const s = setup([record(known)]);
+    expect(await s.manager.connect("one", server(), false)).toMatchObject({ ok: true, value: { kind: "connected" } });
+    expect(s.saved.get("one")!.hostKey).toBe("SHA256:shown");
+  });
+
+  it("is shown beside the earlier one when it changed, and replaced only once confirmed", async () => {
+    const s = setup([record({ ...known, hostKey: "SHA256:pinned" })]);
+    expect(await s.manager.connect("one", server(), false)).toEqual({
+      ok: true, value: { kind: "confirmHostKey", fingerprint: "SHA256:shown", previous: "SHA256:pinned" },
+    });
+    expect(s.saved.get("one")!.hostKey).toBe("SHA256:pinned");
+    await s.manager.connect("one", server({ acceptedFingerprint: "SHA256:shown" }), false);
+    expect(s.saved.get("one")!.hostKey).toBe("SHA256:shown");
+  });
+
+  it("says nothing about an earlier one at another port", async () => {
+    const s = setup([record({ ...known, hostKey: "SHA256:pinned" })]);
+    expect(await s.manager.connect("one", server({ port: 2222 }), false)).toEqual({ ok: true, value: { kind: "confirmHostKey", fingerprint: "SHA256:shown" } });
+  });
+});
+
+describe("one deployment per server", () => {
+  it("is checked again at plan and at apply, for drafts connected earlier", async () => {
+    const s = setup(["one", "two", "three"].map((id) => record({ ...OWN, ...NOTHING, id })));
+    s.state.plan = [change("terraform_data")];
+    await s.manager.plan("two");
+    await s.manager.idle("two");
+    await deploy(s, "one");
+    expect(problem(await s.manager.apply("two"))).toContain("already runs another deployment");
+    expect(problem(await s.manager.plan("three"))).toContain("already runs another deployment");
+    expect(s.log.filter((l) => l === "apply")).toHaveLength(1);
+  });
+});
+
+describe("the documents disk", () => {
+  it("has a fixed size once an apply finished", async () => {
+    const s = setup([record({ applied: false, ready: false })]);
+    expect((await s.view()).diskFixed).toBe(true);
+    for (const diskGb of [10, 40]) expect(await s.manager.saveSettings("one", input({ diskGb }))).toMatchObject({ ok: false, fields: { diskGb: expect.any(String) } });
+  });
+
+  it("can have another size after a first apply the provider refused", async () => {
+    const s = setup();
+    const id = await draft(s);
+    await s.manager.saveSettings(id, input({ diskGb: 1000 }));
+    const { apply } = s.deps.terraform;
+    s.deps.terraform.apply = async () => { throw boom("Over your limit."); };
+    await deploy(s, id);
+    expect(await s.view(id)).toMatchObject({ stage: "failed", hasResources: true, diskFixed: false, canDiscard: false });
+    expect((await s.manager.saveSettings(id, input({ diskGb: 20 }))).ok).toBe(true);
+    s.deps.terraform.apply = apply;
+    await deploy(s, id);
+    expect(s.saved.get(id)).toMatchObject({ settings: { diskGb: 20 }, everApplied: true, deployedDns: { domain: DOMAIN, dnsZone: "" } });
+    expect(await s.view(id)).toMatchObject({ stage: "ready", diskFixed: true });
+  });
+
+  it.each([true, false])("knows the deployed address of a record from before it was kept (applied: %s)", async (applied) => {
+    const s = setup([record({ applied, everApplied: applied, deployedDns: null, settings: input({ dnsZone: "example.com" }) })]);
+    await s.manager.saveSettings("one", input({ domain: "wiki.example.com", dnsZone: "example.com" }));
+    await s.manager.plan("one");
+    await s.manager.idle("one");
+    expect(s.state.prepared.at(-1)).toMatchObject({
+      settings: { domain: "wiki.example.com" }, deployedDns: applied ? { domain: DOMAIN, dnsZone: "example.com" } : null,
+    });
+  });
+
+  it("keeps the last deployed address while a later apply fails", async () => {
+    const s = setup([record()]);
+    await s.manager.saveSettings("one", input({ domain: "wiki.example.com" }));
+    s.deps.terraform.apply = async () => { throw boom("Refused."); };
+    await deploy(s, "one");
+    expect(s.saved.get("one")).toMatchObject({ applied: false, everApplied: true, deployedDns: { domain: DOMAIN }, settings: { domain: "wiki.example.com" } });
+  });
+});
+
+describe("a delete that stopped part-way", () => {
+  it("is on record before it starts, and only another delete may follow", async () => {
+    const s = setup([record()]);
+    let before: DeploymentRecord | undefined;
+    s.deps.terraform.destroy = async () => {
+      before = structuredClone(s.saved.get("one"));
+      throw boom("Not everything could be removed.");
+    };
+    await s.manager.destroy("one", DOMAIN);
+    await s.manager.idle("one");
+    expect(before).toMatchObject({ removing: true, applied: false, hasResources: true });
+
+    const again = setup([s.saved.get("one")!]);
+    for (const t of [s, again]) {
+      expect(await t.view()).toMatchObject({ stage: "failed", removalFailed: true, canDiscard: false });
+      for (const call of [
+        () => t.manager.plan("one"), () => t.manager.upgrade("one"), () => t.manager.setSsh("one", true), () => t.manager.resume("one"),
+        () => t.manager.renewSetupLink("one"), () => t.manager.saveSettings("one", input()),
+      ]) expect(problem(await call())).toContain("being deleted");
+      expect((await t.manager.apply("one")).ok).toBe(false);
+      expect((await t.manager.discardPlan("one")).ok).toBe(false);
+      expect((await t.manager.forget("one", true)).ok).toBe(false);
+      expect((await t.manager.connect("one", cloud(), false)).ok).toBe(true);
+      expect(await t.view()).toMatchObject({ stage: "failed", removalFailed: true });
+      expect(t.log).not.toContain("plan");
+    }
+    expect((await again.manager.destroy("one", DOMAIN)).ok).toBe(true);
+    await again.manager.idle("one");
+    expect(again.removed).toEqual(["one"]);
+  });
+
+  it("does not count when it failed before anything was touched", async () => {
+    const s = setup([record()]);
+    s.deps.terraform.ensure = async () => { throw boom("Could not be downloaded."); };
+    await s.manager.destroy("one", DOMAIN);
+    await s.manager.idle("one");
+    expect(s.saved.get("one")).toMatchObject({ removing: false, applied: true });
+    expect(await s.view()).toMatchObject({ stage: "ready", removalFailed: false, error: null, problem: { title: "Could not be downloaded." } });
+  });
+
+  it("can be given up for the user's own server only, and only after it failed", async () => {
+    const s = setup([record(OWN)]);
+    expect(problem(await s.manager.forget("one", true))).toContain("still has a server");
+    s.deps.onboarding.stopServer = async () => { throw boom("The server cannot be reached."); };
+    await s.manager.destroy("one", DOMAIN);
+    await s.manager.idle("one");
+    expect(await s.view()).toMatchObject({ stage: "failed", removalFailed: true });
+    expect(problem(await s.manager.forget("one"))).toContain("still has a server");
+    expect(await s.manager.forget("one", true)).toEqual({ ok: true, value: null });
+    expect(s.removed).toEqual(["one"]);
+  });
+});
+
+describe("leaving changes", () => {
+  const edited = input({ domain: "wiki.example.com" });
+  const fails = async () => { throw boom("Refused."); };
+  type Case = [string, Partial<DeploymentRecord>, (s: ReturnType<typeof setup>) => Promise<unknown>, boolean, string];
+
+  it.each<Case>([
+    ["a ready deployment", {}, async () => undefined, false, "ready"],
+    ["the same settings saved again", {}, (s) => s.manager.saveSettings("one", input({ clientSecret: "" })), false, "ready"],
+    ["edits to a ready deployment", {}, (s) => s.manager.saveSettings("one", edited), true, "ready"],
+    ["a new client secret", {}, (s) => s.manager.saveSettings("one", input({ clientSecret: "new-fake-secret" })), true, "ready"],
+    ["a review", {}, (s) => s.manager.plan("one"), true, "ready"],
+    ["a failed plan", {}, (s) => (s.deps.terraform.plan = fails, s.manager.plan("one")), true, "ready"],
+    ["a failed plan while finishing", { ready: false }, (s) => (s.deps.terraform.plan = fails, s.manager.plan("one")), true, "ready"],
+    ["a failed plan after a failed apply", { applied: false }, (s) => (s.deps.terraform.plan = fails, s.manager.plan("one")), false, "failed"],
+    ["a draft", NOTHING, (s) => s.manager.saveSettings("one", edited), false, "draft"],
+    ["a draft's failed plan", NOTHING, (s) => (s.deps.terraform.plan = fails, s.manager.plan("one")), true, "draft"],
+  ])("%s", async (_what, over, act, can, after) => {
+    const s = setup([record(over)]);
+    await s.manager.idle("one");
+    await act(s);
+    await s.manager.idle("one");
+    expect((await s.view()).canDiscard).toBe(can);
+    expect((await s.manager.discardPlan("one")).ok).toBe(can);
+    await s.manager.idle("one");
+    expect(await s.view()).toMatchObject({ stage: after, canDiscard: false });
+    expect(s.log).not.toContain("set client secret");
+  });
+
+  it("while finishing keeps the one follow that runs", async () => {
+    const s = setup([record({ ready: false })]);
+    let follows = 0;
+    s.deps.finisher.follow = ({ signal }) => {
+      follows += 1;
+      return new Promise((_done, reject) => signal.addEventListener("abort", () => reject(new Error("aborted"))));
+    };
+    await vi.waitFor(() => expect(follows).toBe(1));
+    expect((await s.manager.discardPlan("one")).ok).toBe(false);
+    await s.manager.saveSettings("one", edited);
+    expect(await s.view()).toMatchObject({ stage: "finishing", canDiscard: true });
+    expect((await s.manager.discardPlan("one")).ok).toBe(true);
+    expect(await s.view()).toMatchObject({ stage: "finishing", canDiscard: false, settings: { domain: DOMAIN } });
+    expect(follows).toBe(1);
+    await s.manager.shutdown();
+  });
+
+  it("after finishing failed: refused without edits, accepted with them", async () => {
+    const s = setup([record({ ready: false })]);
+    s.deps.finisher.follow = async () => { throw boom("No certificate."); };
+    await s.manager.idle("one");
+    expect(await s.view()).toMatchObject({ stage: "failed", canDiscard: false });
+    expect((await s.manager.discardPlan("one")).ok).toBe(false);
+    await s.manager.saveSettings("one", edited);
+    expect((await s.view()).canDiscard).toBe(true);
+    expect((await s.manager.discardPlan("one")).ok).toBe(true);
+    await s.manager.idle("one");
+  });
+
+  it("asks again for a lost client secret whose new value was dropped", async () => {
+    const oidc = { signIn: { kind: "oidc" as const, issuer: "https://id.example.com", clientId: "x", name: "" } };
+    const s = setup([record({ settings: input(oidc) })]);
+    await s.manager.plan("one");
+    await s.manager.saveSettings("one", input({ ...oidc, clientSecret: "new-fake-secret" }));
+    expect((await s.manager.discardPlan("one")).ok).toBe(true);
+    // An edit about something else says nothing about the secret.
+    await s.manager.saveSettings("one", input({ ...oidc, size: "s-4vcpu-8gb" }));
+    expect(await s.manager.plan("one")).toMatchObject({ ok: false, fields: { clientSecret: expect.any(String) } });
+    expect(s.log).not.toContain("plan");
+  });
+
+  it("lets the user edit after the last checks before a plan failed", async () => {
+    const s = setup([record(), record({ ...NOTHING, id: "two" })]);
+    s.deps.targets.digitalocean.prepare = async () => { throw boom("The chosen DNS zone no longer exists."); };
+    for (const id of ["one", "two"]) {
+      await s.manager.plan(id);
+      await s.manager.idle(id);
+      expect((await s.view(id)).stage).toBe("failed");
+      expect((await s.manager.saveSettings(id, input({ dnsZone: "" }))).ok).toBe(true);
+      expect(await s.view(id)).toMatchObject({ stage: id === "one" ? "ready" : "draft", error: null });
+    }
+  });
+});
+
+describe("a request that failed", () => {
+  it("stays in the view until the next operation", async () => {
+    const s = setup([record()]);
+    expect((await s.manager.setSsh("one", false)).ok).toBe(false);
+    const title = "This would change more than the firewall, so nothing was changed.";
+    expect(await s.view()).toMatchObject({ stage: "ready", error: null, problem: { title } });
+    expect(s.views.at(-1)!.problem).toMatchObject({ title });
+
+    s.state.plan = [change("digitalocean_firewall", "update")];
+    expect((await s.manager.setSsh("one", false)).ok).toBe(true);
+    expect((await s.view()).problem).toBeNull();
+    await s.manager.renewSetupLink("one");
+    expect((await s.view()).problem).toMatchObject({ title: expect.stringContaining("cannot reach") });
+    await s.manager.openSite("one");
+    expect(s.views.at(-1)!.problem).toBeNull();
+    await s.manager.openSetupLink("one");
+    expect((await s.view()).problem).toMatchObject({ title: "There is no setup link yet." });
+  });
+});
+
+describe("an install that failed", () => {
+  it("is run again on the next try, also after a restart, until it succeeded", async () => {
+    const s = setup([record({ ready: false })]);
+    const reruns: boolean[] = [];
+    let state: "failed" | "done" = "failed";
+    s.deps.finisher.follow = async ({ rerunInstall, onUpdate }) => {
+      reruns.push(rerunInstall);
+      onUpdate(update({ installState: "active", siteState: "pending" }));
+      onUpdate(update({ installState: state, siteState: "pending" }));
+      throw boom(state === "failed" ? "The installation failed." : "No certificate.");
+    };
+    await s.manager.idle("one");
+    expect(s.saved.get("one")!.installFailed).toBe(true);
+    state = "done";
+    await s.manager.resume("one");
+    await s.manager.idle("one");
+    expect(s.saved.get("one")!.installFailed).toBe(false);
+    await s.manager.resume("one");
+    await s.manager.idle("one");
+    expect(reruns).toEqual([false, true, false]);
+
+    const again = setup([record({ ready: false, installFailed: true })]);
+    const follow = vi.fn(again.deps.finisher.follow);
+    again.deps.finisher.follow = follow;
+    await again.manager.idle("one");
+    expect(follow.mock.calls[0]![0].rerunInstall).toBe(true);
+    expect(again.saved.get("one")).toMatchObject({ ready: true, installFailed: false });
+  });
+
+  it("is forgotten with the machine it was on", async () => {
+    const s = setup([record({ ready: false, applied: false, installFailed: true })]);
+    s.state.plan = [change("digitalocean_droplet", "replace")];
+    const follow = vi.fn(s.deps.finisher.follow);
+    s.deps.finisher.follow = follow;
+    await deploy(s, "one");
+    expect(follow.mock.calls[0]![0].rerunInstall).toBe(false);
+  });
+});
+
+describe("the public address of the user's own server", () => {
+  it.each<[string, string, string | null | Error, string[], string]>([
+    ["what the server says", "192.168.1.10", "203.0.113.80", [], "203.0.113.80"],
+    ["the address given", "203.0.113.60", null, [], "203.0.113.60"],
+    ["the name looked up", "a.example.com", new Error("no answer"), ["203.0.113.61"], "203.0.113.61"],
+    ["the name itself, rather than losing a finished install", "box.local", null, [], "box.local"],
+  ])("is %s", async (_what, host, says, found, publicIp) => {
+    const s = setup([record({ ...OWN, ...NOTHING, server: { host, port: 22, user: "root" } })], { resolve4: async () => found });
+    s.deps.finisher.serverIpv4 = async () => {
+      if (says instanceof Error) throw says;
+      return says;
+    };
+    s.state.plan = [change("terraform_data")];
+    await deploy(s, "one");
+    expect(s.saved.get("one")).toMatchObject({ applied: true, ready: true, outputs: { publicIp } });
+  });
+
+  it("does not speak of a cloud account when a change was cut short", async () => {
+    const s = setup([record({ ...OWN, applied: false, ready: false })]);
+    expect((await s.view()).error!.hint).toMatch(/on your server/);
+    expect((await s.view()).error!.hint).not.toMatch(/account/);
+  });
+});
+
+it("never says SSH to the user", async () => {
+  const s = setup([record({ ready: false, sshCidr: "" }), record({ id: "two" })]);
+  s.deps.finisher.follow = async () => { throw boom("Could not sign in."); };
+  await s.manager.idle("one");
+  s.state.plan = [change("digitalocean_firewall", "update")];
+  const said = [
+    await s.manager.setSsh("one", false), await s.manager.renewSetupLink("one"), await s.manager.setSsh("two", false),
+    await s.manager.plan("two"), await s.manager.setSsh("two", true),
+  ];
+  await s.manager.idle("two");
+  said.push(await s.manager.setSsh("two", true));
+  expect(JSON.stringify([said, s.views])).not.toMatch(/\bSSH\b/);
+});
+
 it("describes an install on the user's own server and resolves its address", async () => {
   const s = setup([record({
-    target: "server", server: { host: "a.example.com", port: 22, user: "root" }, hasResources: false, applied: false, ready: false, outputs: null, sshCidr: "",
+    target: "server", server: { host: "a.example.com", port: 22, user: "root" }, ...NOTHING,
   })]);
   s.state.plan = [change("terraform_data")];
   await s.manager.plan("one");

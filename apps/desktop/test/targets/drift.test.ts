@@ -73,12 +73,46 @@ describe.each(TARGET_IDS)("%s", (target) => {
   });
 });
 
+it("gcp: refuses SSH from everywhere but the allowed address, whatever the network's own rules say", () => {
+  const block = (file: string, head: string): string => {
+    const text = terraform("gcp", file);
+    const start = text.indexOf(`${head} {\n`);
+    expect(start).toBeGreaterThanOrEqual(0);
+    return text.slice(start, text.indexOf("\n}", start));
+  };
+  for (const cidr of ["", "203.0.113.7/32"]) expect(varsOf("gcp", {}, cidr).close_other_ssh).toBe(true);
+  // Off by default: someone who runs the configuration by hand may rely on the network's rules.
+  expect(block("variables.tf", 'variable "close_other_ssh"')).toMatch(/^\s*default\s*=\s*false$/m);
+
+  const deny = block("main.tf", 'resource "google_compute_firewall" "deny_ssh"');
+  expect(deny).toMatch(/count = var\.close_other_ssh \? 1 : 0/);
+  expect(deny).toMatch(/deny \{\s*protocol = "tcp"\s*ports\s*= \["22"\]/);
+  expect(deny).toContain('source_ranges = ["0.0.0.0/0"]');
+  expect(deny).toContain("target_tags   = [var.name]");
+  const denied = Number(/priority\s*= (\d+)/.exec(deny)![1]);
+  const allow = /priority\s*= var\.close_other_ssh \? (\d+) : (\d+)/.exec(block("main.tf", 'resource "google_compute_firewall" "ssh"'))!;
+  // The lower number wins; 65534 is default-allow-ssh, and 1000 is what a rule without a priority gets.
+  expect(Number(allow[1])).toBeLessThan(denied);
+  expect(denied).toBeLessThan(65534);
+  expect(allow[2]).toBe("1000");
+});
+
+it("a new size can be applied to a running server", () => {
+  expect(terraform("gcp", "main.tf")).toMatch(/^\s*allow_stopping_for_update = true$/m);
+  expect(terraform("digitalocean", "main.tf")).toMatch(/^\s*resize_disk = false$/m);
+});
+
+it("says nothing about SSH in the names of things", () => {
+  for (const target of TARGET_IDS) expect(Object.values(targets[target].resourceLabels).join()).not.toMatch(/ssh/i);
+});
+
 it("server: takes the connection from the record and asks no provider anything", async () => {
   const { server } = targets;
   const ctx = context("server", { target: "server" });
   expect(await server.prepare(ctx)).toEqual({});
   expect(server.vars(ctx, {})).toMatchObject({ host: "203.0.113.9", ssh_port: 2222, ssh_user: "admin", ssh_private_key_path: "/tmp/deployment/id_ed25519" });
   expect(server.env({ target: "server" })).toEqual({});
+  expect(await server.verify({ target: "server" })).toEqual({ accountId: "server", accountLabel: "Your own server" });
   expect(await server.options({ target: "server" }, undefined)).toMatchObject({ regions: [], zones: [], sizes: [], dnsZones: [] });
   await expect(server.verify({ target: "digitalocean", token: "t" })).rejects.toThrow();
 });

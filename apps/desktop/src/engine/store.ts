@@ -95,10 +95,18 @@ export function createStore(opts: { root: string; templatesDir: string; locksDir
   function read(id: string): DeploymentRecord | null {
     const path = join(folder(id), "record.json");
     if (!existsSync(path)) return null;
-    const record = JSON.parse(readFileSync(path, "utf8")) as DeploymentRecord;
-    if (record?.version !== 1 || record.id !== id) throw new Error("Unreadable deployment record");
+    const saved = JSON.parse(readFileSync(path, "utf8")) as DeploymentRecord;
+    if (saved?.version !== 1 || saved.id !== id) throw new Error("Unreadable deployment record");
     recoverTemplates(id);
-    return record;
+    // Records from before these fields existed.
+    return {
+      ...saved,
+      accountId: saved.accountId ?? null,
+      everApplied: saved.everApplied ?? saved.applied,
+      deployedDns: saved.deployedDns ?? null,
+      removing: saved.removing ?? false,
+      installFailed: saved.installFailed ?? false,
+    };
   }
 
   const sealedPath = (id: string): string => join(folder(id), "secrets.bin");

@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import type { Choice } from "../shared/contract";
 import { DeployError, type TargetAdapter } from "../shared/internal";
 import {
-  ADDRESS_RECORDS, MIN_MEMORY_MB, cloudVars, credentialsFor, fail, isFresh, nameTaken, noSuitableRegion, recordTaken, requestJson,
-  sshAt, type Reply,
+  ADDRESS_RECORDS, MIN_MEMORY_MB, cloudVars, credentialsFor, fail, isFresh, mustCheckRecord, nameTaken, noSuitableRegion, recordTaken,
+  requestJson, sshAt, unnamedAccount, type Reply,
 } from "./common";
 import { validateCloud, zoneNameError } from "./validate";
 
@@ -16,7 +16,14 @@ const DEFAULT_SIZE = "s-2vcpu-4gb";
 interface Region { slug: string; name: string; available: boolean; features: string[] }
 interface Size {
   slug: string; description?: string; memory: number; vcpus: number; price_monthly: number; regions: string[]; available: boolean;
+  /** Of the system disk, in GB. */
+  disk: number;
 }
+interface Droplet { name: string; region: { slug: string }; size_slug: string; disk: number }
+
+const usable = (s: Size): boolean =>
+  s.available && /^(s|g)-/.test(s.slug) && s.memory >= MIN_MEMORY_MB && s.memory <= MAX_MEMORY_MB;
+const byPrice = (a: Size, b: Size): number => a.price_monthly - b.price_monthly || a.slug.localeCompare(b.slug);
 
 /** The MD5 fingerprint DigitalOcean names a key by. The same value every time, so the Droplet is never replaced over it. */
 export function keyFingerprint(publicKey: string): string {
@@ -82,7 +89,10 @@ export function digitalOceanTarget(fetchFn: typeof fetch): TargetAdapter {
         throw fail("This DigitalOcean account is locked.", "Sign in to DigitalOcean to see what it needs, then connect again.");
       }
       const email: string = account?.email ?? "DigitalOcean account";
-      return { accountLabel: account?.team?.name ? `${email} (${account.team.name})` : email };
+      // Resources belong to the team; its members share them.
+      const accountId = account?.team?.uuid ? `team:${account.team.uuid}` : account?.uuid ? `account:${account.uuid}` : null;
+      if (!accountId) throw unnamedAccount(VENDOR);
+      return { accountId, accountLabel: account.team?.name ? `${email} (${account.team.name})` : email };
     },
 
     async options(credentials, region) {
@@ -96,9 +106,7 @@ export function digitalOceanTarget(fetchFn: typeof fetch): TargetAdapter {
           return [];
         }),
       ]);
-      const sizes = allSizes
-        .filter((s) => s.available && /^(s|g)-/.test(s.slug) && s.memory >= MIN_MEMORY_MB && s.memory <= MAX_MEMORY_MB)
-        .sort((a, b) => a.price_monthly - b.price_monthly || a.slug.localeCompare(b.slug));
+      const sizes = allSizes.filter(usable).sort(byPrice);
       // The documents live on a volume, which not every region has.
       const regions = allRegions
         .filter((r) => r.available && r.features.includes("storage") && sizes.some((s) => s.regions.includes(r.slug)))
@@ -132,9 +140,9 @@ export function digitalOceanTarget(fetchFn: typeof fetch): TargetAdapter {
 
     async prepare({ credentials, record, keyPair }) {
       const { all, call, ok, error } = api(credentials);
-      const { name, region, dnsZone, domain } = record.settings;
+      const { name, region, size, dnsZone, domain } = record.settings;
+      const q = encodeURIComponent;
       if (isFresh(record)) {
-        const q = encodeURIComponent;
         const named = (items: { name: string }[], wanted: string) => items.some((i) => i.name === wanted);
         const [droplets, volumes, firewalls] = await Promise.all([
           all<{ name: string }>(`/droplets?name=${q(name)}`, "droplets"),
@@ -144,10 +152,29 @@ export function digitalOceanTarget(fetchFn: typeof fetch): TargetAdapter {
         if (named(droplets, name)) throw nameTaken(VENDOR, "server", name);
         if (named(volumes, `${name}-data`)) throw nameTaken(VENDOR, "disk", `${name}-data`);
         if (named(firewalls, name)) throw nameTaken(VENDOR, "firewall", name);
-        if (dnsZone) {
-          // DigitalOcean would accept a second record, and people would reach either server.
-          const records = await all<{ type: string }>(`/domains/${q(dnsZone)}/records?name=${q(domain)}`, "domain_records");
-          if (records.some((r) => ADDRESS_RECORDS.includes(r.type))) throw recordTaken(domain);
+      }
+      if (mustCheckRecord(record)) {
+        // DigitalOcean would accept a second record, and people would reach either server.
+        const records = await all<{ type: string }>(`/domains/${q(dnsZone)}/records?name=${q(domain)}`, "domain_records");
+        if (records.some((r) => ADDRESS_RECORDS.includes(r.type))) throw recordTaken(domain);
+      }
+      if (record.hasResources) {
+        // DigitalOcean refuses a size with a smaller disk only after the server has been turned off.
+        const droplets = await all<Droplet>(`/droplets?name=${q(name)}`, "droplets");
+        const current = droplets.find((d) => d.name === name && d.region?.slug === region);
+        if (current && current.size_slug !== size) {
+          const sizes = await all<Size>("/sizes", "sizes");
+          const wanted = sizes.find((s) => s.slug === size);
+          if (wanted && wanted.disk < current.disk) {
+            const fitting = sizes
+              .filter((s) => usable(s) && s.regions.includes(region) && s.disk >= current.disk)
+              .sort(byPrice).slice(0, 5).map((s) => s.slug);
+            throw fail(
+              `The server cannot be changed to the size ${size}.`,
+              `Its system disk has ${current.disk} GB, this size has only ${wanted.disk} GB, and DigitalOcean cannot make a disk smaller. ` +
+                (fitting.length > 0 ? `Choose a size that fits, such as ${fitting.join(", ")}.` : "Keep the size the server has."),
+            );
+          }
         }
       }
 

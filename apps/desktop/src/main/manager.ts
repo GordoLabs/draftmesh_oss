@@ -9,7 +9,8 @@
 //   starts. The one thing a discarded upgrade cannot take back is the refreshed templates; if those
 //   would change the server, setSsh() sees more than a firewall change in its plan and refuses.
 // - What is saved is never more optimistic than the cloud: hasResources before an apply, SSH "open"
-//   before opening and until after closing, not applied while anything is being changed.
+//   before opening and until after closing, not applied while anything is being changed, "removing"
+//   from just before a delete until all of it is gone.
 import { randomUUID } from "node:crypto";
 import { isIPv4 } from "node:net";
 import type {
@@ -26,7 +27,7 @@ import { LINKS } from "./links";
 import type { Picker } from "./picker";
 import { createResourceSteps, type ResourceSteps } from "./progress";
 import { createRedactor } from "./redact";
-import { canUpgrade, isFirewallOnly, isMachine, labeller, toReview, toView, type Runtime } from "./view";
+import { canDiscard, canUpgrade, isFirewallOnly, isMachine, labeller, toReview, toView, type Runtime } from "./view";
 
 export interface ManagerDeps {
   store: DeploymentStore;
@@ -66,7 +67,7 @@ interface Entry extends Runtime {
   abort: AbortController | null;
   follow: { abort: AbortController; done: Promise<void> } | null;
   saving: Promise<void>;
-  /** The user has said, in this session, what the client secret is (or that there is none). */
+  /** The user has said, in this session, what the recorded client secret is (or that there is none). */
   secretKnown: boolean;
   secretAsked: boolean;
 }
@@ -80,10 +81,26 @@ class InvalidSettings extends DeployError {
 const refuse = (title: string, hint: string): DeployError => new DeployError({ title, hint });
 
 const ALLOW = "Allow this computer";
-const INTERRUPTED: UserError = {
+const interrupted = ({ target }: DeploymentRecord): UserError => ({
   title: "The last change did not finish.",
-  hint: "Some of it may already exist in your account. Review and deploy again to complete it, or remove the deployment.",
-};
+  hint: `Some of it may already ${target === "server" ? "be on your server" : "exist in your account"}. Review and deploy again to complete it, or delete the deployment.`,
+});
+const removalInterrupted = ({ target }: DeploymentRecord): UserError => ({
+  title: "The deployment was not completely deleted.",
+  hint: target === "server"
+    ? "Delete it again to finish. If the server no longer exists, remove the deployment from the list instead."
+    : "What is left may still cost money. Delete it again to remove the rest.",
+});
+
+type Account = { accountId: string; accountLabel: string };
+
+/** Accounts are compared by id. A record from before ids were kept has only the label to go by. */
+function isRecordedAccount({ accountId, accountLabel }: DeploymentRecord, account: Account): boolean {
+  if (accountId !== null) return accountId === account.accountId;
+  return accountLabel === account.accountLabel || /^Account (\d+)\b/.exec(accountLabel ?? "")?.[1] === account.accountId;
+}
+
+const sameHost = (a: DeploymentRecord["server"], b: { host: string }): boolean => a?.host.toLowerCase() === b.host.toLowerCase();
 
 export function createManager(deps: ManagerDeps): Manager {
   const { store, terraform, finisher } = deps;
@@ -130,22 +147,22 @@ export function createManager(deps: ManagerDeps): Manager {
   function entryFor(record: DeploymentRecord): Entry {
     return {
       record, pending: null, planned: null, stage: "draft", progress: [], review: null, finishing: null, error: null,
-      credentials: "missing", hasClientSecret: false, options: null, setupUrl: null, busy: false, job: null, abort: null,
+      problem: null, credentials: "missing", hasClientSecret: false, options: null, setupUrl: null, busy: false, job: null, abort: null,
       follow: null, saving: Promise.resolve(), secretKnown: false, secretAsked: false,
     };
   }
 
   /** Puts the stage at what the record says. */
   function settle(rt: Entry): void {
-    const { hasResources, applied, ready } = rt.record;
+    const { hasResources, applied, ready, removing } = rt.record;
     rt.planned = null;
     rt.review = null;
     rt.progress = [];
     rt.error = null;
     if (!hasResources) rt.stage = "draft";
-    else if (!applied) {
+    else if (removing || !applied) {
       rt.stage = "failed";
-      rt.error = INTERRUPTED;
+      rt.error = (removing ? removalInterrupted : interrupted)(rt.record);
     } else if (ready) {
       rt.stage = "ready";
       if (rt.setupUrl) rt.finishing ??= finishingFor(rt, "done");
@@ -154,7 +171,40 @@ export function createManager(deps: ManagerDeps): Manager {
   }
 
   /** The record itself has nothing wrong with it, so a "failed" stage only reports the last attempt. */
-  const isSound = ({ record }: Entry): boolean => !record.hasResources || (record.applied && record.ready);
+  const isSound = ({ record }: Entry): boolean => !record.hasResources || (record.applied && record.ready && !record.removing);
+
+  function notRemoving({ record }: Entry): void {
+    if (record.removing) throw refuse("This deployment is being deleted.", removalInterrupted(record).hint);
+  }
+
+  /** A second installation on one server would replace the first one, over the same documents. */
+  function notTaken(rt: Entry, server: DeploymentRecord["server"]): void {
+    if (!server) return;
+    for (const { record, stage } of entries.values()) {
+      if (record.id !== rt.record.id && (record.hasResources || stage === "applying") && sameHost(record.server, server)) {
+        throw refuse(`${server.host} already runs another deployment from your list.`, "Open that deployment to change it, or use another server.");
+      }
+    }
+  }
+
+  /**
+   * Asks the provider whose account this is, just before Terraform uses it: the name of an AWS
+   * profile stays the same when it is pointed at another account.
+   */
+  async function verifyAccount(rt: Entry): Promise<void> {
+    if (!isCloud(rt)) return;
+    const { hasResources, accountId, accountLabel } = rt.record;
+    const account = await adapterOf(rt).verify(await needCredentials(rt));
+    if (!isRecordedAccount(rt.record, account) && (hasResources || accountId !== null)) {
+      throw refuse(
+        "This is a different account.",
+        hasResources
+          ? `The deployment lives in "${accountLabel}", but your sign-in details are now for "${account.accountLabel}". Connect with the original account.`
+          : `You connected "${accountLabel}", but your sign-in details are now for "${account.accountLabel}". Go to the connect step and connect again.`,
+      );
+    }
+    if (accountId === null) await save(rt, account);
+  }
 
   // --- Errors ----------------------------------------------------------------
 
@@ -184,14 +234,14 @@ export function createManager(deps: ManagerDeps): Manager {
     return { title: redact(title), hint: redact(hint), ...(detail ? { detail: redact(detail) } : {}) };
   }
 
-  /** Explains a failure over SSH that the firewall causes: SSH closed, or open to an address we no longer have. */
+  /** Explains a failure over SSH that the firewall causes: it is closed, or open to an address we no longer have. */
   async function withAddressHint(rt: Entry, error: unknown): Promise<unknown> {
     if (!isCloud(rt) || !(error instanceof DeployError)) return error;
     const { sshCidr } = rt.record;
     const reason = sshCidr === ""
-      ? "SSH to the server is closed."
+      ? "Remote access to the server is turned off."
       : await finisher.publicIpv4().then(
-        (ip) => (`${ip}/32` === sshCidr ? null : "Your internet address has changed since SSH was opened."),
+        (ip) => (`${ip}/32` === sshCidr ? null : "Your internet address has changed since remote access was allowed."),
         () => null,
       );
     return reason ? new DeployError({ ...error.user, hint: `${error.user.hint} ${reason} Choose "${ALLOW}", then try again.` }) : error;
@@ -205,7 +255,23 @@ export function createManager(deps: ManagerDeps): Manager {
     if (closing) throw refuse("The app is closing.", "Open it again to continue.");
     if (rt.busy) throw refuse("This deployment is busy.", "Wait until the current step has finished, then try again.");
     rt.busy = true;
+    clearProblem(rt);
     return rt;
+  }
+
+  function clearProblem(rt: Entry): void {
+    if (!rt.problem) return;
+    rt.problem = null;
+    emit(rt);
+  }
+
+  /** Keeps a failure in the view too: the user may have left the screen that asked. */
+  function keepProblem<T>(rt: Entry | null, result: Result<T>): Result<T> {
+    if (rt && !result.ok) {
+      rt.problem = result.error;
+      emit(rt);
+    }
+    return result;
   }
 
   const failed = async (rt: Entry | null, error: unknown, submitted?: string[]): Promise<Result<never>> => ({
@@ -214,8 +280,11 @@ export function createManager(deps: ManagerDeps): Manager {
     ...(error instanceof InvalidSettings ? { fields: error.fields } : {}),
   });
 
-  /** An operation the caller waits for. `submitted` collects secrets the store does not have yet. */
-  async function run<T>(id: string, body: (rt: Entry, submitted: string[]) => Promise<T>): Promise<Result<T>> {
+  /**
+   * An operation the caller waits for. `submitted` collects secrets the store does not have yet;
+   * `keep` shows a failure in the view as well.
+   */
+  async function run<T>(id: string, body: (rt: Entry, submitted: string[]) => Promise<T>, keep = false): Promise<Result<T>> {
     let rt: Entry | null = null;
     const submitted: string[] = [];
     try {
@@ -225,7 +294,8 @@ export function createManager(deps: ManagerDeps): Manager {
       rt.job = work.then(() => undefined, () => undefined);
       return { ok: true, value: await work };
     } catch (error) {
-      return await failed(rt, error, submitted);
+      const result = await failed(rt, error, submitted);
+      return keep ? keepProblem(rt, result) : result;
     } finally {
       if (rt) {
         rt.busy = false;
@@ -315,6 +385,11 @@ export function createManager(deps: ManagerDeps): Manager {
     const follow = { abort, done: Promise.resolve() };
     rt.follow = follow;
     const current = (): boolean => rt.follow === follow;
+    const noteInstall = (installFailed: boolean): void => {
+      if (rt.record.installFailed === installFailed) return;
+      rt.record = { ...rt.record, installFailed };
+      save(rt, { installFailed }).catch(() => undefined);
+    };
     follow.done = (async () => {
       try {
         const redact = createRedactor([(await store.keyPair(rt.record.id)).privateKey]);
@@ -323,9 +398,11 @@ export function createManager(deps: ManagerDeps): Manager {
           publicIp: rt.record.outputs?.publicIp ?? "",
           ssh: await sshTarget(rt),
           bootLogCommand: adapterOf(rt).bootLogCommand,
+          rerunInstall: rt.record.installFailed,
           signal: abort.signal,
           onUpdate(u) {
             if (!current()) return;
+            if (u.installState === "failed" || u.installState === "done") noteInstall(u.installState === "failed");
             rt.finishing = {
               publicIp: u.publicIp,
               dns: { automatic: rt.record.settings.dnsZone !== "", state: u.dnsState, found: u.dnsFound },
@@ -337,11 +414,12 @@ export function createManager(deps: ManagerDeps): Manager {
           },
         });
         if (!current()) return;
-        await save(rt, { ready: true });
+        await save(rt, { ready: true, installFailed: false });
         if (!current()) return;
         rt.stage = "ready";
       } catch (error) {
         const user = await toUserError(rt, await withAddressHint(rt, error));
+        await rt.saving;
         if (!current()) return;
         rt.stage = "failed";
         rt.error = user;
@@ -361,10 +439,11 @@ export function createManager(deps: ManagerDeps): Manager {
 
   // --- Terraform -------------------------------------------------------------
 
-  /** What a plan or destroy runs with. `prepare`: also make the provider ready for a plan. */
+  /** What a plan or destroy runs with, for the recorded account only. `prepare`: also make the provider ready for a plan. */
   async function buildRun(rt: Entry, record: DeploymentRecord, clientSecret: string | undefined, prepare: boolean, signal?: AbortSignal): Promise<TerraformRun> {
     const adapter = adapterOf(rt);
     const credentials = await needCredentials(rt);
+    await verifyAccount(rt);
     const keyPair = await store.keyPair(record.id);
     const ctx = { credentials, record, keyPair };
     const vars = adapter.vars(ctx, prepare ? await adapter.prepare(ctx) : {});
@@ -427,9 +506,10 @@ export function createManager(deps: ManagerDeps): Manager {
       if (!isIPv4(outputs.public_ip ?? "")) throw refuse("The new server's address could not be read.", "Review and deploy again; what exists already is kept.");
       return { publicIp: outputs.public_ip!, url };
     }
+    // The install is done by now, so not finding the address must not undo it: the name given is the last resort.
     const host = rt.record.server?.host ?? "";
-    const publicIp = isIPv4(host) ? host : (await deps.resolve4(host).catch(() => []))[0];
-    if (!publicIp) throw refuse(`The address of ${host} could not be looked up.`, "Check this computer's internet connection, then review and deploy again.");
+    const publicIp = await finisher.serverIpv4(await sshTarget(rt)).catch(() => null)
+      ?? (isIPv4(host) ? host : (await deps.resolve4(host).catch(() => []))[0] ?? host);
     return { publicIp, url };
   }
 
@@ -437,7 +517,7 @@ export function createManager(deps: ManagerDeps): Manager {
 
   /** Refuses to plan a sign-in whose secret this computer no longer has: it would lock everyone out. */
   async function needClientSecret(rt: Entry, settings: DeploymentSettings): Promise<void> {
-    if (settings.signIn.kind !== "oidc" || rt.secretKnown || rt.pending?.clientSecret || (await clientSecretOf(rt))) return;
+    if (settings.signIn.kind !== "oidc" || rt.secretKnown || rt.pending?.secretKnown || rt.pending?.clientSecret || (await clientSecretOf(rt))) return;
     rt.secretAsked = true;
     const message = "Enter the client secret again.";
     throw new InvalidSettings({
@@ -447,6 +527,8 @@ export function createManager(deps: ManagerDeps): Manager {
   }
 
   async function checkPlan(rt: Entry): Promise<void> {
+    notRemoving(rt);
+    notTaken(rt, rt.record.server);
     await needCredentials(rt);
     const settings = rt.pending?.settings ?? rt.record.settings;
     const fields = deps.validateSettings(rt.record.target, settings);
@@ -504,18 +586,24 @@ export function createManager(deps: ManagerDeps): Manager {
       await refreshSecretKinds(rt);
     }
     await save(rt, patch);
+    rt.secretKnown ||= rt.pending?.secretKnown ?? false;
     rt.pending = null;
   }
+
+  /** What a finished apply leaves in the record. */
+  const deployed = ({ settings: { domain, dnsZone } }: DeploymentRecord) =>
+    ({ applied: true, everApplied: true, deployedDns: { domain, dnsZone } });
 
   /** The plan is empty: what exists already is what was asked for. */
   async function adopt(rt: Entry, tfRun: TerraformRun, candidate: Partial<DeploymentRecord>): Promise<void> {
     await commitPending(rt, candidate);
     if (rt.record.applied) {
       await terraform.discard(tfRun.folder);
+      await save(rt, deployed(rt.record));
     } else {
       // An apply was cut short after its last resource. This one records the outputs.
       await terraform.apply(tfRun, () => undefined);
-      await save(rt, { outputs: await readOutputs(rt, tfRun), applied: true, ready: false });
+      await save(rt, { outputs: await readOutputs(rt, tfRun), ...deployed(rt.record), ready: false });
     }
     settle(rt);
   }
@@ -530,11 +618,11 @@ export function createManager(deps: ManagerDeps): Manager {
     emit(rt);
     await commitPending(rt, {
       settings, releaseCommit, sshCidr, hasResources: true, applied: false, ready: false,
-      ...(newMachine ? { hostKey: null } : {}),
+      ...(newMachine ? { hostKey: null, installFailed: false } : {}),
     });
     const tfRun = { ...planRun, signal };
     await withResourceSteps(rt, changes, (onEvent) => terraform.apply(tfRun, onEvent));
-    await save(rt, { outputs: await readOutputs(rt, tfRun), applied: true });
+    await save(rt, { outputs: await readOutputs(rt, tfRun), ...deployed(rt.record) });
     settle(rt);
   }
 
@@ -563,16 +651,16 @@ export function createManager(deps: ManagerDeps): Manager {
       else if (credentials.kind === "keys") submitted.push(credentials.secretAccessKey, credentials.sessionToken ?? "");
       accepted = credentials;
     }
-    const { accountLabel } = await adapterOf(rt).verify(accepted);
-    const recorded = rt.record.accountLabel;
-    if (rt.record.hasResources && recorded !== null && recorded !== accountLabel) {
+    const { accountId, accountLabel } = await adapterOf(rt).verify(accepted);
+    const recorded = rt.record;
+    if (recorded.hasResources && !isRecordedAccount(recorded, { accountId, accountLabel })) {
       throw refuse(
         "This is a different account.",
-        `The deployment lives in "${recorded}", but these details are for "${accountLabel}". Connect with the original account.`,
+        `The deployment lives in "${recorded.accountLabel}", but these details are for "${accountLabel}". Connect with the original account.`,
       );
     }
     await store.setCredentials(rt.record.id, accepted, remember);
-    if (recorded !== accountLabel) await save(rt, { accountLabel });
+    if (recorded.accountId !== accountId || recorded.accountLabel !== accountLabel) await save(rt, { accountId, accountLabel });
     if (credentials.target === "gcp") deps.picker.release(credentials.keyFileRef);
     rt.options = null;
     return { kind: "connected", accountLabel };
@@ -580,18 +668,15 @@ export function createManager(deps: ManagerDeps): Manager {
 
   async function connectServer(rt: Entry, credentials: Extract<Credentials, { target: "server" }>, submitted: string[]): Promise<ConnectOutcome> {
     const host = credentials.host.trim();
-    const same = (other: DeploymentRecord["server"]): boolean => other?.host.toLowerCase() === host.toLowerCase();
-    if (rt.record.hasResources && !same(rt.record.server)) {
+    const known = sameHost(rt.record.server, { host });
+    if (rt.record.hasResources && !known) {
       throw refuse(
         "This is a different server.",
         `The deployment is on ${rt.record.server?.host}. To use another server, set up a new deployment.`,
       );
     }
-    for (const { record } of entries.values()) {
-      if (record.id !== rt.record.id && record.hasResources && same(record.server)) {
-        throw refuse(`${host} already runs another deployment from your list.`, "Open that deployment to change it, or use another server.");
-      }
-    }
+    const server = { host, port: credentials.port, user: credentials.user };
+    notTaken(rt, server);
     const { auth } = credentials;
     let privateKey: string | undefined;
     if (auth.kind === "password") submitted.push(auth.password);
@@ -599,15 +684,23 @@ export function createManager(deps: ManagerDeps): Manager {
       privateKey = await deps.picker.read(auth.keyFileRef);
       submitted.push(privateKey, auth.passphrase ?? "");
     }
-    const outcome = await deps.onboarding.connect({
-      credentials: { ...credentials, host },
+    const appKey = await store.keyPair(rt.record.id);
+    const connect = (acceptedFingerprint = credentials.acceptedFingerprint) => deps.onboarding.connect({
+      credentials: { ...credentials, host, ...(acceptedFingerprint === undefined ? {} : { acceptedFingerprint }) },
       ...(privateKey === undefined ? {} : { privateKey }),
-      appKey: await store.keyPair(rt.record.id),
+      appKey,
     });
-    if (outcome.kind === "confirmHostKey") return { kind: outcome.kind, fingerprint: outcome.fingerprint };
+    // The user confirmed this one before; only another one needs their answer.
+    const pinned = known && rt.record.server?.port === credentials.port ? rt.record.hostKey : null;
+    let outcome = await connect();
+    if (outcome.kind === "confirmHostKey" && outcome.fingerprint === pinned) outcome = await connect(pinned);
+    if (outcome.kind === "confirmHostKey") {
+      const { fingerprint } = outcome;
+      return { kind: "confirmHostKey", fingerprint, ...(pinned !== null && pinned !== fingerprint ? { previous: pinned } : {}) };
+    }
     await save(rt, {
-      server: { host, port: credentials.port, user: credentials.user },
-      hostKey: outcome.hostKey ?? credentials.acceptedFingerprint ?? null,
+      server,
+      hostKey: outcome.hostKey ?? credentials.acceptedFingerprint ?? pinned,
       accountLabel: outcome.accountLabel,
     });
     if (auth.kind === "keyFile") deps.picker.release(auth.keyFileRef);
@@ -621,7 +714,10 @@ export function createManager(deps: ManagerDeps): Manager {
     const fields: FieldErrors = {};
     const message = "This cannot change once the server exists. Set up a new deployment instead.";
     for (const key of ["name", "region", "zone"] as const) if (next[key] !== now[key]) fields[key] = message;
-    if (next.diskGb < now.diskGb) fields.diskGb = `The disk can only grow. It has ${now.diskGb} GB now.`;
+    // Until an apply has finished, the recorded size is only what was asked for, and may be why it failed.
+    if (rt.record.everApplied && next.diskGb !== now.diskGb) {
+      fields.diskGb = `The size of the documents disk cannot change once the server exists. It has ${now.diskGb} GB.`;
+    }
     return fields;
   }
 
@@ -629,6 +725,10 @@ export function createManager(deps: ManagerDeps): Manager {
 
   const loaded = (async () => {
     for (let record of await store.list()) {
+      if (record.applied && record.deployedDns === null) {
+        // From before this was kept. Without it, the record the app made itself would look like someone else's.
+        record = { ...record, ...deployed(record) };
+      }
       const rt = entryFor(record);
       try {
         if (!record.hasResources && record.releaseCommit !== deps.releaseCommit) {
@@ -681,9 +781,14 @@ export function createManager(deps: ManagerDeps): Manager {
             signIn: { kind: "builtin" }, image: { kind: "release" },
           },
           accountLabel: null,
+          accountId: null,
           releaseCommit: deps.releaseCommit,
           hasResources: false,
           applied: false,
+          everApplied: false,
+          deployedDns: null,
+          removing: false,
+          installFailed: false,
           ready: false,
           sshCidr: "",
           server: null,
@@ -737,18 +842,22 @@ export function createManager(deps: ManagerDeps): Manager {
     },
 
     saveSettings: (id, input) => run(id, async (rt, submitted) => {
+      notRemoving(rt);
       const { clientSecret, ...settings } = input;
       if (clientSecret) submitted.push(clientSecret);
       const fields = { ...deps.validateSettings(rt.record.target, input), ...fixedSettings(rt, settings) };
       if (Object.keys(fields).length > 0) {
         throw new InvalidSettings({ title: "Some settings need your attention.", hint: "Correct the marked fields, then save again." }, fields);
       }
-      rt.secretKnown ||= clientSecret !== undefined || rt.secretAsked || !rt.record.hasResources ||
+      const secretKnown = clientSecret !== undefined || rt.secretAsked || !rt.record.hasResources ||
         rt.record.settings.signIn.kind !== "oidc";
       if (rt.record.hasResources) {
         const secret = clientSecret ?? rt.pending?.clientSecret;
-        rt.pending = { ...rt.pending, settings, ...(secret === undefined ? {} : { clientSecret: secret }) };
+        rt.pending = {
+          ...rt.pending, settings, ...(secretKnown ? { secretKnown } : {}), ...(secret === undefined ? {} : { clientSecret: secret }),
+        };
       } else {
+        rt.secretKnown = true;
         await save(rt, { settings });
         if (clientSecret !== undefined) await store.setClientSecret(id, clientSecret);
         await refreshSecretKinds(rt);
@@ -761,17 +870,26 @@ export function createManager(deps: ManagerDeps): Manager {
 
     apply: (id) => start(id, async (rt) => {
       if (rt.stage !== "review" || !rt.planned) throw refuse("There is nothing to carry out yet.", "Review the changes first.");
+      notRemoving(rt);
+      notTaken(rt, rt.record.server);
+      // Here and not in the job, so that a refusal leaves the review as it is.
+      await verifyAccount(rt);
     }, applyJob),
 
     discardPlan: (id) => run(id, async (rt) => {
-      if (rt.stage !== "review" && !(rt.stage === "failed" && isSound(rt))) throw refuse("There are no reviewed changes to leave.", "Continue with the current step.");
+      if (!canDiscard(rt)) throw refuse("There are no changes to leave.", "Continue with the current step.");
       await terraform.discard(store.folder(id));
+      // Whatever was said about the client secret went with the edits.
       rt.pending = null;
-      settle(rt);
+      rt.secretAsked = false;
+      // Settling a deployment that is still finishing would follow it a second time.
+      if (rt.stage === "ready" || rt.stage === "finishing") emit(rt);
+      else settle(rt);
       return null;
     }),
 
     resume: (id) => run(id, async (rt) => {
+      notRemoving(rt);
       if (!rt.record.applied || rt.stage !== "failed") {
         throw refuse("There is nothing to check again.", rt.record.applied ? "Wait for the current step." : "Review and deploy first.");
       }
@@ -780,23 +898,24 @@ export function createManager(deps: ManagerDeps): Manager {
     }),
 
     async openSite(id) {
-      const rt = entries.get(id);
-      if (!rt?.record.applied) return failed(null, refuse("There is no site to open yet.", "Finish the deployment first."));
+      const rt = entries.get(id) ?? null;
+      if (!rt?.record.applied) return keepProblem(rt, await failed(null, refuse("There is no site to open yet.", "Finish the deployment first.")));
       return openOwn(rt, siteOrigin(rt));
     },
 
     async openSetupLink(id) {
-      const rt = entries.get(id);
-      if (!rt?.setupUrl) return failed(null, refuse("There is no setup link yet.", "Wait until the server has started, or get a new link."));
+      const rt = entries.get(id) ?? null;
+      if (!rt?.setupUrl) return keepProblem(rt, await failed(null, refuse("There is no setup link yet.", "Wait until the server has started, or get a new link.")));
       return openOwn(rt, rt.setupUrl);
     },
 
     renewSetupLink: (id) => run(id, async (rt) => {
+      notRemoving(rt);
       if (!rt.record.applied || !["ready", "finishing", "failed"].includes(rt.stage)) {
         throw refuse("The server is not running yet.", "Finish the deployment first.");
       }
       if (isCloud(rt) && rt.record.sshCidr === "") {
-        throw refuse("The app cannot reach the server: SSH is closed.", `Choose "${ALLOW}", then ask for a new link again.`);
+        throw refuse("The app cannot reach the server: remote access is turned off.", `Choose "${ALLOW}", then ask for a new link again.`);
       }
       const wasFollowing = rt.follow !== null;
       await stopFollow(rt);
@@ -811,21 +930,22 @@ export function createManager(deps: ManagerDeps): Manager {
         else emit(rt);
       }
       return null;
-    }),
+    }, true),
 
     setSsh: (id, open) => run(id, async (rt) => {
+      notRemoving(rt);
       if (!isCloud(rt)) throw refuse("This server's firewall is yours to manage.", "The app does not change it.");
       if (!rt.record.applied || !["ready", "finishing", "failed"].includes(rt.stage)) {
-        throw refuse("SSH cannot be changed right now.", rt.stage === "review" ? "Carry out or leave the reviewed changes first." : "Finish the deployment first.");
+        throw refuse("Remote access cannot be changed right now.", rt.stage === "review" ? "Carry out or leave the reviewed changes first." : "Finish the deployment first.");
       }
-      if (!open && !rt.record.ready) throw refuse("SSH is still needed to finish setting up the server.", "Close it once the site is up.");
+      if (!open && !rt.record.ready) throw refuse("Remote access is still needed to finish setting up the server.", "Turn it off once the site is up.");
       await needCredentials(rt);
       await needClientSecret(rt, rt.record.settings);
 
       const wasFollowing = rt.follow !== null;
       await stopFollow(rt);
       const before = { stage: rt.stage, error: rt.error, progress: rt.progress };
-      const steps: [string, string][] = [["check", "Checking the firewall"], ["firewall", open ? "Opening SSH to this computer" : "Closing SSH"]];
+      const steps: [string, string][] = [["check", "Checking the firewall"], ["firewall", open ? "Allowing remote access from this computer" : "Turning off remote access"]];
       const abort = new AbortController();
       rt.abort = abort;
       let done = false;
@@ -857,9 +977,10 @@ export function createManager(deps: ManagerDeps): Manager {
         else emit(rt);
       }
       return null;
-    }),
+    }, true),
 
     upgrade: (id) => start(id, async (rt) => {
+      notRemoving(rt);
       if (!canUpgrade(rt.record, deps.releaseCommit)) throw refuse("There is no newer release to install.", "This deployment already runs the release this app carries.");
       await checkPlan(rt);
     }, (rt, signal) => planJob(rt, signal, async () => {
@@ -871,28 +992,48 @@ export function createManager(deps: ManagerDeps): Manager {
       if (!rt.record.hasResources) throw refuse("There is nothing to delete.", "Remove the deployment from the list instead.");
       if (confirmDomain !== toView(rt, "").settings.domain) throw refuse("The web address does not match.", "Type the deployment's web address exactly as shown.");
       await needCredentials(rt);
+      await verifyAccount(rt);
     }, async (rt, signal) => {
       await stopFollow(rt);
       await terraform.discard(store.folder(id));
-      Object.assign(rt, { stage: "removing", error: null, review: null, planned: null, pending: null, finishing: null, setupUrl: null, progress: [] });
-      if (isCloud(rt)) {
-        emit(rt);
-        await ensureTools(() => undefined);
-        const tfRun = await buildRun(rt, rt.record, await clientSecretOf(rt), false, signal);
-        await save(rt, { applied: false });
-        await withResourceSteps(rt, [], (onEvent) => terraform.destroy(tfRun, onEvent));
+      Object.assign(rt, { stage: "removing", error: null, review: null, planned: null, progress: [] });
+      emit(rt);
+      let tfRun: TerraformRun | null = null;
+      try {
+        if (isCloud(rt)) {
+          await ensureTools(() => undefined);
+          tfRun = await buildRun(rt, rt.record, await clientSecretOf(rt), false, signal);
+        }
+      } catch (error) {
+        if (rt.record.removing) throw error;
+        // Nothing was touched, so nothing has failed but this request.
+        const result = await failed(rt, error);
+        settle(rt);
+        keepProblem(rt, result);
+        return;
+      }
+      await save(rt, { removing: true, applied: false });
+      Object.assign(rt, { pending: null, finishing: null, setupUrl: null });
+      if (tfRun) {
+        const cloudRun = tfRun;
+        await withResourceSteps(rt, [], (onEvent) => terraform.destroy(cloudRun, onEvent));
         await cleanup(rt);
-        await save(rt, { hasResources: false, ready: false, outputs: null, sshCidr: "", hostKey: null });
       } else {
         setSteps(rt, [["stop", "Stopping DraftMesh on the server"]], "stop");
         await deps.onboarding.stopServer(await sshTarget(rt));
-        await save(rt, { hasResources: false, applied: false, ready: false, outputs: null });
       }
+      await save(rt, {
+        hasResources: false, removing: false, ready: false, everApplied: false, deployedDns: null, installFailed: false, outputs: null,
+        ...(tfRun ? { sshCidr: "", hostKey: null } : {}),
+      });
       await forgetEntry(rt);
     }),
 
-    forget: (id) => run(id, async (rt) => {
-      if (rt.record.hasResources) throw refuse("This deployment still has a server.", "Delete the server first; that also removes it from the list.");
+    forget: (id, abandon) => run(id, async (rt) => {
+      const { hasResources, removing } = rt.record;
+      // The user's own server costs nothing here, and may be gone: a delete that failed can be given up.
+      const givenUp = abandon === true && !isCloud(rt) && removing;
+      if (hasResources && !givenUp) throw refuse("This deployment still has a server.", "Delete the server first; that also removes it from the list.");
       await cleanup(rt);
       await forgetEntry(rt);
       return null;
@@ -929,18 +1070,19 @@ export function createManager(deps: ManagerDeps): Manager {
       const credentials = isCloud(rt) ? await credentialsOf(rt) : null;
       if (credentials) await adapterOf(rt).cleanup({ credentials, record: rt.record, keyPair: await store.keyPair(rt.record.id) });
     } catch {
-      // An unused SSH key left in the account does no harm.
+      // An unused public key left in the account does no harm.
     }
   }
 
   async function openOwn(rt: Entry, link: string): Promise<Result<null>> {
+    clearProblem(rt);
     try {
       const url = new URL(link);
       if (url.protocol !== "https:" || url.origin !== siteOrigin(rt)) throw refuse("This link does not belong to your site.", "Get a new link, then try again.");
       await deps.openExternal(url.href);
       return { ok: true, value: null };
     } catch (error) {
-      return failed(rt, error);
+      return keepProblem(rt, await failed(rt, error));
     }
   }
 }

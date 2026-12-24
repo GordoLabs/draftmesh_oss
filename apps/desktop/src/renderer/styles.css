@@ -238,6 +238,7 @@ fieldset .hint, fieldset .field-error { margin-top: 8px; }
 .strand li.done::before, .strand li.active::before { background: var(--blue); }
 .strand li.active { color: var(--ink); font-weight: 640; }
 .strand li.done { color: var(--ink); }
+.strand-hint { display: block; font-size: 14px; font-weight: 400; color: var(--muted); }
 .strand-note { margin-left: auto; font-size: 14px; font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* Tables of facts */
@@ -267,6 +268,7 @@ fieldset .hint, fieldset .field-error { margin-top: 8px; }
 .status.busy::before { border-color: var(--blue); }
 .status.bad { color: var(--bad); }
 .status.bad::before { border-color: var(--bad); background: var(--bad); }
+.deployment-problem { margin-top: 6px; font-size: 14px; }
 .manage { border-block: 1px solid var(--line); }
 .manage > section { display: flex; align-items: center; justify-content: space-between; gap: 32px; padding: 18px 0; }
 .manage > section + section { border-top: 1px solid var(--line); }

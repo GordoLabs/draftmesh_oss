@@ -30,6 +30,7 @@ describe("arguments", () => {
     ["saveSettings", [ID, input({ signIn: { kind: "oidc", issuer: "https://id.example.com", clientId: "c", name: "" }, image: { kind: "custom", image: "x" } })]],
     ["setSsh", [ID, true]],
     ["destroy", [ID, "docs.example.com"]],
+    ["forget", [ID, true]],
     ["openLink", ["do-token"]],
   ])("accepts %s", (name, args) => {
     expect(parseArguments(name, args)).toEqual(args);
@@ -38,6 +39,7 @@ describe("arguments", () => {
   it("treats a missing optional argument as undefined", () => {
     expect(parseArguments("options", [ID])).toEqual([ID, undefined]);
     expect(parseArguments("options", [ID, undefined])).toEqual([ID, undefined]);
+    expect(parseArguments("forget", [ID])).toEqual([ID, undefined]);
   });
 
   it.each<[string, CallName, unknown[]]>([
@@ -53,6 +55,7 @@ describe("arguments", () => {
     ["a port out of range", "connect", [ID, { ...SERVER, port: 0 }, false]],
     ["a port as text", "connect", [ID, { ...SERVER, port: "22" }, false]],
     ["a file path for a key", "connect", [ID, { ...SERVER, auth: { kind: "keyFile", path: "/etc/passwd" } }, false]],
+    ["a flag as a number", "forget", [ID, 1]],
     ["a flag as text", "connect", [ID, { target: "digitalocean", token: "t" }, "yes"]],
     ["an endless token", "connect", [ID, { target: "digitalocean", token: "t".repeat(20_000) }, false]],
     ["an unknown setting", "saveSettings", [ID, { ...input(), sshCidr: "0.0.0.0/0" }]],

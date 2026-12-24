@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
@@ -42,6 +42,19 @@ const SETTINGS = "settings.tfvars.json";
 const PLAN = "plan.bin";
 const EVENT_ACTIONS = new Set(["create", "update", "delete", "read"]);
 const LOG_LINES = 40;
+/** In state/, once a destroy has removed something: what is missing after that is no surprise. */
+const REMOVED = "destroy-removed-something";
+
+interface ResourceChange {
+  address: string;
+  type: string;
+  mode?: string;
+  change: { actions: string[] };
+}
+
+/** Links between two resources are left out: some providers keep them without looking them up. */
+const isOwnResource = ({ type, mode }: { type: string; mode?: string }): boolean =>
+  mode !== "data" && !/_(association|attachment|assignment)$/.test(type);
 
 type OnEvent = (e: TerraformEvent) => void;
 
@@ -355,6 +368,20 @@ export function createTerraform(opts: {
   const discard = (folder: string): Promise<void> => rm(planFile(folder), { force: true });
   const varFile = (run: TerraformRun): string => `-var-file=${join(run.folder, SETTINGS)}`;
 
+  async function readPlan(run: TerraformRun): Promise<ResourceChange[]> {
+    const text = await exec(run, ["show", "-json", "-no-color", planFile(run.folder)], "The plan could not be read.");
+    return (JSON.parse(text) as { resource_changes?: ResourceChange[] }).resource_changes ?? [];
+  }
+
+  /** The saved state names resources of this deployment. */
+  function holdsResources(folder: string): boolean {
+    const path = join(folder, "state", "terraform.tfstate");
+    const text = existsSync(path) ? readFileSync(path, "utf8") : "";
+    if (!text.trim()) return false;
+    const { resources = [] } = JSON.parse(text) as { resources?: { type: string; mode?: string; instances?: unknown[] }[] };
+    return resources.some((r) => isOwnResource(r) && (r.instances?.length ?? 0) > 0);
+  }
+
   return {
     ensure,
     discard,
@@ -368,11 +395,8 @@ export function createTerraform(opts: {
         writePrivate(file, "");
         await exec(run, ["plan", "-input=false", "-no-color", "-json", varFile(run), `-out=${file}`],
           "The plan could not be worked out.", { onEvent });
-        const shown = JSON.parse(await exec(run, ["show", "-json", "-no-color", file], "The plan could not be read.")) as {
-          resource_changes?: { address: string; type: string; mode?: string; change: { actions: string[] } }[];
-        };
         const changes: PlannedChange[] = [];
-        for (const { address, type, change } of shown.resource_changes ?? []) {
+        for (const { address, type, change } of await readPlan(run)) {
           const action = plannedAction(change.actions);
           if (DATA_DISKS.has(address) && !change.actions.every((a) => ["no-op", "read", "create", "update"].includes(a))) {
             throw new DeployError({
@@ -403,15 +427,45 @@ export function createTerraform(opts: {
       }
     },
 
+    /**
+     * In two steps, because a refresh drops what the provider does not find, and a plain destroy then
+     * ends well with nothing destroyed and an empty state. Planning leaves the state as it is.
+     */
     async destroy(run, onEvent) {
+      const file = planFile(run.folder);
+      const marker = join(run.folder, "state", REMOVED);
+      const failure = "Not everything could be removed.";
+      let removed = false;
       await discard(run.folder);
-      await init(run, onEvent);
-      writePrivate(join(run.folder, SETTINGS), JSON.stringify(run.vars, null, 2));
       try {
-        await exec(run, ["destroy", "-auto-approve", "-input=false", "-no-color", "-json", varFile(run)],
-          "Not everything could be removed.", { onEvent, changesCloud: true });
+        await init(run, onEvent);
+        writePrivate(join(run.folder, SETTINGS), JSON.stringify(run.vars, null, 2));
+        writePrivate(file, "");
+        await exec(run, ["plan", "-destroy", "-input=false", "-no-color", "-json", varFile(run), `-out=${file}`], failure, { onEvent });
+        const finds = (await readPlan(run)).some((r) => isOwnResource(r) && r.change.actions.includes("delete"));
+        if (!finds && !existsSync(marker) && holdsResources(run.folder)) {
+          throw new DeployError({
+            title: "Nothing of this deployment was found in the connected account.",
+            hint: "Nothing was deleted, and the deployment stays in the list because its server may still exist and cost money. Connect with the account it was made in, then delete it again.",
+          });
+        }
+        await exec(run, ["apply", "-input=false", "-no-color", "-json", file], failure, {
+          onEvent(event) {
+            removed ||= event.kind === "done" && event.action === "delete";
+            onEvent(event);
+          },
+          changesCloud: true,
+        });
       } finally {
         settleState(run);
+        if (removed) {
+          try {
+            writePrivate(marker, "");
+          } catch {
+            // The next destroy is only more careful without it.
+          }
+        }
+        await discard(run.folder);
       }
     },
 

@@ -46,7 +46,7 @@ export function statusOf(view: DeploymentView): { text: string; tone: "good" | "
     case "applying": return { text: "Deploying", tone: "busy" };
     case "finishing": return { text: "Finishing", tone: "busy" };
     case "ready": return { text: "Ready", tone: "good" };
-    case "failed": return { text: "Needs attention", tone: "bad" };
+    case "failed": return { text: view.removalFailed ? "Not fully deleted" : "Needs attention", tone: "bad" };
     case "removing": return { text: "Deleting", tone: "busy" };
   }
 }
@@ -71,6 +71,7 @@ export function Home({ api, runner, views, notice, onOpen, onNew }: {
                 <h2>{name}</h2>
                 <p className="muted">{TARGETS[view.target].name}</p>
                 <p className={`status ${status.tone}`}>{status.text}</p>
+                {view.problem && <p className="deployment-problem"><b>{view.problem.title}</b> {view.problem.hint}</p>}
               </div>
               <div className="deployment-actions">
                 {(view.stage === "draft" || view.stage === "failed") && !view.hasResources && (

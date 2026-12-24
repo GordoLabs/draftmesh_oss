@@ -2,8 +2,8 @@ import { SignJWT, importPKCS8 } from "jose";
 import type { Choice } from "../shared/contract";
 import type { DeployError, StoredCredentials, TargetAdapter } from "../shared/internal";
 import {
-  ADDRESS_RECORDS, cloudVars, credentialsFor, fail, inZone, isFresh, nameTaken, noSuitableRegion, recordTaken, requestJson, sshAt,
-  zoneMismatch, type Reply,
+  ADDRESS_RECORDS, cloudVars, credentialsFor, fail, inZone, isFresh, mustCheckRecord, nameTaken, noSuitableRegion, recordTaken, requestJson,
+  sshAt, zoneMismatch, type Reply,
 } from "./common";
 import { validateCloud } from "./validate";
 
@@ -161,7 +161,7 @@ export function gcpTarget(fetchFn: typeof fetch): TargetAdapter {
     async verify(credentials) {
       const { get, projectId } = await connect(fetchFn, credentials);
       await get("compute", []);
-      return { accountLabel: `Project ${projectId}` };
+      return { accountId: projectId, accountLabel: `Project ${projectId}` };
     },
 
     async options(credentials, region) {
@@ -218,14 +218,14 @@ export function gcpTarget(fetchFn: typeof fetch): TargetAdapter {
         throw fail(`Google Cloud does not offer the size ${size} in ${zone}.`, "Choose another size or another zone in the settings.");
       }
 
-      const fresh = isFresh(record);
-      if (fresh) {
+      if (isFresh(record)) {
         const wanted: [string, string, string[]][] = [
           ["server", name, ["zones", zone, "instances"]],
           ["disk", `${name}-data`, ["zones", zone, "disks"]],
           ["fixed address", name, ["regions", region, "addresses"]],
           ["firewall rule", `${name}-web`, ["global", "firewalls"]],
           ["firewall rule", `${name}-ssh`, ["global", "firewalls"]],
+          ["firewall rule", `${name}-deny-ssh`, ["global", "firewalls"]],
         ];
         const found = await Promise.all(wanted.map(([, resource, path]) => find("compute", [...path, resource])));
         const taken = wanted.find((_, i) => found[i] !== null);
@@ -239,7 +239,7 @@ export function gcpTarget(fetchFn: typeof fetch): TargetAdapter {
         }
         const managed = bareName(chosen);
         if (!inZone(domain, managed)) throw zoneMismatch(domain, managed);
-        if (fresh) {
+        if (mustCheckRecord(record)) {
           const records = await all<{ type: string }>("dns", ["managedZones", dnsZone, "rrsets"], "rrsets", { name: `${domain}.` });
           if (records.some((r) => ADDRESS_RECORDS.includes(r.type))) throw recordTaken(domain);
         }
@@ -254,6 +254,8 @@ export function gcpTarget(fetchFn: typeof fetch): TargetAdapter {
       machine_type: record.settings.size,
       ssh_public_key: keyPair.publicKey.trim(),
       dns_managed_zone: record.settings.dnsZone,
+      // The default network lets everyone reach port 22; the app promises that nobody else can.
+      close_other_ssh: true,
       ...prepared,
     }),
 

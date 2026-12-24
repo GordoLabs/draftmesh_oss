@@ -16,7 +16,7 @@ export function Rail({ target, current, view, failed, canOpen, onOpen, onHome, v
 }) {
   const steps = stepsFor(target);
   const at = current ? steps.indexOf(current) : steps.length;
-  const showSteps = (current !== null || view !== null) && view?.stage !== "removing";
+  const showSteps = (current !== null || view !== null) && view?.stage !== "removing" && !view?.removalFailed;
   return (
     <aside className="rail">
       <div className="brand"><Logo /><span>DraftMesh Deployer</span></div>

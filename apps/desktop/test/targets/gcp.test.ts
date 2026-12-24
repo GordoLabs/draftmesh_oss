@@ -2,7 +2,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { decodeJwt, decodeProtectedHeader } from "jose";
 import { describe, expect, it, vi } from "vitest";
 import { createTargets } from "../../src/targets/index";
-import { calls, context, failure, fakeFetch, settings, type Route } from "./helpers";
+import { calls, context, failure, fakeFetch, RECORD_CASES, settings, type Route } from "./helpers";
 
 const privateKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({ type: "pkcs8", format: "pem" }) as string;
 const KEY_LINE = privateKey.split("\n")[1]!;
@@ -26,7 +26,7 @@ const refused = (reason: string, status = 403): Route => ({ status, body: { erro
 describe("verify", () => {
   it("signs in at Google's own address, whatever the file says", async () => {
     const { gcp, fetchFn } = adapter({ [COMPUTE]: {} });
-    expect(await gcp.verify(credentials)).toEqual({ accountLabel: "Project my-project-id" });
+    expect(await gcp.verify(credentials)).toEqual({ accountId: "my-project-id", accountLabel: "Project my-project-id" });
     const [url, init] = fetchFn.mock.calls[0]!;
     expect(url).toBe("https://oauth2.googleapis.com/token");
     const assertion = (init!.body as URLSearchParams).get("assertion")!;
@@ -125,12 +125,21 @@ describe("prepare", () => {
     ["a disk of that name", { [`${COMPUTE}/zones/us-central1-a/disks/draftmesh-data`]: {} }, "", /disk named/],
     ["an address of that name", { [`${COMPUTE}/regions/us-central1/addresses/draftmesh`]: {} }, "", /address named/],
     ["a firewall rule of that name", { [`${COMPUTE}/global/firewalls/draftmesh-web`]: {} }, "", /firewall rule named/],
+    ["the other firewall rule's name", { [`${COMPUTE}/global/firewalls/draftmesh-deny-ssh`]: {} }, "", /firewall rule named/],
     ["a zone for another domain", { [`${DNS}/example-com`]: { body: { dnsName: "example.org." } } }, "example-com", /cannot hold/],
     ["a deleted zone", { [`${DNS}/example-com`]: { status: 404 } }, "example-com", /no longer exists/],
     ["DNS turned off", { [`${DNS}/example-com`]: refused("SERVICE_DISABLED") }, "example-com", /Cloud DNS API is turned off/],
     ["an existing record", { [`${DNS}/example-com/rrsets`]: { body: { rrsets: [{ type: "CNAME" }] } } }, "example-com", /already a DNS record/],
   ])("stops at %s", async (_, routes, dnsZone, title) => {
     expect((await failure(adapter({ ...ready, ...routes }).gcp.prepare(ctx(dnsZone)), SECRETS)).user.title).toMatch(title);
+  });
+
+  it.each(RECORD_CASES)("an existing record, with %s", async (_, over, stops) => {
+    const { gcp } = adapter({ ...ready, [`${DNS}/example-com/rrsets`]: { body: { rrsets: [{ type: "A" }] } } });
+    const deployedDns = over.deployedDns && { ...over.deployedDns, dnsZone: over.deployedDns.dnsZone.replace("ZONE", "example-com") };
+    const run = gcp.prepare(ctx("example-com", { ...over, deployedDns: deployedDns ?? null }));
+    if (stops) expect((await failure(run, SECRETS)).user.title).toContain("already a DNS record");
+    else await expect(run).resolves.toEqual({});
   });
 
   it("does not trip over its own resources", async () => {

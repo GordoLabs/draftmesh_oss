@@ -36,8 +36,27 @@ resource "google_compute_firewall" "ssh" {
   description   = "DraftMesh: SSH from the allowed ranges"
   source_ranges = var.ssh_allowed_cidrs
   target_tags   = [var.name]
+  # The lower number wins, and a deny wins a tie. 1000 is the provider's default.
+  priority = var.close_other_ssh ? 900 : 1000
 
   allow {
+    protocol = "tcp"
+    ports    = ["22"]
+  }
+}
+
+# Google's "default" network comes with a rule that opens port 22 of every VM to everyone.
+resource "google_compute_firewall" "deny_ssh" {
+  count = var.close_other_ssh ? 1 : 0
+
+  name          = "${var.name}-deny-ssh"
+  network       = var.network
+  description   = "DraftMesh: no SSH from anywhere else, whatever the network's other rules allow"
+  source_ranges = ["0.0.0.0/0"]
+  target_tags   = [var.name]
+  priority      = 1000
+
+  deny {
     protocol = "tcp"
     ports    = ["22"]
   }
@@ -56,7 +75,10 @@ module "bootstrap" {
 resource "google_compute_instance" "this" {
   name         = var.name
   machine_type = var.machine_type
-  tags         = [var.name]
+  # A new machine_type needs a stopped VM. The script and the containers start again by themselves.
+  allow_stopping_for_update = true
+
+  tags = [var.name]
 
   boot_disk {
     initialize_params {

@@ -22,8 +22,9 @@ export const input = (over: Partial<SettingsInput> = {}): SettingsInput => ({
 
 export function record(over: Partial<DeploymentRecord> = {}): DeploymentRecord {
   return {
-    version: 1, id: "one", target: "digitalocean", createdAt: "2026-01-02T03:04:05.000Z", settings: input(), accountLabel: "Acme",
-    releaseCommit: COMMIT, hasResources: true, applied: true, ready: true, sshCidr: "203.0.113.7/32", server: null, hostKey: "SHA256:old",
+    version: 1, id: "one", target: "digitalocean", createdAt: "2026-01-02T03:04:05.000Z", settings: input(), accountLabel: "Acme", accountId: "id-acme",
+    releaseCommit: COMMIT, hasResources: true, applied: true, everApplied: true, deployedDns: { domain: DOMAIN, dnsZone: "" },
+    removing: false, installFailed: false, ready: true, sshCidr: "203.0.113.7/32", server: null, hostKey: "SHA256:old",
     outputs: { publicIp: "203.0.113.50", url: `https://${DOMAIN}` }, ...over,
   };
 }
@@ -49,7 +50,7 @@ export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDep
   const opened: string[] = [];
   const runs: TerraformRun[] = [];
   const state = {
-    account: "Acme",
+    account: { accountId: "id-acme", accountLabel: "Acme" },
     ip: "203.0.113.7",
     plan: NEW_MACHINE as PlannedChange[],
     outputs: { public_ip: "203.0.113.50" } as Record<string, string>,
@@ -86,7 +87,7 @@ export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDep
   };
   const adapter = (id: TargetId): TargetAdapter => ({
     id,
-    verify: async () => ({ accountLabel: state.account }),
+    verify: async () => state.account,
     options: async () => ({
       regions: [], zones: [], dnsZones: [], defaults: { region: "", zone: "", size: "" }, notices: [],
       sizes: [{ value: "s-2vcpu-4gb", label: "Basic", monthlyUsd: 24 }],
@@ -109,6 +110,7 @@ export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDep
       onUpdate(update());
     },
     setupLink: async () => SETUP_URL,
+    serverIpv4: async () => null,
     publicIpv4: async () => state.ip,
   };
   const onboarding: ServerOnboarding = {
