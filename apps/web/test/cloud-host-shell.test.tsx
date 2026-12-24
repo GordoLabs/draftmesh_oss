@@ -150,9 +150,9 @@ describe("CWEB-006: cloud host hides daemon-only affordances", () => {
     expect(screen.queryByRole("button", { name: /^More actions for / })).toBeNull();
 
     // ADR-018: the cloud host's own registration affordance IS present — the
-    // account-workspace create form (never the daemon's folder register field).
-    expect(screen.getByText("New workspace")).toBeTruthy();
-    expect(screen.getByRole("textbox", { name: "Workspace name" })).toBeTruthy();
+    // New workspace button (never the daemon's folder register field).
+    expect(screen.getByRole("button", { name: "New workspace" })).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Workspace name" })).toBeNull();
     expect(screen.queryByRole("textbox", { name: "Workspace folder path" })).toBeNull();
 
     // "In your account" section absent (and its list never loads — see the
