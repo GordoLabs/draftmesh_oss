@@ -26,7 +26,12 @@ function wording(): string {
 const user = userEvent.setup({ delay: null });
 const heading = (name: string | RegExp) => screen.findByRole("heading", { level: 1, name });
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
-const press = async (name: string | RegExp) => user.click(await screen.findByRole("button", { name }));
+/** Waits for the button as a person does: some are disabled while the account's choices load, and a click then does nothing. */
+const press = async (name: string | RegExp) => {
+  await screen.findByRole("button", { name });
+  await waitFor(() => expect((button(name) as HTMLButtonElement).disabled).toBe(false));
+  await user.click(button(name));
+};
 const called = (api: FakeApi, method: string) => api.calls.filter((c) => c.method === method).map((c) => c.args);
 
 function open(options: FakeOptions = {}) {

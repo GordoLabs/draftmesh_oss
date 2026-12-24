@@ -90,6 +90,8 @@ export const removeKey = (publicKey: string): string => sh([
   `f="$HOME/.ssh/authorized_keys"`,
   `size() { wc -c < "$1"; }`,
   `[ -f "$f" ] && [ ! -L "$f" ] || exit 0`,
+  // Some greps turn a NUL byte into a line break, which the size does not show.
+  `[ "$(tr -d "\\000" < "$f" | wc -c)" -eq "$(size "$f")" ] || exit 0`,
   `n=$(grep -acxF ${quotedKey(publicKey)} "$f") || exit 0`,
   // grep ends the last line when the file does not.
   `want=$(( $(size "$f") - n * ${publicKey.trim().length + 1} + 1 - $(tail -c 1 "$f" | wc -l) ))`,

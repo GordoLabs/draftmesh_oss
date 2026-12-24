@@ -188,11 +188,12 @@ test("a delete takes only the app's own key off the server", async () => {
   const others = `# mine\n${newKey().publicKey}\nfrom="10.0.0.1" ${appKey.publicKey}\n`;
   const target = { host: "127.0.0.1", port: server!.port, user: "root", auth: { password: PASSWORD }, hostKey: server!.fingerprint };
   const app = `${appKey.publicKey}\n`;
-  // Latin-1 and NUL bytes: in a UTF-8 locale grep takes such a line for binary data and leaves it out.
-  const odd = `${newKey().publicKey}-Jos\xe9\n# \0\n`;
+  // In a UTF-8 locale grep takes a Latin-1 line for binary data and leaves it out.
+  const odd = `${newKey().publicKey}-Jos\xe9\n`;
+  const nul = `# \0\n${app}`;
   const cases = [
     [others + app, others], [app + others + app, others], [app, ""], [others, others], [appKey.publicKey, ""],
-    [app + others.trimEnd(), others], [others + appKey.publicKey, others], [odd + app + others, odd + others],
+    [app + others.trimEnd(), others], [others + appKey.publicKey, others], [odd + app + others, odd + others], [nul, nul],
   ] as const;
   for (const [before, after] of cases) {
     await writeFile(file, before, "latin1");
