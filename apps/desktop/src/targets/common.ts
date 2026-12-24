@@ -80,7 +80,7 @@ export function mustCheckRecord(record: DeploymentRecord): boolean {
   const { deployedDns, attemptedDns } = record;
   // A first apply stopped part-way, before attemptedDns was kept: the record may be the one it made.
   if (!record.everApplied && attemptedDns === null) return false;
-  return ![deployedDns, attemptedDns].some((own) => own?.domain === domain && own.dnsZone === dnsZone);
+  return ![deployedDns, ...(attemptedDns ?? [])].some((own) => own?.domain === domain && own.dnsZone === dnsZone);
 }
 
 export function recordTaken(domain: string): DeployError {

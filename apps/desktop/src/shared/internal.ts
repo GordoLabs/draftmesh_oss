@@ -43,8 +43,8 @@ export interface DeploymentRecord {
   everApplied: boolean;
   /** The address and zone of the last apply that finished; null before the first. */
   deployedDns: { domain: string; dnsZone: string } | null;
-  /** The address and zone of an apply that has not finished: a DNS record found there may be its own. */
-  attemptedDns: { domain: string; dnsZone: string } | null;
+  /** The addresses and zones of applies since then that did not finish: a DNS record found there may be their own. */
+  attemptedDns: { domain: string; dnsZone: string }[] | null;
   /** A delete started and has not finished: only another delete (or forget) may follow. */
   removing: boolean;
   /** The first-boot install failed, so the next follow() has to run it again. */

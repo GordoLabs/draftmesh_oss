@@ -1,11 +1,13 @@
 import { execFile } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
 import { bootCommand, certificateCommand, holdsCertificate, readBoot, readSetupLink, RERUN_INSTALL, rerunLogCommand, rerunState, setupLogCommand } from "../../src/ssh/boot-log";
 import { SshError } from "../../src/ssh/client";
 import { createFinisher } from "../../src/ssh/finisher";
+import { requestAt } from "../../src/ssh/request-at";
 import { DeployError, type ExecResult, type FinishUpdate, type Site, type SshTarget } from "../../src/shared/internal";
 
 const DOMAIN = "docs.example.com";
@@ -58,6 +60,8 @@ function setup(world: {
   /** The code of the network error while the site is down. */
   siteError?: string;
   owner?: boolean;
+  /** This computer still has the name's old address, where an older DraftMesh with an owner answers, or nothing does. */
+  oldAddress?: "answers" | "silent";
   /** The body of a setup page that answers 200. */
   setupPage?: string;
   /** The server holds a certificate for the domain. */
@@ -70,19 +74,30 @@ function setup(world: {
   const requests: { at: number; url: string }[] = [];
   const pinned: string[] = [];
   const abort = new AbortController();
+  const answer = (url: string): Response => {
+    requests.push({ at: clock.time, url });
+    if (!(world.site ?? (() => true))(clock.time)) throw new TypeError("fetch failed", { cause: { code: world.siteError } });
+    if (url.endsWith("/auth/setup")) {
+      return world.owner ? new Response(null, { status: 302, headers: { location: "/auth/login" } }) : new Response(world.setupPage ?? "page");
+    }
+    return new Response("{}");
+  };
   const finisher = createFinisher({
     now: clock.now,
     sleep: clock.sleep,
     resolve4: async () => (world.dns ?? (() => [IP]))(clock.time),
     fetchFn: (async (input: string) => {
       const url = String(input);
-      requests.push({ at: clock.time, url });
-      if (!(world.site ?? (() => true))(clock.time)) throw new TypeError("fetch failed", { cause: { code: world.siteError } });
-      if (url.endsWith("/auth/setup")) {
-        return world.owner ? new Response(null, { status: 302, headers: { location: "/auth/login" } }) : new Response(world.setupPage ?? "page");
+      if (world.oldAddress === "silent") throw new TypeError("fetch failed", { cause: { code: "ETIMEDOUT" } });
+      if (world.oldAddress === "answers") {
+        return url.endsWith("/auth/setup") ? new Response(null, { status: 302, headers: { location: "/auth/login" } }) : new Response("{}");
       }
-      return new Response("{}");
+      return answer(url);
     }) as unknown as typeof fetch,
+    fetchAt: async (url, address) => {
+      expect(address).toBe(IP);
+      return answer(url);
+    },
     ssh: {
       async exec(target, command) {
         if (world.ssh && !world.ssh(clock.time)) throw unreachable();
@@ -262,7 +277,7 @@ test("a certificate that never comes is an error 15 minutes after the install", 
 
 test("a name only this computer cannot look up is not blamed on the certificate", async () => {
   const w = setup({ site: () => false, siteError: "ENOTFOUND" });
-  expect((await failure(w.follow(null))).user.title).toContain("does not see the new web address");
+  expect((await failure(w.follow(null, false, OWN))).user.title).toContain("does not see the new web address");
 });
 
 test("a finished server is left alone: no restart, and no stale link once there is an owner", async () => {
@@ -410,6 +425,37 @@ test("setupLink with a restart takes only what was printed after it", async () =
 
   const refused = setup({ exec: () => ({ code: 1, stdout: "", stderr: "no such service" }) });
   expect((await failure(refused.finisher.setupLink(refused.target, CLOUD, true))).user.detail).toBe("no such service");
+});
+
+test("on a cloud, only what answers at the server's own address counts", async () => {
+  // Remote access comes up after a minute, so nothing but the site can speak for the server before that.
+  const w = setup({
+    oldAddress: "answers", ssh: (t) => t >= MINUTE, site: (t) => t >= 5 * MINUTE, boot: (t) => (t >= 4 * MINUTE ? STARTED : "installing"),
+  });
+  await w.follow();
+  expect(w.clock.time).toBeGreaterThanOrEqual(5 * MINUTE);
+  // The older server has an owner, the new one does not.
+  expect(w.updates.at(-1)).toMatchObject({ installState: "done", siteState: "done", setupUrl: LINK });
+  expect(await w.finisher.setupLink(w.target, CLOUD, false)).toBe(LINK);
+
+  const unseen = setup({ oldAddress: "silent" });
+  expect((await failure(unseen.follow())).user.title).toBe("This computer does not see the new web address yet");
+});
+
+test("requestAt asks the given address for the site by name", async () => {
+  const hellos: Buffer[] = [];
+  const server = createServer((socket) => {
+    socket.on("error", () => undefined);
+    socket.once("data", (hello) => { hellos.push(hello); socket.destroy(); });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const { port } = server.address() as AddressInfo;
+    await expect(requestAt(`https://${DOMAIN}:${port}/v1/health`, "127.0.0.1", AbortSignal.timeout(5000))).rejects.toThrow();
+    expect(hellos[0]?.includes(DOMAIN)).toBe(true);
+  } finally {
+    server.close();
+  }
 });
 
 test("publicIpv4 falls back to the second service and refuses private addresses", async () => {

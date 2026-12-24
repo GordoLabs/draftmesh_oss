@@ -648,11 +648,18 @@ describe("the documents disk", () => {
     };
     await deploy(s, "one");
     // On record before Terraform starts, so that the next check knows whose DNS record it may find.
-    const attemptedDns = { domain: "wiki.example.com", dnsZone: "" };
+    const attemptedDns = [{ domain: "wiki.example.com", dnsZone: "" }];
     expect(during).toMatchObject({ attemptedDns });
     expect(s.saved.get("one")).toMatchObject({
       applied: false, everApplied: true, deployedDns: { domain: DOMAIN }, attemptedDns, settings: { domain: "wiki.example.com" },
     });
+
+    // A second attempt elsewhere does not forget the first, whose record may still exist.
+    await s.manager.saveSettings("one", input({ domain: "team.example.com" }));
+    await deploy(s, "one");
+    attemptedDns.push({ domain: "team.example.com", dnsZone: "" });
+    expect(s.saved.get("one")!.attemptedDns).toEqual(attemptedDns);
+    await s.manager.saveSettings("one", input({ domain: "wiki.example.com" }));
 
     s.deps.terraform.apply = apply;
     await deploy(s, "one");

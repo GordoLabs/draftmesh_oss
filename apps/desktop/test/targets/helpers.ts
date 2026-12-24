@@ -40,17 +40,19 @@ export const deployed = (dnsZone = "", domain = "docs.example.com"): Partial<Dep
 /** [case, what the record says, whether an address record that is there already must stop the plan]. */
 export const RECORD_CASES: [string, Partial<DeploymentRecord>, boolean][] = [
   ["nothing deployed yet", {}, true],
-  ["a first apply that stopped part-way", { hasResources: true, attemptedDns: { domain: "docs.example.com", dnsZone: "ZONE" } }, false],
+  ["a first apply that stopped part-way", { hasResources: true, attemptedDns: [{ domain: "docs.example.com", dnsZone: "ZONE" }] }, false],
   ["the same, from before the attempt was kept", { hasResources: true }, false],
-  ["another address after a first apply that stopped part-way", { hasResources: true, attemptedDns: { domain: "wiki.example.com", dnsZone: "ZONE" } }, true],
+  ["another address after a first apply that stopped part-way", { hasResources: true, attemptedDns: [{ domain: "wiki.example.com", dnsZone: "ZONE" }] }, true],
   ["a new address whose apply stopped part-way",
-    { ...deployed("ZONE", "old.example.com"), applied: false, attemptedDns: { domain: "docs.example.com", dnsZone: "ZONE" } }, false],
+    { ...deployed("ZONE", "old.example.com"), applied: false, attemptedDns: [{ domain: "docs.example.com", dnsZone: "ZONE" }] }, false],
   ["the automatic record turned on by an apply that stopped part-way",
-    { ...deployed(""), applied: false, attemptedDns: { domain: "docs.example.com", dnsZone: "ZONE" } }, false],
+    { ...deployed(""), applied: false, attemptedDns: [{ domain: "docs.example.com", dnsZone: "ZONE" }] }, false],
   ["the deployed address again, after an apply for another one stopped part-way",
-    { ...deployed("ZONE"), applied: false, attemptedDns: { domain: "wiki.example.com", dnsZone: "ZONE" } }, false],
+    { ...deployed("ZONE"), applied: false, attemptedDns: [{ domain: "wiki.example.com", dnsZone: "ZONE" }] }, false],
   ["a third address, after an apply for a second one stopped part-way",
-    { ...deployed("ZONE", "old.example.com"), applied: false, attemptedDns: { domain: "wiki.example.com", dnsZone: "ZONE" } }, true],
+    { ...deployed("ZONE", "old.example.com"), applied: false, attemptedDns: [{ domain: "wiki.example.com", dnsZone: "ZONE" }] }, true],
+  ["the first address again, after applies for two stopped part-way",
+    { hasResources: true, attemptedDns: [{ domain: "docs.example.com", dnsZone: "ZONE" }, { domain: "wiki.example.com", dnsZone: "ZONE" }] }, false],
   ["the record this deployment made", deployed("ZONE"), false],
   ["the same, after a later apply failed", { ...deployed("ZONE"), applied: false }, false],
   ["a record the user made by hand before", deployed(""), true],
@@ -60,8 +62,8 @@ export const RECORD_CASES: [string, Partial<DeploymentRecord>, boolean][] = [
 
 /** The DNS fields of a RECORD_CASES entry, with a provider's own zone value for "ZONE". */
 export function inOwnZone({ deployedDns = null, attemptedDns = null }: Partial<DeploymentRecord>, zone: string): Pick<DeploymentRecord, "deployedDns" | "attemptedDns"> {
-  const own = (dns: DeploymentRecord["deployedDns"]) => dns && { ...dns, dnsZone: dns.dnsZone.replace("ZONE", zone) };
-  return { deployedDns: own(deployedDns), attemptedDns: own(attemptedDns) };
+  const own = <T extends { dnsZone: string }>(dns: T): T => ({ ...dns, dnsZone: dns.dnsZone.replace("ZONE", zone) });
+  return { deployedDns: deployedDns && own(deployedDns), attemptedDns: attemptedDns && attemptedDns.map(own) };
 }
 
 export type Route = { status?: number; body?: unknown };

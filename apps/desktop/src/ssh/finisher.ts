@@ -7,6 +7,7 @@ import {
   RESTART_CADDY, restartedAt, setupLogCommand,
 } from "./boot-log";
 import { SshError } from "./client";
+import { requestAt } from "./request-at";
 import { sh } from "./shell";
 
 const SECOND = 1000;
@@ -21,6 +22,8 @@ const FETCH_TIMEOUT = 15 * SECOND;
 export interface FinisherDeps {
   ssh: Ssh;
   fetchFn?: typeof fetch;
+  /** Asks one address, whatever this computer believes the name leads to. */
+  fetchAt?: typeof requestAt;
   resolve4?: (host: string) => Promise<string[]>;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   now?: () => number;
@@ -56,6 +59,7 @@ const later = (promise: Promise<unknown>): Promise<never> => promise.then(() => 
 export function createFinisher({
   ssh,
   fetchFn = fetch,
+  fetchAt = requestAt,
   resolve4 = publicResolve4,
   sleep = async (ms, signal) => { await delay(ms, undefined, { signal }); },
   // Monotonic, so that a clock change does not end a wait.
@@ -63,16 +67,16 @@ export function createFinisher({
 }: FinisherDeps): Finisher {
   /** This computer could not look up the name in its last request. */
   let nameUnknown = false;
+  /** In the last health check the site worked, but not at the address this computer has for its name. */
+  let unseenHere = false;
 
-  async function get(url: string, signal?: AbortSignal): Promise<Response | null> {
+  async function get(url: string, signal?: AbortSignal, address?: string): Promise<Response | null> {
     nameUnknown = false;
     const timeout = AbortSignal.timeout(FETCH_TIMEOUT);
+    const either = signal ? AbortSignal.any([signal, timeout]) : timeout;
     try {
-      return await fetchFn(url, {
-        redirect: "manual",
-        cache: "no-store",
-        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-      });
+      if (address !== undefined) return await fetchAt(url, address, either);
+      return await fetchFn(url, { redirect: "manual", cache: "no-store", signal: either });
     } catch (error) {
       signal?.throwIfAborted();
       const { code } = ((error as Error).cause ?? {}) as { code?: string };
@@ -81,15 +85,26 @@ export function createFinisher({
     }
   }
 
-  async function healthy(domain: string, signal?: AbortSignal): Promise<boolean> {
-    const response = await get(`https://${domain}/v1/health`, signal);
-    await response?.body?.cancel().catch(() => undefined);
-    return response?.status === 200;
+  /**
+   * A cloud server must answer at its own address: this computer may still remember the name's old one,
+   * where another DraftMesh answers. It must answer here too, or the user could not open it yet.
+   */
+  async function healthy({ domain, publicIp, exactAddress }: Site, signal?: AbortSignal): Promise<boolean> {
+    const works = async (address?: string): Promise<boolean> => {
+      const response = await get(`https://${domain}/v1/health`, signal, address);
+      await response?.body?.cancel().catch(() => undefined);
+      return response?.status === 200;
+    };
+    unseenHere = false;
+    if (exactAddress && !(await works(publicIp))) return false;
+    const here = await works();
+    unseenHere = !here && (exactAddress || nameUnknown);
+    return here;
   }
 
   /** The setup page sends everyone to sign-in once there is an owner; the log still has the old link. */
-  async function ownerExists(domain: string, signal?: AbortSignal): Promise<boolean> {
-    const response = await get(`https://${domain}/auth/setup`, signal);
+  async function ownerExists({ domain, publicIp, exactAddress }: Site, signal?: AbortSignal): Promise<boolean> {
+    const response = await get(`https://${domain}/auth/setup`, signal, exactAddress ? publicIp : undefined);
     // Single sign-on answers with a page instead (apps/server/src/auth/providers/external.ts).
     if (response?.status === 200) return (await response.text().catch(() => "")).includes("<h1>Already set up</h1>");
     await response?.body?.cancel().catch(() => undefined);
@@ -119,6 +134,7 @@ export function createFinisher({
   return {
     async follow({ domain, publicIp, exactAddress, ssh: target, bootLogCommand, rerunInstall, signal, onUpdate }) {
       signal.throwIfAborted();
+      const here: Site = { domain, publicIp, exactAddress };
       const stop = new AbortController();
       const live = AbortSignal.any([signal, stop.signal]);
       const installed = bootLogCommand === null && !rerunInstall;
@@ -268,11 +284,11 @@ export function createFinisher({
       /** The site answers, and it is this server that does: any other host at the name may answer too. */
       const answers = async (): Promise<boolean> => {
         if (dnsAt !== null) {
-          // This computer may still remember the name's old address, where another server answers.
-          return !installing && (await healthy(domain, live));
+          // While the server installs, an answer comes from another host or an older installation.
+          return !installing && (await healthy(here, live));
         }
         // Only the user's own server gets here: on a cloud, followSite has waited for the right address.
-        if (installAt === null || !(await healthy(domain, live))) return false;
+        if (installAt === null || !(await healthy(here, live))) return false;
         const certificate = await attempt(certificateCommand(domain));
         return !("error" in certificate) && holdsCertificate(certificate.stdout);
       };
@@ -297,10 +313,10 @@ export function createFinisher({
               await attempt(RESTART_CADDY, 2 * MINUTE);
             } else if (now() - Math.max(dnsAt, installAt) >= SITE_LIMIT) {
               update({ siteState: "failed" });
-              if (nameUnknown) {
+              if (unseenHere) {
                 throw new DeployError({
                   title: "This computer does not see the new web address yet",
-                  hint: `The record for ${domain} is right, but your network still remembers that there was none. Wait an hour or use another network, then try again.`,
+                  hint: `The record for ${domain} is right, but your network still remembers what was there before. Wait an hour or use another network, then try again.`,
                 });
               }
               throw new DeployError({
@@ -323,7 +339,7 @@ export function createFinisher({
         update({ dnsState: "resolved", installState: "done", siteState: "done" });
         // The first answer can come a moment before the link is printed.
         for (let tries = 0; tries < 3 && (await readLink()) === "not yet"; tries++) await pause(3 * SECOND);
-        if (state.setupUrl !== null && (await ownerExists(domain, live))) update({ setupUrl: null });
+        if (state.setupUrl !== null && (await ownerExists(here, live))) update({ setupUrl: null });
       };
       const site = followSite();
 
@@ -346,7 +362,7 @@ export function createFinisher({
       const exec = pinned(target);
       if (!restart) {
         const { link } = readSetupLink((await exec(setupLogCommand())).stdout, domain);
-        return link !== null && (await leadsHere(site, exec)) && (await ownerExists(domain)) ? null : link;
+        return link !== null && (await leadsHere(site, exec)) && (await ownerExists(site)) ? null : link;
       }
       const restarted = await exec(RESTART, 2 * MINUTE);
       const since = restartedAt(restarted.stdout);
@@ -364,7 +380,7 @@ export function createFinisher({
         if (now() - from >= RESTART_LIMIT) break;
         await sleep(3 * SECOND);
       }
-      if ((await leadsHere(site, exec)) && (await healthy(domain))) return null;
+      if ((await leadsHere(site, exec)) && (await healthy(site))) return null;
       throw new DeployError({ title: "DraftMesh did not start again", hint: "Wait a minute, then try again." });
     },
 

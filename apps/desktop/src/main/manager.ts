@@ -596,7 +596,9 @@ export function createManager(deps: ManagerDeps): Manager {
   }
 
   /** Before an apply starts: from here on, a DNS record at this address may be the deployment's own. */
-  const attempting = ({ domain, dnsZone }: DeploymentSettings) => ({ attemptedDns: { domain, dnsZone } });
+  const attempting = ({ attemptedDns }: DeploymentRecord, { domain, dnsZone }: DeploymentSettings) => ({
+    attemptedDns: [...(attemptedDns ?? []).filter((own) => own.domain !== domain || own.dnsZone !== dnsZone), { domain, dnsZone }],
+  });
   /** What a finished apply leaves in the record. */
   const deployed = ({ settings: { domain, dnsZone } }: DeploymentRecord) =>
     ({ applied: true, everApplied: true, deployedDns: { domain, dnsZone }, attemptedDns: null });
@@ -609,7 +611,7 @@ export function createManager(deps: ManagerDeps): Manager {
       await save(rt, deployed(rt.record));
     } else {
       // An apply was cut short after its last resource. This one records the outputs.
-      await save(rt, attempting(rt.record.settings));
+      await save(rt, attempting(rt.record, rt.record.settings));
       await terraform.apply(tfRun, () => undefined);
       await save(rt, { outputs: await readOutputs(rt, tfRun), ...deployed(rt.record), ready: false });
     }
@@ -626,7 +628,7 @@ export function createManager(deps: ManagerDeps): Manager {
     rt.givenUp = false;
     emit(rt);
     await commitPending(rt, {
-      settings, releaseCommit, sshCidr, hasResources: true, applied: false, ready: false, ...attempting(settings),
+      settings, releaseCommit, sshCidr, hasResources: true, applied: false, ready: false, ...attempting(rt.record, settings),
       ...(newMachine ? { hostKey: null, installFailed: false } : {}),
     });
     const tfRun = { ...planRun, signal };
