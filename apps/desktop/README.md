@@ -1,0 +1,93 @@
+# DraftMesh Deployer
+
+An Electron app that sets up a DraftMesh server for somebody who does not use a command line. It drives
+the Terraform in [`deploy/terraform`](../../deploy/terraform/README.md). What it does for its user is in
+[docs/deployment.md](../../docs/deployment.md#deploy-with-the-desktop-app); this page is for working on it.
+
+## Layout
+
+| Path | What it holds |
+|---|---|
+| `src/shared/contract.ts` | The one contract between the window and the main process. |
+| `src/shared/internal.ts` | The interfaces between the main-process modules. |
+| `src/main/` | The Electron main process, the preload script and the deployment manager. |
+| `src/engine/` | The deployment folders and the Terraform runner. |
+| `src/targets/` | One adapter for each place to deploy to. |
+| `src/ssh/` | SSH, the checks on an existing server, and the steps after an apply. |
+| `src/renderer/` | The window (React). `static/index.html` is its page. |
+| `locks/` | The Terraform provider lock files shipped with the app, `<target>.terraform.lock.hcl`. |
+| `build.mjs`, `scripts/` | Bundling, starting and packaging. |
+| `electron-builder.yml`, `build-resources/` | The installers and their icons. |
+
+Rules that hold everywhere:
+
+- The window never gets a secret back, never names a file path and never sends a command.
+- No text in the app asks the user to run a command or install a tool.
+- A deployment's folder holds a frozen copy of the templates. Only an upgrade replaces it.
+- Tests use fakes and temporary folders: no network, no Docker, no Terraform, no cloud account.
+
+## Run and test
+
+From the repository root:
+
+```sh
+pnpm --filter @draftmesh/desktop start
+npx vitest run apps/desktop/test
+npx tsc -p apps/desktop/tsconfig.json
+```
+
+`start` downloads the Electron binary the first time. `pnpm install` does not, and `electron` must stay out of
+pnpm's approved build scripts, because the container image installs this whole workspace on small servers.
+
+The app keeps its deployments in Electron's `userData` folder. To work beside a real installation, set
+`DRAFTMESH_DEPLOYER_USER_DATA` to the absolute path of another folder.
+
+### The commit new servers run
+
+New servers build DraftMesh from a commit of the public repository. The bundle carries its id: the newest
+commit your branch shares with `origin/main`, or `DRAFTMESH_RELEASE_COMMIT` (40 hex characters). The commit must
+be pushed to the public repository, or every new server fails to build. The build prints the one it used.
+
+## Package
+
+```sh
+pnpm --filter @draftmesh/desktop package          # installers, into apps/desktop/release
+pnpm --filter @draftmesh/desktop package --dir    # only the unpacked app, which is faster
+```
+
+This builds for the platform it runs on: a dmg and a zip for each Mac processor, a per-user installer on
+Windows, an AppImage and a deb on Linux. It never publishes. Package from a clean checkout: everything under
+`deploy/terraform` goes into the installer, except settings, state and provider downloads.
+
+The icons are made from `apps/web/public/icon.svg`. `icon-mac.png` has the margin macOS icons need.
+
+## Signing
+
+Nothing is signed with a certificate by default, and the script does not go looking for one in your keychain. On a Mac the app gets an
+ad-hoc signature, which Apple silicon needs to start it at all. Gatekeeper and SmartScreen warn about
+unsigned installers that were downloaded, so don't hand those to users. To sign, set these for `package`:
+
+| Platform | Certificate | Environment variables |
+|---|---|---|
+| macOS | Developer ID Application (Apple Developer Program) | `CSC_LINK` (the `.p12` file) and `CSC_KEY_PASSWORD`, or `CSC_NAME` for one in the keychain |
+| macOS, notarization | An App Store Connect API key, or an Apple ID | `APPLE_API_KEY`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`; or `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` |
+| Windows | An Authenticode code-signing certificate | `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` |
+
+Keep them in a secret store, never in this repository. A Windows certificate held in a hardware token or a
+cloud service needs electron-builder's own settings for it.
+
+## Bump Terraform and the providers
+
+The app downloads one pinned Terraform version and checks it against pinned checksums; both are in
+`src/engine/terraform.ts`. Take new checksums from HashiCorp's signed `SHA256SUMS` file for that version.
+
+`locks/` pins the provider versions and their checksums for every platform the app runs on. After a change to a
+`versions.tf` under `deploy/terraform`, or to move to newer providers, copy that configuration and `modules/`
+to a scratch folder, keeping their places beside each other, run this in the configuration's folder, and copy the
+`.terraform.lock.hcl` it writes over that target's file in `locks/`:
+
+```sh
+terraform providers lock -platform=darwin_arm64 -platform=darwin_amd64 -platform=windows_amd64 -platform=linux_amd64
+```
+
+Deployments that exist keep the templates they were created with until their owner upgrades them.

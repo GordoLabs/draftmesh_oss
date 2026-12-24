@@ -1,0 +1,234 @@
+import { useState } from "react";
+import type { DeployerApi, DeploymentView, FieldErrors, SettingsInput, TargetOptions, UserError } from "../../shared/contract";
+import { cleanDomain, matchZone, secretIsStale, sizeText, TARGETS, usableSizes, usd } from "../steps";
+import { Checkbox, CopyRow, Page, Panel, RadioCards, SelectField, TextField, type PageAction, type Runner } from "../ui";
+
+export interface OptionsState {
+  value: TargetOptions | null;
+  /** The lists are for the region in the form. */
+  current: boolean;
+  loading: boolean;
+  error: UserError | null;
+  retry: () => void;
+}
+
+export interface SettingsProps {
+  api: DeployerApi;
+  runner: Runner;
+  view: DeploymentView;
+  /** Saved settings with this session's edits. */
+  form: SettingsInput;
+  edit: (change: Partial<SettingsInput>) => void;
+  options: OptionsState;
+  errors: FieldErrors;
+  saveLabel: string;
+  back?: PageAction;
+  onSave: (change?: Partial<SettingsInput>) => void;
+}
+
+const Notices = ({ options }: { options: OptionsState }) =>
+  options.value && options.value.notices.length > 0 ? (
+    <Panel tone="note">{options.value.notices.map((n) => <p key={n}>{n}</p>)}</Panel>
+  ) : null;
+
+export function Address({ runner, view, form, edit, options, errors, saveLabel, back, onSave }: SettingsProps) {
+  const [create, setCreate] = useState(view.settings.domain === "" || view.settings.dnsZone !== "");
+  const domain = cleanDomain(form.domain);
+  const zones = options.value?.dnsZones ?? [];
+  const zone = matchZone(domain, zones);
+  const saved = view.settings.dnsZone;
+  // The saved zone is not among the account's, or the account can't be asked. Dropping it silently
+  // would delete the record of a running site, so it stays until the user turns it off.
+  const keeps = !zone && saved !== "" && !zones.some((z) => z.value === saved)
+    && (zones.length === 0 || domain === view.settings.domain);
+  const save = () => onSave({ domain, dnsZone: create ? zone?.value ?? (keeps ? saved : "") : "" });
+  const provider = TARGETS[view.target].name;
+  return (
+    <Page
+      title="Choose the web address" back={back} error={runner.error ?? options.error}
+      errorAction={!runner.error && options.error ? { label: "Try again", onClick: options.retry } : undefined}
+      lead="People open DraftMesh at this address. Use a domain you own, or a name in front of it."
+      primary={{ label: saveLabel, onClick: save, disabled: runner.busy !== null || options.loading }}
+    >
+      <TextField
+        label="Domain" placeholder="docs.example.com" value={form.domain} error={errors.domain}
+        hint="For example docs.example.com. Leave out https:// and anything after the name."
+        onChange={(value) => edit({ domain: value })} onBlur={() => edit({ domain })}
+      />
+      {errors.dnsZone && <p className="field-error" role="alert">{errors.dnsZone}</p>}
+      <Notices options={options} />
+      {options.loading ? (
+        <p className="muted" role="status">Looking for domains in your account…</p>
+      ) : zone ? (
+        <Checkbox
+          label="Create the address record for me" checked={create} onChange={setCreate}
+          hint={`${zone.label.replace(/\.$/, "")} is managed in your ${provider} account, so the app can point the address at the new server.`}
+        />
+      ) : domain === "" && zones.length > 0 ? (
+        <Panel tone="note" title={`Domains in your ${provider} account`}>
+          <p>{zones.map((z) => z.label.replace(/\.$/, "")).join(", ")}. For an address in one of these, the app can create the address record itself.</p>
+        </Panel>
+      ) : (
+        <>
+          {keeps && (
+            <Checkbox
+              label="Keep creating the address record for me" checked={create} onChange={setCreate}
+              hint={options.value
+                ? `The connected ${provider} account does not offer the domain this was set up with. Connect the account that manages the domain, or turn this off and add the record yourself.`
+                : `This stays as you saved it: the app can't look up the domains in your ${provider} account right now. Turn it off to add the record yourself.`}
+            />
+          )}
+          {!(keeps && create) && (
+            <Panel tone="note" title="You will add one record">
+              <p>
+                {view.target === "server"
+                  ? "Your domain has to point at your server. After you deploy, the app shows the exact record to add where you manage the domain."
+                  : "The new server gets its own public address. After you deploy, the app shows the exact record to add where you manage the domain."}
+              </p>
+            </Panel>
+          )}
+        </>
+      )}
+    </Page>
+  );
+}
+
+export function Server({ runner, view, form, edit, options, errors, saveLabel, back, onSave }: SettingsProps) {
+  const { value, loading } = options;
+  const fixed = view.hasResources;
+  const sizes = value ? usableSizes(value.sizes, form.image) : [];
+  return (
+    <Page
+      title="Choose the server" back={back}
+      lead="If you are not sure, keep the suggested choices. You can change the size later."
+      error={runner.error ?? options.error}
+      errorAction={!runner.error && options.error ? { label: "Try again", onClick: options.retry } : undefined}
+      primary={{ label: saveLabel, onClick: () => onSave(), disabled: runner.busy !== null || !options.current }}
+    >
+      <Notices options={options} />
+      {!value && loading && <p className="muted" role="status">Loading the choices from your account…</p>}
+      {value && (
+        <>
+          {fixed && <Panel tone="note"><p>The region and the name can't change once the server exists.</p></Panel>}
+          <SelectField
+            label="Region" hint="Choose one close to the people who will use it." value={form.region} error={errors.region}
+            choices={value.regions} disabled={fixed} onChange={(region) => edit({ region, zone: "" })}
+          />
+          {value.zones.length > 0 && (
+            <SelectField
+              label="Zone" hint="Any of them works." value={form.zone} error={errors.zone} choices={value.zones}
+              disabled={fixed || loading} onChange={(zone) => edit({ zone })}
+            />
+          )}
+          {loading ? <p className="muted" role="status">Loading the sizes for this region…</p> : (
+            <RadioCards
+              legend="Size" dense value={form.size} error={errors.size} onChange={(size) => edit({ size })}
+              hint={form.image.kind === "release" ? "DraftMesh needs 4 GB of memory to install, so smaller sizes are not listed." : undefined}
+              choices={sizes.map((s) => ({
+                value: s.value, title: s.label, text: s.detail,
+                aside: s.monthlyUsd === undefined ? undefined : `${usd(s.monthlyUsd)} a month`,
+              }))}
+            />
+          )}
+          <TextField
+            label="Disk for documents" type="number" min={10} suffix="GB"
+            value={Number.isNaN(form.diskGb) ? "" : String(form.diskGb)} error={errors.diskGb} disabled={view.diskFixed}
+            hint={view.diskFixed
+              ? "The disk can't be changed any more, because it holds your documents."
+              : "20 GB is a good start. Leave room to grow: you can't change it after the deployment."}
+            onChange={(text) => edit({ diskGb: text === "" ? Number.NaN : Number(text) })}
+          />
+          <details open={errors.name !== undefined || undefined}>
+            <summary>Advanced</summary>
+            <TextField
+              label="Name in your account" value={form.name} error={errors.name} disabled={fixed}
+              hint={`How the server and disk are named in ${TARGETS[view.target].name}.`}
+              onChange={(name) => edit({ name })}
+            />
+          </details>
+        </>
+      )}
+    </Page>
+  );
+}
+
+export function SignIn({ api, runner, view, form, edit, errors, saveLabel, back, onSave }: SettingsProps) {
+  const saved = view.settings.signIn;
+  const [oidc, setOidc] = useState(
+    form.signIn.kind === "oidc" ? form.signIn : saved.kind === "oidc" ? saved : { kind: "oidc" as const, issuer: "", clientId: "", name: "" },
+  );
+  const [image, setImage] = useState(form.image.kind === "custom" ? form.image.image : "");
+  const on = form.signIn.kind === "oidc";
+  const stale = secretIsStale(view, form);
+  const change = (part: Partial<typeof oidc>) => {
+    const next = { ...oidc, ...part };
+    setOidc(next);
+    edit({ signIn: next });
+  };
+  const save = () => {
+    const signIn = on
+      ? { ...oidc, issuer: oidc.issuer.trim(), clientId: oidc.clientId.trim(), name: oidc.name.trim() || "Single sign-on" }
+      : { kind: "builtin" as const };
+    onSave({ signIn, image: form.image.kind === "custom" ? { kind: "custom", image: image.trim() } : form.image });
+  };
+  return (
+    <Page
+      title="Choose how people sign in" error={runner.error} back={back}
+      primary={{ label: saveLabel, onClick: save, disabled: runner.busy !== null }}
+    >
+      <RadioCards
+        legend="Sign-in" hideLegend value={form.signIn.kind} error={errors.signIn}
+        onChange={(kind) => edit({ signIn: kind === "oidc" ? oidc : { kind: "builtin" } })}
+        choices={[
+          { value: "builtin", title: "Email and password", badge: "Recommended", text: "People get an account on your server. Nothing else to set up." },
+          { value: "oidc", title: "Single sign-on", text: "People use the accounts your organization already has, through any provider that supports OpenID Connect." },
+        ]}
+      />
+      {on && (
+        <Panel title="Your identity provider">
+          <p>Create a web application at your identity provider. Give it this redirect address, then copy its details here.</p>
+          <dl className="copy-list">
+            <CopyRow api={api} runner={runner} label="Redirect address" value={`https://${form.domain}/auth/callback`} />
+          </dl>
+          <TextField label="Issuer" placeholder="https://id.example.com" value={oidc.issuer} error={errors.issuer} onChange={(issuer) => change({ issuer })} />
+          <TextField label="Client ID" value={oidc.clientId} error={errors.clientId} onChange={(clientId) => change({ clientId })} />
+          <TextField
+            label="Client secret" secret value={form.clientSecret ?? ""} error={errors.clientSecret}
+            hint={stale
+              ? "The issuer or client ID is new, so the saved secret is removed when you save. Enter the new one, or leave this empty if there is none."
+              : view.hasClientSecret && form.clientSecret !== "" ? "A secret is saved. Leave this empty to keep it." : undefined}
+            onChange={(clientSecret) => edit({ clientSecret: clientSecret || undefined })}
+          />
+          {view.hasClientSecret && !stale && !form.clientSecret && (
+            <Checkbox
+              label="Remove the saved secret" checked={form.clientSecret === ""}
+              hint="For a client that has no secret." onChange={(remove) => edit({ clientSecret: remove ? "" : undefined })}
+            />
+          )}
+          <TextField
+            label="Button name" placeholder="Single sign-on" value={oidc.name} error={errors.oidcName}
+            hint="Shown on the sign-in page, such as the name of your organization." onChange={(name) => change({ name })}
+          />
+        </Panel>
+      )}
+      <details open={errors.image !== undefined || undefined}>
+        <summary>Advanced</summary>
+        <RadioCards
+          legend="DraftMesh version" dense value={form.image.kind}
+          onChange={(kind) => edit({ image: kind === "custom" ? { kind, image } : { kind } })}
+          choices={[
+            { value: "release", title: "Standard release", text: "The version that comes with this app." },
+            { value: "custom", title: "Custom image", text: "A container image your organization publishes." },
+          ]}
+        />
+        {form.image.kind === "custom" && (
+          <TextField
+            label="Image address" placeholder="registry.example.com/draftmesh:1.2.3" value={image} error={errors.image}
+            hint="The server must be able to download it without signing in."
+            onChange={(value) => { setImage(value); edit({ image: { kind: "custom", image: value } }); }}
+          />
+        )}
+      </details>
+    </Page>
+  );
+}

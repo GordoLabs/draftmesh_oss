@@ -1,8 +1,11 @@
 # Deploying DraftMesh
 
-This guide takes you from nothing to a DraftMesh server your team can sign in to, on AWS or
-DigitalOcean, and then to separate environments (staging, production) with releases promoted between
-them. It uses the Terraform configurations in [deploy/terraform](../deploy/terraform/README.md);
+This guide takes you from nothing to a DraftMesh server your team can sign in to, and then to separate
+environments (staging, production) with releases promoted between them. There are two ways to set up one
+server: [the desktop app](#deploy-with-the-desktop-app), which needs no command line, and
+[the manual steps](#before-you-start) for AWS and DigitalOcean. Environments and CI use the manual way.
+
+Both use the Terraform configurations in [deploy/terraform](../deploy/terraform/README.md);
 their README is the reference for what each one creates. To run DraftMesh on your own computer you
 need none of this: see the [README](../README.md).
 
@@ -14,7 +17,101 @@ on a separate data disk at `/var/lib/draftmesh`. There is no database server to 
 
 DraftMesh runs as one server, not a cluster. To handle more load, use a bigger machine.
 
+## Deploy with the desktop app
+
+DraftMesh Deployer is an app for macOS, Windows and Linux that sets up one server for you. It asks for
+the settings in a window, shows what it is about to create, creates it, and stays with you until the site
+answers. You never type a command into a server or install Terraform: the app fetches its own copy.
+
+> **There is no installer to download yet.** Signed installers are not published. Until they are, someone
+> with the source has to start the app or build it (see [Run it from source](#run-it-from-source)). Once it
+> is open, nothing in it needs a command line.
+
+It can set up:
+
+| Where | What you need |
+|---|---|
+| DigitalOcean | An account, and an API token the app asks for |
+| AWS | An account, and an access key or a profile already on this computer |
+| Google Cloud | A project with billing on, and the key file of a service account |
+| A Linux server you have | Its address, and a user name with a password or key file. The user must be root, or able to use `sudo` without a password. The server needs systemd (as Ubuntu and Debian have), 4 GB of memory, and ports 80 and 443 free and open to the internet |
+
+You also need a **domain name** you can add a DNS record to. A cloud server costs money from the moment it
+is created until you delete it. The app shows a monthly price when the provider gives one.
+
+### The steps on screen
+
+1. **Where.** Pick one of the four.
+2. **Connect.** Paste the token or key, or pick the file. The app checks it with the provider. For a server
+   you have, it shows the server's fingerprint, asks you to confirm it, and then installs a key of its own so
+   that it does not need your password again.
+3. **Address.** The name people will open, such as `docs.example.com`. When the domain's DNS is in the same
+   cloud account, the app can add the record itself.
+4. **Server.** Region, size and disk. A server you already have skips this step. The app builds DraftMesh on
+   the server, which needs 4 GB of memory.
+5. **Sign-in.** Email and password, or your own identity provider (OpenID Connect).
+6. **Review.** What will be created, changed or removed. No server has been created or changed up to here,
+   and none is until you agree.
+7. **Deploy.** The app creates the server.
+8. **Finish.** If DNS is yours to set, the app shows the address to put in the A record. Then it waits for the
+   installation and the certificate, which takes several minutes, and opens the page where you create the
+   owner account.
+
+Later, the same window can change the settings, open or close SSH on a cloud server, move the server to a
+newer DraftMesh, or delete it. Deleting removes the documents too, so the app asks you to type the domain
+first. AWS keeps a last snapshot of the data disk, with your documents in it, and charges for it until you
+delete it in the AWS console. On a server you already have, the app stops DraftMesh and leaves the documents where they are.
+
+### Where it keeps its records
+
+Each deployment has a folder on your computer, inside the app's data folder:
+
+| System | Data folder |
+|---|---|
+| macOS | `~/Library/Application Support/DraftMesh Deployer` |
+| Windows | `%APPDATA%\DraftMesh Deployer` |
+| Linux | `~/.config/DraftMesh Deployer` |
+
+It holds the settings, the Terraform state, an SSH key made for that server, and a copy of the Terraform
+templates it was created with.
+
+- **Keep the folder, and back it up.** Without it the app no longer knows the server. The server keeps
+  running (and costing money), but you would have to change or delete it by hand at the provider.
+- **Keep it private.** The state includes your sign-in secrets, such as an identity provider's client secret,
+  and the SSH key opens the server.
+- **One computer owns a deployment.** Nothing is synchronized. Don't run copies of the folder on two
+  computers: each would undo what the other did.
+- Provider credentials are held in memory while the app runs, unless you ask it to remember them. Then they
+  are encrypted with the operating system's own store.
+
+On a server you already had, Delete stops DraftMesh, keeps the documents in `/var/lib/draftmesh`, and removes the
+app's own key from `~/.ssh/authorized_keys`. A line ending in
+`draftmesh-deployer` stays in that file if you never deployed to the server, if you removed the deployment from the
+list without deleting it, or if the app could not safely change the file, for example because it is a link. Once
+the deployment is gone from the app, so is the other half of that key, and you can remove the line.
+
+The app does not back up your documents. Take snapshots of the data disk in your provider's console, or see
+[Look after it](#look-after-it).
+
+Servers the app made and the environments [`env.sh`](#environments) manages are separate. Neither can see the
+other, so don't use both for one server.
+
+### Run it from source
+
+With Node 24.11 or later and pnpm 10, from a clone of this repository:
+
+```sh
+pnpm install
+pnpm --filter @draftmesh/desktop start
+```
+
+The first start downloads Electron. [apps/desktop](../apps/desktop/README.md) explains how to build an
+installer.
+
 ## Before you start
+
+From here on, this guide is the manual way, on AWS or DigitalOcean. (For Google Cloud or a server you
+already have, follow [deploy/terraform](../deploy/terraform/README.md).)
 
 1. **Terraform** 1.10 or later. (1.5 is enough for one server with its state on your own disk.)
 2. **A domain name** you can add a DNS record to.
@@ -40,7 +137,7 @@ DraftMesh runs as one server, not a cluster. To handle more load, use a bigger m
    The configurations default to `ghcr.io/gordolabs/draftmesh_oss:latest`. Until the project publishes
    that image, the default does not work: use one of the two ways above.
 
-## Deploy one server
+## Deploy one server by hand
 
 ### DigitalOcean
 
@@ -94,7 +191,8 @@ DraftMesh runs as one server, not a cluster. To handle more load, use a bigger m
    `terraform output -raw setup_link_command` prints. The server's log holds a one-time link. Open it
    within 24 hours and create the owner account. Restarting the server prints a new link.
 3. **Close SSH** if you like: set `ssh_allowed_cidrs = []` and apply again. This changes the firewall
-   only, not the machine.
+   only, not the machine. On Google Cloud, also set `close_other_ssh = true`: the `default` network has a
+   rule of its own that opens SSH on every machine, and an empty list does not change that.
 
 If the page does not come up, sign in with the `ssh` output and read
 `/var/log/cloud-init-output.log`.

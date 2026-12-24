@@ -13,6 +13,7 @@
     "apps/*/test"
   ],
   // apps/web is a browser SPA (JSX + DOM + bundler resolution) and has its own
-  // tsconfig; the root `typecheck` script chains `tsc -p apps/web`.
-  "exclude": ["apps/web"]
+  // tsconfig; the root `typecheck` script chains `tsc -p apps/web`. apps/desktop
+  // (Electron: Node main process plus a DOM renderer) is chained the same way.
+  "exclude": ["apps/web", "apps/desktop"]
 }

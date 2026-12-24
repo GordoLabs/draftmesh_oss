@@ -1,0 +1,281 @@
+// The seams between the main-process modules, so each can be built and tested against fakes.
+import type {
+  Choice, ConnectOutcome, Credentials, DeploymentSettings, FieldErrors, SettingsInput, TargetId, TargetOptions, UserError,
+} from "./contract";
+
+/** Thrown by any module for a failure the user can act on; the manager turns it into a UserError. */
+export class DeployError extends Error {
+  readonly user: UserError;
+  constructor(user: UserError, options?: { cause?: unknown }) {
+    super(user.title, options);
+    this.name = "DeployError";
+    this.user = user;
+  }
+}
+
+/** A delete found nothing of the deployment in the account it was made in, although the state names resources. */
+export class NothingFoundError extends DeployError {
+  constructor(user: UserError) {
+    super(user);
+    this.name = "NothingFoundError";
+  }
+}
+
+// --- What is on disk -------------------------------------------------------
+
+/** One deployment, as persisted (no secrets). */
+export interface DeploymentRecord {
+  version: 1;
+  id: string;
+  target: TargetId;
+  createdAt: string;
+  settings: DeploymentSettings;
+  accountLabel: string | null;
+  /** The provider's stable id for the account (TargetAdapter.verify). The one thing accounts are compared by. */
+  accountId: string | null;
+  /** 40 hex characters: what `image.kind === "release"` builds. Changes only on upgrade. */
+  releaseCommit: string;
+  /** Written before the first apply starts; cleared only after a destroy that succeeded. */
+  hasResources: boolean;
+  /** The last apply finished. */
+  applied: boolean;
+  /** Some apply finished since the resources were created: the data disk exists, so its size is fixed. */
+  everApplied: boolean;
+  /** The address and zone of the last apply that finished; null before the first. */
+  deployedDns: { domain: string; dnsZone: string } | null;
+  /** The addresses and zones of applies since then that did not finish: a DNS record found there may be their own. */
+  attemptedDns: { domain: string; dnsZone: string }[] | null;
+  /** A delete started and has not finished: only another delete (or forget) may follow. */
+  removing: boolean;
+  /** The first-boot install failed, so the next follow() has to run it again. */
+  installFailed: boolean;
+  /** The site answered and the finishing steps completed. */
+  ready: boolean;
+  /** The user's address SSH is open to ("203.0.113.7/32"), or "" when closed. */
+  sshCidr: string;
+  /** `server`: how to reach it. */
+  server: { host: string; port: number; user: string } | null;
+  /** Pinned SSH host key fingerprint ("SHA256:..."); null means trust the next one and pin it. */
+  hostKey: string | null;
+  /** Outputs of the last apply. */
+  outputs: { publicIp: string; url: string } | null;
+}
+
+export interface DeploymentSecrets {
+  credentials?: StoredCredentials;
+  oidcClientSecret?: string;
+}
+
+/** Credentials once accepted. A file's contents are read when the user connects. */
+export type StoredCredentials =
+  | { target: "digitalocean"; token: string }
+  | { target: "aws"; kind: "keys"; accessKeyId: string; secretAccessKey: string; sessionToken?: string }
+  | { target: "aws"; kind: "profile"; profile: string }
+  | { target: "gcp"; serviceAccountJson: string }
+  | { target: "server" };
+
+export interface KeyPair {
+  /** OpenSSH format, unencrypted. */
+  privateKey: string;
+  /** One `ssh-ed25519 AAAA... draftmesh-deployer` line. */
+  publicKey: string;
+  /** Path of the private key file (mode 0600). */
+  privateKeyPath: string;
+}
+
+export interface DeploymentStore {
+  list(): Promise<DeploymentRecord[]>;
+  get(id: string): Promise<DeploymentRecord | null>;
+  /** Atomic replace. Creates the folder (mode 0700) with its frozen template copy on first save. */
+  save(record: DeploymentRecord): Promise<void>;
+  /** Deletes the folder. The caller has checked hasResources. */
+  remove(id: string): Promise<void>;
+  /** Replaces the frozen template copy with this app's (on upgrade). Never touches state. */
+  refreshTemplates(id: string): Promise<void>;
+  folder(id: string): string;
+  /** Session secrets win over remembered ones. */
+  secrets(id: string): Promise<DeploymentSecrets>;
+  secretsKind(id: string): Promise<"missing" | "session" | "remembered">;
+  setCredentials(id: string, credentials: StoredCredentials, remember: boolean): Promise<void>;
+  setClientSecret(id: string, secret: string): Promise<void>;
+  /** Created on first use. */
+  keyPair(id: string): Promise<KeyPair>;
+}
+
+/** Electron's safeStorage, or a fake. */
+export interface SecretBox {
+  available(): boolean;
+  encrypt(plain: string): Buffer;
+  decrypt(sealed: Buffer): string;
+}
+
+// --- Terraform -------------------------------------------------------------
+
+export interface TerraformRun {
+  /** The configuration folder's name under deploy/terraform. */
+  root: TargetId;
+  /** The deployment folder (DeploymentStore.folder). */
+  folder: string;
+  /** Written to a .tfvars.json file; never a secret. */
+  vars: Record<string, unknown>;
+  /** Provider credentials and TF_VAR_* secrets, for the child process only. */
+  env: Record<string, string>;
+  /** Strings to redact from anything reported. */
+  redact: string[];
+  signal?: AbortSignal;
+}
+
+export interface PlannedChange {
+  /** Such as "aws_instance.this". */
+  address: string;
+  type: string;
+  action: "create" | "update" | "delete" | "replace";
+}
+
+export interface TerraformEvent {
+  kind: "init" | "start" | "progress" | "done" | "error";
+  address?: string;
+  action?: "create" | "update" | "delete" | "read";
+  elapsedSeconds?: number;
+  message: string;
+}
+
+export interface Terraform {
+  /** Downloads and verifies the pinned Terraform when it is not there yet. */
+  ensure(onProgress: (fraction: number) => void): Promise<void>;
+  /** init and plan; the plan file stays in the folder for apply. Refuses to delete the data disk. */
+  plan(run: TerraformRun, onEvent: (e: TerraformEvent) => void): Promise<PlannedChange[]>;
+  /** Applies the plan file from the last plan(), then deletes it. */
+  apply(run: TerraformRun, onEvent: (e: TerraformEvent) => void): Promise<void>;
+  /** Drops the plan file. */
+  discard(folder: string): Promise<void>;
+  /**
+   * Plans the delete, then awaits `beforeChange`, then deletes. A failure before that call changed
+   * nothing. Throws NothingFoundError, before it, when the account holds none of the resources.
+   */
+  destroy(run: TerraformRun, onEvent: (e: TerraformEvent) => void, beforeChange: () => Promise<void>): Promise<void>;
+  outputs(run: TerraformRun): Promise<Record<string, string>>;
+}
+
+// --- Targets ---------------------------------------------------------------
+
+export interface TargetContext {
+  credentials: StoredCredentials;
+  record: DeploymentRecord;
+  keyPair: KeyPair;
+}
+
+export interface TargetAdapter {
+  id: TargetId;
+  /** Checks the credentials against the provider and names the account. Throws DeployError. */
+  verify(credentials: StoredCredentials): Promise<{ accountId: string; accountLabel: string }>;
+  options(credentials: StoredCredentials, region: string | undefined): Promise<TargetOptions>;
+  /** Target-specific settings checks, on top of the shared ones. */
+  validate(settings: SettingsInput): FieldErrors;
+  /**
+   * Last checks and preparation before the plan: enabled APIs, name collisions, registering the SSH
+   * key (DigitalOcean). Must be safe to repeat. Returns variables the preparation produced.
+   */
+  prepare(ctx: TargetContext): Promise<Record<string, unknown>>;
+  /** Terraform variables, except extra_env, which the manager passes in the environment. */
+  vars(ctx: TargetContext, prepared: Record<string, unknown>): Record<string, unknown>;
+  /** Provider credentials for the Terraform process. */
+  env(credentials: StoredCredentials): Record<string, string>;
+  secretsOf(credentials: StoredCredentials): string[];
+  /** After a destroy: removes what prepare() made outside Terraform. Best effort. */
+  cleanup(ctx: TargetContext): Promise<void>;
+  /** How to sign in once the machine is up. */
+  ssh(record: DeploymentRecord): { host: string; port: number; user: string };
+  /** Plain names for resource types, such as { aws_instance: "Server" }. */
+  resourceLabels: Record<string, string>;
+  pricingUrl: string | null;
+  /** The commands (run over SSH) that print the first-boot log. null when the log is Terraform's. */
+  bootLogCommand: string | null;
+}
+
+// --- SSH and the steps after apply -----------------------------------------
+
+export interface SshTarget {
+  host: string;
+  port: number;
+  user: string;
+  auth: { privateKey: string; passphrase?: string } | { password: string };
+  /** Refuse any other host key. null accepts the first and reports it through onHostKey. */
+  hostKey: string | null;
+  onHostKey?: (fingerprint: string) => void;
+}
+
+export interface ExecResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+export interface Ssh {
+  /** Connects, runs one command, disconnects. Throws DeployError on connection failure. */
+  exec(target: SshTarget, command: string, options?: { timeoutMs?: number; signal?: AbortSignal }): Promise<ExecResult>;
+}
+
+export interface ServerOnboarding {
+  /**
+   * `server` target: sign in with the user's password or key, check the machine (Linux, systemd,
+   * root or passwordless sudo, free ports 80 and 443, memory) and install the app's public key.
+   */
+  connect(input: {
+    credentials: Extract<Credentials, { target: "server" }>;
+    /** Contents of the picked key file, when that is the auth. */
+    privateKey?: string;
+    appKey: KeyPair;
+  }): Promise<ConnectOutcome & { hostKey?: string }>;
+  /**
+   * Stops the DraftMesh containers and leaves the documents, then takes the app's public key off the
+   * server again. Awaits `beforeChange` once signed in, before anything is stopped.
+   */
+  stopServer(target: SshTarget, publicKey: string, beforeChange: () => Promise<void>): Promise<void>;
+}
+
+export interface FinishUpdate {
+  publicIp: string;
+  dnsState: "waiting" | "resolved" | "wrong";
+  dnsFound: string[];
+  installState: "pending" | "active" | "done" | "failed";
+  installLines: string[];
+  siteState: "pending" | "active" | "done" | "failed";
+  setupUrl: string | null;
+}
+
+/** Where the site is, and so whose answers at its name count. */
+export interface Site {
+  domain: string;
+  publicIp: string;
+  /**
+   * The name must resolve to publicIp (clouds). Without it (a server the user has, perhaps behind a
+   * proxy), another address also counts once the server itself holds a certificate for the domain.
+   */
+  exactAddress: boolean;
+}
+
+export interface Finisher {
+  /**
+   * Follows a new machine until the site answers: DNS, boot log, setup link, certificate, health.
+   * Calls onUpdate on every change. Resolves when https://<domain>/v1/health answers 200 and the name
+   * leads to this machine (see Site); throws DeployError when the install failed or a wait ran out;
+   * stops on `signal`.
+   */
+  follow(input: Site & {
+    ssh: SshTarget;
+    bootLogCommand: string | null;
+    /** Run the installed bootstrap.sh again first, and follow that run's log instead. */
+    rerunInstall: boolean;
+    signal: AbortSignal;
+    onUpdate: (u: FinishUpdate) => void;
+  }): Promise<void>;
+  /** Reads the newest setup link; with `restart`, restarts DraftMesh first. null: owner exists. */
+  setupLink(ssh: SshTarget, site: Site, restart: boolean): Promise<string | null>;
+  /** The public IPv4 address a server is reached at, asked from the server itself; null when unknown. */
+  serverIpv4(ssh: SshTarget): Promise<string | null>;
+  /** This computer's public IPv4 address. */
+  publicIpv4(): Promise<string>;
+}
+
+export type { Choice };

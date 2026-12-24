@@ -84,6 +84,9 @@ and `data/.draftmesh/` with the meta database and version history) and `caddy/` 
   `build_from_git` or `extra_env` **replaces the machine**: Terraform destroys it, creates a new
   one, and the new one mounts the same disk and keeps the same address. Expect a few minutes of
   downtime. The bootstrap script formats the disk only when it is empty.
+- **A new machine size** (`size`, `machine_type`) turns the machine off and on again, which takes a few
+  minutes. On DigitalOcean the system disk keeps its size, so you can go back to a smaller Droplet
+  later, but DigitalOcean refuses a size whose disk is smaller than the one the Droplet has.
 - **`server/`.** The folder is on the server's own disk unless you name a `data_device`. A change
   re-runs the script on the same server, which restarts the containers with the new settings.
 - **Backups are yours to arrange**: snapshot the data disk, or copy the folder. On AWS,
@@ -98,7 +101,13 @@ and `data/.draftmesh/` with the meta database and version history) and `caddy/` 
   `terraform.tfvars` and state files are git-ignored here.
 - **SSH.** AWS and DigitalOcean open port 22 only to `ssh_allowed_cidrs`; Google Cloud opens it to
   Google's Identity-Aware Proxy range, which is what `gcloud compute ssh --tunnel-through-iap` uses.
-  You can close it (an empty list) once the owner account exists.
+  You can close it (an empty list) once the owner account exists. To sign in to Google Cloud with a
+  plain SSH client instead, set `ssh_public_key` (the text of your `.pub` file) and your own address in
+  `ssh_allowed_cidrs`, then sign in as `draftmesh`. That turns OS Login off for this VM.
+  Google's `default` network also has a rule of its own (`default-allow-ssh`) that opens port 22 of
+  every VM to everyone, and an empty `ssh_allowed_cidrs` does not change that. Set
+  `close_other_ssh = true` to refuse SSH to this VM from everywhere but `ssh_allowed_cidrs`, whatever
+  the network's other rules allow at the usual priority (1000) or below. It is off by default.
 - **One machine.** DraftMesh keeps its meta database in SQLite on local disk, so these run one
   server, not a cluster. Pick a bigger machine rather than more of them.
 - **Docker's installer.** When the machine has no Docker, the script installs it with Docker's

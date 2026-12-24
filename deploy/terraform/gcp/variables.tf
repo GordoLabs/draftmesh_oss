@@ -63,10 +63,22 @@ variable "network" {
   default     = "default"
 }
 
+variable "ssh_public_key" {
+  description = "An SSH public key (the contents of a .pub file) allowed to sign in as the `draftmesh` user, who can run sudo; it turns OS Login off for this VM. Empty leaves sign-in to `gcloud compute ssh`."
+  type        = string
+  default     = ""
+}
+
 variable "ssh_allowed_cidrs" {
   description = "The address ranges allowed to reach SSH. The default is Google's Identity-Aware Proxy range, which is what `gcloud compute ssh --tunnel-through-iap` comes from. An empty list closes SSH."
   type        = list(string)
   default     = ["35.235.240.0/20"]
+}
+
+variable "close_other_ssh" {
+  description = "Refuse SSH to this VM from everywhere but var.ssh_allowed_cidrs, also when another rule of the network allows it, as the default-allow-ssh rule of Google's `default` network does. False leaves the network's own rules in force."
+  type        = bool
+  default     = false
 }
 
 variable "dns_managed_zone" {

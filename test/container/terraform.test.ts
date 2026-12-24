@@ -90,6 +90,12 @@ describe("deploy/terraform configurations", () => {
     expect(readRepoFile(`${TF}/README.md`)).toContain(`[\`${root}/\`](${root})`);
   });
 
+  it("gcp: closing SSH to others is opt-in and documented", () => {
+    const variables = readRepoFile(`${TF}/gcp/variables.tf`);
+    expect(variables).toMatch(/^variable "close_other_ssh" \{\n[^}]*default\s*= false\n\}/m);
+    expect(readRepoFile(`${TF}/README.md`)).toContain("`close_other_ssh = true`");
+  });
+
   it("names no hosted hostname or address", () => {
     for (const file of terraformFiles()) expect(hostedIdentifierFindings(file, readRepoFile(file))).toEqual([]);
   });

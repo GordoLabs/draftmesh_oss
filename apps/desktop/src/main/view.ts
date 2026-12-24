@@ -1,0 +1,127 @@
+// What the renderer is shown, computed from what main knows.
+import { isDeepStrictEqual } from "node:util";
+import type { DeploymentSettings, DeploymentView, Finishing, PlanReview, ProgressStep, Stage, TargetOptions, UserError } from "../shared/contract";
+import type { DeploymentRecord, PlannedChange, TargetAdapter, TerraformRun } from "../shared/internal";
+import { OTHER_LABEL } from "./progress";
+
+const MACHINES: ReadonlySet<string> = new Set(["aws_instance", "google_compute_instance", "digitalocean_droplet"]);
+const FIREWALLS: ReadonlySet<string> = new Set(["aws_security_group", "google_compute_firewall", "digitalocean_firewall"]);
+
+export const isMachine = (c: PlannedChange): boolean => MACHINES.has(c.type);
+export const isFirewallOnly = (c: PlannedChange): boolean => FIREWALLS.has(c.type) && c.action !== "replace";
+
+/** Edits to a deployment that has resources. They reach the record only when their plan is applied. */
+export interface Pending {
+  settings?: DeploymentSettings;
+  /** As SettingsInput: "" clears it. */
+  clientSecret?: string;
+  releaseCommit?: string;
+  /** With these edits, the user has said what the client secret is (Entry.secretKnown). */
+  secretKnown?: boolean;
+}
+
+/** A reviewed plan and what it was made from. */
+export interface Planned {
+  run: TerraformRun;
+  changes: PlannedChange[];
+  settings: DeploymentSettings;
+  releaseCommit: string;
+  sshCidr: string;
+}
+
+/** One deployment while the app runs. Holds secrets (setupUrl, pending, planned.run): only toView leaves main. */
+export interface Runtime {
+  record: DeploymentRecord;
+  pending: Pending | null;
+  planned: Planned | null;
+  stage: Stage;
+  progress: ProgressStep[];
+  review: PlanReview | null;
+  finishing: Finishing | null;
+  error: UserError | null;
+  problem: UserError | null;
+  credentials: DeploymentView["credentials"];
+  hasClientSecret: boolean;
+  options: TargetOptions | null;
+  setupUrl: string | null;
+  /** The last delete, in this run of the app, failed in a way that allows giving the deployment up. */
+  givenUp: boolean;
+}
+
+/** Saving a form without changing anything is not an edit. */
+function hasEdits({ record, pending, hasClientSecret }: Runtime): boolean {
+  if (!pending) return false;
+  return (pending.settings !== undefined && !isDeepStrictEqual(pending.settings, record.settings)) ||
+    (pending.clientSecret !== undefined && (pending.clientSecret !== "" || hasClientSecret)) ||
+    (pending.releaseCommit !== undefined && pending.releaseCommit !== record.releaseCommit);
+}
+
+/** Whether discardPlan() has something to drop, and something sound to go back to. */
+export function canDiscard(rt: Runtime): boolean {
+  const { applied, hasResources, removing } = rt.record;
+  if (removing) return false;
+  if (rt.stage === "review") return true;
+  if (rt.stage === "ready" || rt.stage === "finishing") return hasEdits(rt);
+  // Planning clears `finishing`, so a failure that still has it is one of the finishing steps.
+  return rt.stage === "failed" && (applied || !hasResources) && (rt.finishing === null || hasEdits(rt));
+}
+
+/** Whether forget() may drop a deployment that has resources. */
+export function canAbandon({ record, stage, givenUp }: Runtime): boolean {
+  if (!record.hasResources || stage === "removing") return false;
+  // The user's own server costs nothing here, and a delete the app was closed in has failed too.
+  return givenUp || (record.target === "server" && record.removing);
+}
+
+export function toView(rt: Runtime, appCommit: string): DeploymentView {
+  const { record, pending } = rt;
+  return structuredClone({
+    id: record.id,
+    target: record.target,
+    stage: rt.stage,
+    createdAt: record.createdAt,
+    settings: pending?.settings ?? record.settings,
+    hasClientSecret: pending?.clientSecret === undefined ? rt.hasClientSecret : pending.clientSecret !== "",
+    credentials: rt.credentials,
+    accountLabel: record.accountLabel,
+    hasResources: record.hasResources,
+    url: record.settings.domain ? `https://${record.settings.domain}` : "",
+    progress: rt.progress,
+    review: rt.review,
+    finishing: rt.finishing,
+    error: rt.error,
+    problem: rt.problem,
+    removalFailed: rt.stage === "failed" && record.removing,
+    canAbandon: canAbandon(rt),
+    canDiscard: canDiscard(rt),
+    diskFixed: record.target !== "server" && record.everApplied,
+    sshOpen: record.target !== "server" && record.hasResources && record.sshCidr !== "",
+    releaseCommit: record.releaseCommit,
+    upgradeAvailable: canUpgrade(record, appCommit),
+  });
+}
+
+/** An app run from source without its bundler carries no release (all zeros). */
+export const canUpgrade = (record: DeploymentRecord, appCommit: string): boolean =>
+  record.applied && record.settings.image.kind === "release" && record.releaseCommit !== appCommit && !/^0*$/.test(appCommit);
+
+export const labeller = (record: DeploymentRecord, adapter: TargetAdapter) => (type: string): string =>
+  record.target === "server" && type === "terraform_data"
+    ? `Install DraftMesh on ${record.server?.host ?? "your server"}`
+    : adapter.resourceLabels[type] ?? OTHER_LABEL;
+
+export function toReview(changes: PlannedChange[], labelOf: (type: string) => string, monthlyUsd: number | null, pricingUrl: string | null): PlanReview {
+  const count = (...actions: PlannedChange["action"][]) => {
+    const totals = new Map<string, number>();
+    for (const c of changes) if (actions.includes(c.action)) totals.set(labelOf(c.type), (totals.get(labelOf(c.type)) ?? 0) + 1);
+    return [...totals].map(([label, n]) => ({ label, count: n }));
+  };
+  return {
+    create: count("create"),
+    change: count("update", "replace"),
+    remove: count("delete"),
+    replacesMachine: changes.some((c) => isMachine(c) && c.action === "replace"),
+    monthlyUsd,
+    pricingUrl: monthlyUsd === null ? pricingUrl : null,
+  };
+}

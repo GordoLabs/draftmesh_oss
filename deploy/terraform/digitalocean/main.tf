@@ -31,6 +31,10 @@ resource "digitalocean_droplet" "this" {
   volume_ids = [digitalocean_volume.data.id]
   # cloud-init runs user data once per Droplet, so a changed script means a new Droplet.
   user_data = module.bootstrap.script
+
+  # Growing the system disk cannot be undone, and would rule out every size with a smaller one. The
+  # documents are on the volume.
+  resize_disk = false
 }
 
 resource "digitalocean_reserved_ip_assignment" "this" {

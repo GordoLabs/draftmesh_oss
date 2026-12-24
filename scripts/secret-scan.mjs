@@ -55,11 +55,12 @@ export const HOSTNAME_ALLOWED_FILES = Object.freeze(["README.md", "SECURITY.md"]
 
 /**
  * Files where the hosting vendor's name may appear: the self-hosting templates, settings and
- * pipelines under deploy/ offer it as one of the clouds a user can deploy to, and the documents
- * about deploying (and the test of those settings) say so.
+ * pipelines under deploy/ offer it as one of the clouds a user can deploy to, the desktop app walks
+ * a user through that, and the documents about deploying (and the test of those settings) say so.
  */
 export const INFRA_VENDOR_ALLOWED_FILES = Object.freeze([
   "deploy/**",
+  "apps/desktop/**",
   "test/deploy/**",
   "README.md",
   "docs/README.md",

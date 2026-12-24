@@ -1,0 +1,146 @@
+import type { DeploymentView, FieldErrors, SettingsInput, TargetId } from "../../src/shared/contract";
+import type {
+  DeploymentRecord, DeploymentSecrets, DeploymentStore, Finisher, FinishUpdate, PlannedChange, ServerOnboarding, TargetAdapter,
+  Terraform, TerraformRun,
+} from "../../src/shared/internal";
+import { createManager, type ManagerDeps } from "../../src/main/manager";
+
+export const COMMIT = "a".repeat(40);
+export const NEWER = "b".repeat(40);
+export const DOMAIN = "docs.example.com";
+export const SETUP_URL = `https://${DOMAIN}/auth/setup?token=one-time-value`;
+export const PRIVATE_KEY = "fake-private-key-for-tests";
+export const TOKEN = "fake-provider-token";
+
+export const change = (type: string, action: PlannedChange["action"] = "create"): PlannedChange => ({ address: `${type}.this`, type, action });
+export const NEW_MACHINE = [change("digitalocean_volume"), change("digitalocean_droplet"), change("digitalocean_firewall")];
+
+export const input = (over: Partial<SettingsInput> = {}): SettingsInput => ({
+  domain: DOMAIN, name: "draftmesh", region: "nyc3", zone: "", size: "s-2vcpu-4gb", diskGb: 20, dnsZone: "",
+  signIn: { kind: "builtin" }, image: { kind: "release" }, ...over,
+});
+
+export function record(over: Partial<DeploymentRecord> = {}): DeploymentRecord {
+  return {
+    version: 1, id: "one", target: "digitalocean", createdAt: "2026-01-02T03:04:05.000Z", settings: input(), accountLabel: "Acme", accountId: "id-acme",
+    releaseCommit: COMMIT, hasResources: true, applied: true, everApplied: true, deployedDns: { domain: DOMAIN, dnsZone: "" }, attemptedDns: null,
+    removing: false, installFailed: false, ready: true, sshCidr: "203.0.113.7/32", server: null, hostKey: "SHA256:old",
+    outputs: { publicIp: "203.0.113.50", url: `https://${DOMAIN}` }, ...over,
+  };
+}
+
+export const update = (over: Partial<FinishUpdate> = {}): FinishUpdate => ({
+  publicIp: "203.0.113.50", dnsState: "resolved", dnsFound: [], installState: "done", installLines: [], siteState: "done",
+  setupUrl: SETUP_URL, ...over,
+});
+
+/** A promise to hold a fake at, and let go later. */
+export function gate(): { wait: Promise<void>; open(): void } {
+  let open = (): void => undefined;
+  return { wait: new Promise((done) => (open = done)), open: () => open() };
+}
+
+export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDeps> = {}) {
+  /** Everything with a side effect, in order. */
+  const log: string[] = [];
+  const saved = new Map(records.map((r) => [r.id, structuredClone(r)]));
+  const secrets = new Map<string, DeploymentSecrets>(records.map((r) => [r.id, { credentials: { target: "digitalocean", token: TOKEN } }]));
+  const views: DeploymentView[] = [];
+  const removed: string[] = [];
+  const opened: string[] = [];
+  const runs: TerraformRun[] = [];
+  const state = {
+    account: { accountId: "id-acme", accountLabel: "Acme" },
+    ip: "203.0.113.7",
+    plan: NEW_MACHINE as PlannedChange[],
+    outputs: { public_ip: "203.0.113.50" } as Record<string, string>,
+    fields: {} as FieldErrors,
+    prepared: [] as DeploymentRecord[],
+  };
+
+  const store: DeploymentStore = {
+    list: async () => [...saved.values()].map((r) => structuredClone(r)),
+    get: async (id) => saved.get(id) ?? null,
+    save: async (r) => {
+      log.push(`save resources=${r.hasResources} applied=${r.applied} ready=${r.ready} ssh=${r.sshCidr || "closed"}`);
+      saved.set(r.id, structuredClone(r));
+    },
+    remove: async (id) => void (log.push("remove folder"), saved.delete(id)),
+    refreshTemplates: async () => void log.push("refresh templates"),
+    folder: (id) => `/deployments/${id}`,
+    secrets: async (id) => ({ ...secrets.get(id) }),
+    secretsKind: async (id) => (secrets.get(id)?.credentials ? "session" : "missing"),
+    setCredentials: async (id, credentials) => void secrets.set(id, { ...secrets.get(id), credentials }),
+    setClientSecret: async (id, secret) => {
+      log.push("set client secret");
+      secrets.set(id, { ...secrets.get(id), oidcClientSecret: secret || undefined });
+    },
+    keyPair: async () => ({ privateKey: PRIVATE_KEY, publicKey: "ssh-ed25519 AAAA test", privateKeyPath: "/key" }),
+  };
+  const terraform: Terraform = {
+    ensure: async (onProgress) => onProgress(1),
+    plan: async (run) => (runs.push(run), log.push("plan"), state.plan),
+    apply: async () => void log.push("apply"),
+    discard: async () => void log.push("discard"),
+    destroy: async (_run, _onEvent, beforeChange) => (await beforeChange(), void log.push("destroy")),
+    outputs: async () => state.outputs,
+  };
+  const adapter = (id: TargetId): TargetAdapter => ({
+    id,
+    verify: async () => state.account,
+    options: async () => ({
+      regions: [], zones: [], dnsZones: [], defaults: { region: "", zone: "", size: "" }, notices: [],
+      sizes: [{ value: "s-2vcpu-4gb", label: "Basic", monthlyUsd: 24 }],
+    }),
+    validate: () => ({}),
+    prepare: async ({ record: r }) => (state.prepared.push(r), { prepared: true }),
+    vars: ({ record: r }, prepared) => ({ ssh: r.sshCidr, commit: r.releaseCommit, domain: r.settings.domain, ...prepared }),
+    env: () => ({ PROVIDER_TOKEN: TOKEN }),
+    secretsOf: (c) => (c.target === "digitalocean" ? [c.token] : []),
+    cleanup: async () => void log.push("cleanup"),
+    ssh: (r) => (id === "server" ? r.server! : { host: r.outputs!.publicIp, port: 22, user: "root" }),
+    resourceLabels: { digitalocean_droplet: "Server", digitalocean_volume: "Documents disk", digitalocean_firewall: "Firewall" },
+    pricingUrl: "https://example.com/prices",
+    bootLogCommand: id === "server" ? null : "read the log",
+  });
+  const finisher: Finisher = {
+    follow: async ({ onUpdate, ssh }) => {
+      log.push("follow");
+      ssh.onHostKey?.("SHA256:new");
+      onUpdate(update());
+    },
+    setupLink: async () => SETUP_URL,
+    serverIpv4: async () => null,
+    publicIpv4: async () => state.ip,
+  };
+  const onboarding: ServerOnboarding = {
+    connect: async ({ credentials: c }) => c.acceptedFingerprint
+      ? { kind: "connected", accountLabel: `${c.user}@${c.host}`, hostKey: c.acceptedFingerprint }
+      : { kind: "confirmHostKey", fingerprint: "SHA256:shown" },
+    stopServer: async (_target, _key, beforeChange) => (await beforeChange(), void log.push("stop server")),
+  };
+  const released: string[] = [];
+  const deps: ManagerDeps = {
+    store, terraform, finisher, onboarding,
+    targets: { digitalocean: adapter("digitalocean"), aws: adapter("aws"), gcp: adapter("gcp"), server: adapter("server") },
+    validateSettings: () => state.fields,
+    extraEnv: (s, secret): Record<string, string> => (s.signIn.kind === "oidc" ? { SECRET: secret ?? "none" } : {}),
+    awsProfiles: async () => ["default"],
+    picker: { pick: async () => ({ ref: "r", name: "key.json" }), read: async () => "{}", release: (ref) => void released.push(ref) },
+    resolve4: async () => ["203.0.113.60"],
+    version: "0.1.0",
+    platform: "darwin",
+    releaseCommit: COMMIT,
+    canRemember: () => true,
+    openExternal: async (url) => void opened.push(url),
+    copyText: () => undefined,
+    revealFolder: async () => undefined,
+    now: () => new Date("2026-01-02T03:04:05.000Z"),
+    onChange: (view) => void views.push(view),
+    onRemoved: (id) => void removed.push(id),
+    ...over,
+  };
+  const manager = createManager(deps);
+  const view = async (id = "one"): Promise<DeploymentView> => (await manager.list()).find((v) => v.id === id)!;
+  return { manager, deps, log, saved, secrets, views, removed, opened, released, runs, state, view };
+}

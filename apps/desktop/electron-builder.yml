@@ -1,0 +1,82 @@
+# Installers for the desktop app. Run through scripts/package.mjs, which bundles first.
+appId: org.draftmesh.deployer
+productName: DraftMesh Deployer
+copyright: Copyright DraftMesh contributors
+artifactName: DraftMesh-Deployer-${version}-${os}-${arch}.${ext}
+publish: null
+npmRebuild: false
+
+directories:
+  output: release
+  buildResources: build-resources
+
+# The Linux package needs a home page.
+extraMetadata:
+  homepage: https://github.com/GordoLabs/draftmesh_oss
+
+# dist/ is self-contained: nothing from node_modules is needed at run time.
+files:
+  - dist/**
+  - package.json
+  - "!**/node_modules/**"
+
+extraResources:
+  # Each deployment gets its own copy of these. The exclusions keep a developer's own settings,
+  # state and credentials out of the installer.
+  - from: ../../deploy/terraform
+    to: terraform
+    filter:
+      - "**/*"
+      - "!**/.terraform*"
+      - "!**/.terraform*/**"
+      - "!**/*.tfstate*"
+      - "!**/*.tfvars"
+      - "!**/*.tfvars.json"
+      - "!**/*_override.tf"
+      - "!**/*.tfplan"
+      - "!env.sh"
+  - from: locks
+    to: locks
+
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+
+mac:
+  category: public.app-category.developer-tools
+  icon: icon-mac.png
+  hardenedRuntime: true
+  target:
+    - target: dmg
+      arch: [arm64, x64]
+    - target: zip
+      arch: [arm64, x64]
+
+win:
+  icon: icon.png
+  target:
+    - target: nsis
+      arch: [x64]
+
+nsis:
+  oneClick: true
+  perMachine: false
+  # The app's data folder holds the only record of the user's servers.
+  deleteAppDataOnUninstall: false
+
+linux:
+  icon: icon.png
+  executableName: draftmesh-deployer
+  category: Development
+  maintainer: DraftMesh contributors
+  synopsis: Sets up a DraftMesh server
+  target:
+    - target: AppImage
+      arch: [x64]
+    - target: deb
+      arch: [x64]
+
+deb:
+  packageName: draftmesh-deployer

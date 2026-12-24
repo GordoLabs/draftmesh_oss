@@ -1,0 +1,257 @@
+// The one contract between the window (renderer) and the app (main process). The renderer never sees
+// a secret again after it has sent it, never names a file path, and never sends a command: it picks
+// from the methods of DeployerApi, and main validates every argument.
+
+export const TARGET_IDS = ["digitalocean", "aws", "gcp", "server"] as const;
+export type TargetId = (typeof TARGET_IDS)[number];
+
+/** A file the user picked in a dialog main opened. Main keeps the path; the renderer gets a handle. */
+export interface PickedFile {
+  ref: string;
+  name: string;
+}
+
+/** What the "connect" step sends. Held by main, in memory unless `remember` was asked for. */
+export type Credentials =
+  | { target: "digitalocean"; token: string }
+  | { target: "aws"; kind: "keys"; accessKeyId: string; secretAccessKey: string; sessionToken?: string }
+  | { target: "aws"; kind: "profile"; profile: string }
+  | { target: "gcp"; keyFileRef: string }
+  | {
+      target: "server";
+      host: string;
+      port: number;
+      user: string;
+      /** Used once, to install the app's own SSH key; never stored. */
+      auth: { kind: "password"; password: string } | { kind: "keyFile"; keyFileRef: string; passphrase?: string };
+      /** The SHA256 host-key fingerprint the user confirmed; absent on the first try. */
+      acceptedFingerprint?: string;
+    };
+
+export interface Choice {
+  value: string;
+  label: string;
+  /** Short secondary text, such as "2 vCPU, 4 GB memory". */
+  detail?: string;
+  /** US dollars per month, only when the provider's API gave it. */
+  monthlyUsd?: number;
+  memoryMb?: number;
+}
+
+/** The pick lists for the settings step. An empty list means the target has no such setting. */
+export interface TargetOptions {
+  regions: Choice[];
+  /** Google Cloud only: the zones of the asked-for region. */
+  zones: Choice[];
+  sizes: Choice[];
+  /** DNS zones this account hosts. The app can create the record itself in one of these. */
+  dnsZones: Choice[];
+  /** What to preselect. */
+  defaults: { region: string; zone: string; size: string };
+  /** Problems worth showing that do not stop the user (such as "could not list DNS zones"). */
+  notices: string[];
+}
+
+export type SignInSettings =
+  | { kind: "builtin" }
+  | { kind: "oidc"; issuer: string; clientId: string; name: string };
+
+export type ImageSettings =
+  /** Built on the server from the source commit this deployment is pinned to. */
+  | { kind: "release" }
+  | { kind: "custom"; image: string };
+
+export interface DeploymentSettings {
+  domain: string;
+  /** Names the cloud resources. Unused by `server`. */
+  name: string;
+  region: string;
+  zone: string;
+  size: string;
+  diskGb: number;
+  /** A dnsZones value, or "" when the user creates the record. */
+  dnsZone: string;
+  signIn: SignInSettings;
+  image: ImageSettings;
+}
+
+/** `clientSecret`: undefined keeps the stored one, "" clears it. */
+export interface SettingsInput extends DeploymentSettings {
+  clientSecret?: string;
+}
+
+/** Field name (a key of SettingsInput, or "issuer" | "clientId" | "oidcName" | "image") to message. */
+export type FieldErrors = Record<string, string>;
+
+export interface UserError {
+  /** One sentence: what went wrong. */
+  title: string;
+  /** What to do about it, in plain words. Never a command to run. */
+  hint: string;
+  /** Raw output for a "Show details" disclosure, already redacted. */
+  detail?: string;
+}
+
+export type Result<T> = { ok: true; value: T } | { ok: false; error: UserError; fields?: FieldErrors };
+
+export type ConnectOutcome =
+  | { kind: "connected"; accountLabel: string }
+  /** `server` only: ask the user to confirm the fingerprint, then connect again with it. */
+  | {
+      kind: "confirmHostKey";
+      fingerprint: string;
+      /** The fingerprint this address had before, when it is a different one: warn, don't greet. */
+      previous?: string;
+    };
+
+export type Stage =
+  /** Being configured; nothing exists yet. */
+  | "draft"
+  /** Terraform is working out the plan. */
+  | "planning"
+  /** `review` is set; waiting for the user's go-ahead. */
+  | "review"
+  | "applying"
+  /** The machine exists; `finishing` is set (DNS, install, certificate). */
+  | "finishing"
+  | "ready"
+  /** `error` is set. `hasResources` says whether anything may exist (and cost money). */
+  | "failed"
+  | "removing";
+
+export type StepState = "pending" | "active" | "done" | "failed";
+
+export interface ProgressStep {
+  id: string;
+  label: string;
+  state: StepState;
+  /** For example "12 s". */
+  note?: string;
+}
+
+export interface PlanReview {
+  create: { label: string; count: number }[];
+  change: { label: string; count: number }[];
+  remove: { label: string; count: number }[];
+  /** The machine is replaced: a few minutes of downtime, documents kept. */
+  replacesMachine: boolean;
+  /** The server's price from the provider's API (the documents disk is extra); null when unknown. */
+  monthlyUsd: number | null;
+  /** Where to look up prices when monthlyUsd is null. */
+  pricingUrl: string | null;
+}
+
+export interface Finishing {
+  publicIp: string;
+  dns: {
+    /** True when the app created the record in a hosted zone. */
+    automatic: boolean;
+    state: "waiting" | "resolved" | "wrong";
+    /** The addresses the name resolves to now, when `wrong`. */
+    found: string[];
+  };
+  install: { state: StepState; lines: string[] };
+  site: { state: StepState };
+  /** A one-time setup link has been read. The link itself never reaches the renderer. */
+  setupLinkReady: boolean;
+}
+
+export interface DeploymentView {
+  id: string;
+  target: TargetId;
+  stage: Stage;
+  createdAt: string;
+  settings: DeploymentSettings;
+  hasClientSecret: boolean;
+  /** "missing": the user must reconnect before a cloud action. */
+  credentials: "missing" | "session" | "remembered";
+  accountLabel: string | null;
+  /** Something may exist in the cloud account or on the server. */
+  hasResources: boolean;
+  url: string;
+  progress: ProgressStep[];
+  review: PlanReview | null;
+  finishing: Finishing | null;
+  error: UserError | null;
+  /** The last remote access, setup link or similar request failed; the deployment itself is as it was. */
+  problem: UserError | null;
+  /** stage "failed" because a delete stopped part-way: "try again" means destroy(), never plan(). */
+  removalFailed: boolean;
+  /**
+   * forget(id, true) would be accepted: a delete of the user's own server failed, or the last delete
+   * of a cloud deployment found nothing of it in the account. The stage can be any that is at rest.
+   */
+  canAbandon: boolean;
+  /** discardPlan() would be accepted: it drops a plan, a failed plan, or edits not deployed yet. */
+  canDiscard: boolean;
+  /** The documents disk can no longer be changed. */
+  diskFixed: boolean;
+  /** Clouds only: SSH is reachable from the user's address. */
+  sshOpen: boolean;
+  /** The commit the server runs or will run, for `image.kind === "release"`. */
+  releaseCommit: string;
+  /** This app carries a newer release than the deployment runs. */
+  upgradeAvailable: boolean;
+}
+
+export interface AppInfo {
+  version: string;
+  platform: "darwin" | "win32" | "linux";
+  releaseCommit: string;
+  /** The OS can encrypt remembered credentials. When false, `remember` is refused. */
+  canRemember: boolean;
+}
+
+/** The links the renderer may ask main to open. Main owns the URLs. */
+export const LINK_IDS = [
+  "do-signup", "do-token", "aws-signup", "aws-keys", "aws-pricing", "gcp-signup", "gcp-service-accounts",
+  "gcp-compute-api", "gcp-pricing", "deployment-guide",
+] as const;
+export type LinkId = (typeof LINK_IDS)[number];
+
+export interface DeployerApi {
+  appInfo(): Promise<AppInfo>;
+  list(): Promise<DeploymentView[]>;
+  /** Called with the full view after every change. Returns the unsubscribe function. */
+  onChange(listener: (view: DeploymentView) => void): () => void;
+  /** Called with the id after a deployment is removed from the list. */
+  onRemoved(listener: (id: string) => void): () => void;
+
+  create(target: TargetId): Promise<Result<DeploymentView>>;
+  pickFile(purpose: "gcp-key" | "ssh-key"): Promise<PickedFile | null>;
+  awsProfiles(): Promise<string[]>;
+  connect(id: string, credentials: Credentials, remember: boolean): Promise<Result<ConnectOutcome>>;
+  options(id: string, region?: string): Promise<Result<TargetOptions>>;
+  saveSettings(id: string, input: SettingsInput): Promise<Result<DeploymentView>>;
+
+  /** Starts planning; follow the view. Also how a failed or ready deployment is changed. */
+  plan(id: string): Promise<Result<null>>;
+  /** Carries out the reviewed plan. Refused unless the stage is "review". */
+  apply(id: string): Promise<Result<null>>;
+  /** Leaves "review" (or a failed plan) without applying, and drops edits that were not deployed. */
+  discardPlan(id: string): Promise<Result<null>>;
+  /** Runs the finishing checks again (after a failure there, or an app restart). */
+  resume(id: string): Promise<Result<null>>;
+
+  openSite(id: string): Promise<Result<null>>;
+  /** Opens the one-time setup link in the browser. */
+  openSetupLink(id: string): Promise<Result<null>>;
+  /** Restarts DraftMesh on the server so that it prints a new link, and reads it. */
+  renewSetupLink(id: string): Promise<Result<null>>;
+  /** Clouds only: opens SSH to this computer's current address, or closes it. */
+  setSsh(id: string, open: boolean): Promise<Result<null>>;
+  /** Pins the deployment to this app's release, then plans. */
+  upgrade(id: string): Promise<Result<null>>;
+  /** Deletes everything, documents included. `confirmDomain` must equal the domain. */
+  destroy(id: string, confirmDomain: string): Promise<Result<null>>;
+  /**
+   * Removes a deployment from the list. One with resources is refused, except with `abandon` while the
+   * view says canAbandon: the machine is gone or unreachable, and nothing of it is touched.
+   */
+  forget(id: string, abandon?: boolean): Promise<Result<null>>;
+
+  copyText(text: string): Promise<void>;
+  openLink(link: LinkId): Promise<void>;
+  /** Shows the deployment's folder (Terraform state, settings) in the file manager. */
+  revealFolder(id: string): Promise<void>;
+}
