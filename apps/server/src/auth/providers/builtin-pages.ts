@@ -26,7 +26,7 @@ import type {
   CookiePolicy,
   IssuedSession,
 } from "../provider.js";
-import { clientKey } from "../client-rate-limit.js";
+import { clientKey, clientKeyInfo, createSlidingWindowLimiter } from "../client-rate-limit.js";
 import { sanitizeReturnTo } from "../return-to.js";
 import { mintSessionToken } from "../session-token.js";
 
@@ -41,6 +41,15 @@ const MAX_DRAIN_BYTES = 1024 * 1024;
 /** Lifetime of a pre-session form csrf cookie. */
 const FORM_CSRF_MAX_AGE_SECONDS = 3600;
 
+/**
+ * Requests to join per window. Each one costs a password hash and may add a row, and anyone can send
+ * them. The per-client limit does not apply on a shared (proxy) key (client-rate-limit.ts).
+ */
+export const REGISTER_RATE_WINDOW_MS = 10 * 60_000;
+export const REGISTER_CLIENT_LIMIT = 10;
+export const REGISTER_GLOBAL_LIMIT = 100;
+const REGISTER_MAX_KEYS = 10_000;
+
 export const PAGE_SECURITY_HEADERS: Readonly<Record<string, string>> = Object.freeze({
   "Cache-Control": "no-store",
   "Referrer-Policy": "same-origin",
@@ -50,7 +59,7 @@ export const PAGE_SECURITY_HEADERS: Readonly<Record<string, string>> = Object.fr
     "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 });
 
-/** The builtin provider's routes, "METHOD /path". `ownsRoute` is true for exactly these. */
+/** The builtin provider's routes, "METHOD /path". `ownsRoute` is true for exactly these, plus REGISTER_ROUTES when enabled. */
 export const BUILTIN_ROUTES: readonly string[] = Object.freeze([
   "GET /auth/setup",
   "POST /auth/setup",
@@ -61,7 +70,8 @@ export const BUILTIN_ROUTES: readonly string[] = Object.freeze([
   "POST /auth/invite",
 ]);
 
-const ROUTE_SET: ReadonlySet<string> = new Set(BUILTIN_ROUTES);
+/** Owned only with auth.allowRegistration; otherwise they do not exist (404). */
+export const REGISTER_ROUTES: readonly string[] = Object.freeze(["GET /auth/register", "POST /auth/register"]);
 
 // ---------------------------------------------------------------------------
 // HTML helpers
@@ -198,6 +208,8 @@ export function renderLoginForm(input: {
   returnTo: string;
   email?: string;
   error?: string | null;
+  /** auth.allowRegistration: link to the request-to-join page. */
+  allowRegistration?: boolean;
 }): string {
   return layout(
     "Sign in",
@@ -210,6 +222,8 @@ export function renderLoginForm(input: {
       field({ name: "password", label: "Password", type: "password", autocomplete: "current-password" }) +
       '<button type="submit">Sign in</button>' +
       "</form>" +
+      (input.allowRegistration === true ? '<p>New here? <a href="/auth/register">Request an account</a></p>' +
+          '<p class="muted">Already asked? You can sign in once an owner approves your request.</p>' : "") +
       '<p class="muted">Forgot your password? Ask the owner of this DraftMesh to reset your account.</p>',
   );
 }
@@ -252,6 +266,30 @@ export function renderInviteForm(input: {
   );
 }
 
+export function renderRegisterForm(input: {
+  csrf: string;
+  email?: string;
+  displayName?: string;
+  error?: string | null;
+}): string {
+  return layout(
+    "Request an account",
+    "<h1>Request an account</h1>" +
+      '<p class="muted">An owner of this DraftMesh approves each request. You can sign in once yours is approved.</p>' +
+      errorBlock(input.error) +
+      '<form method="post" action="/auth/register">' +
+      hidden("csrf", input.csrf) +
+      field({ name: "email", label: "Email", type: "email", autocomplete: "email", value: input.email, maxlength: 254 }) +
+      field({ name: "displayName", label: "Display name", type: "text", autocomplete: "name", value: input.displayName, maxlength: 120 }) +
+      field({ name: "password", label: "Password", type: "password", autocomplete: "new-password", minlength: 10 }) +
+      `<p class="muted">${PASSWORD_HINT}</p>` +
+      field({ name: "confirm", label: "Confirm password", type: "password", autocomplete: "new-password", minlength: 10 }) +
+      '<button type="submit">Send request</button>' +
+      "</form>" +
+      '<p class="muted">Already have an account? <a href="/auth/login">Sign in</a></p>',
+  );
+}
+
 export function renderMessagePage(input: { title: string; message: string; link?: { href: string; text: string } }): string {
   const link = input.link
     ? `<p><a href="${escapeHtml(input.link.href)}">${escapeHtml(input.link.text)}</a></p>`
@@ -275,6 +313,7 @@ export const ERROR_MESSAGES: Readonly<Record<BuiltinAuthError, string>> = Object
   weak_password: "Choose a password between 10 and 256 characters long.",
   invalid_email: "Enter a valid email address.",
   invalid_name: "Enter a display name of up to 120 characters.",
+  registration_full: "This DraftMesh is not taking new requests right now. Try again later, or ask an owner for an invitation.",
 });
 
 const PASSWORD_MISMATCH = "The two passwords do not match.";
@@ -512,11 +551,18 @@ type Res = http.ServerResponse;
 export function createBuiltinRoutes(
   core: BuiltinAuthCore,
   ctx: AuthProviderContext,
-  opts: { trustedProxy?: boolean } = {},
+  opts: { trustedProxy?: boolean; allowRegistration?: boolean } = {},
 ): BuiltinRoutes {
   const trustedProxy = opts.trustedProxy === true;
+  const allowRegistration = opts.allowRegistration === true;
+  const routeSet: ReadonlySet<string> = new Set([...BUILTIN_ROUTES, ...(allowRegistration ? REGISTER_ROUTES : [])]);
+  const now = (): number => ctx.now?.() ?? Date.now();
+  const registerLimiter = (limit: number, maxKeys: number) =>
+    createSlidingWindowLimiter({ limit, windowMs: REGISTER_RATE_WINDOW_MS, maxKeys, now });
+  const registerClientLimiter = registerLimiter(REGISTER_CLIENT_LIMIT, REGISTER_MAX_KEYS);
+  const registerGlobalLimiter = registerLimiter(REGISTER_GLOBAL_LIMIT, 1);
   const ownsRoute = (method: string, pathname: string): boolean =>
-    ROUTE_SET.has(`${method.toUpperCase()} ${pathname}`);
+    routeSet.has(`${method.toUpperCase()} ${pathname}`);
 
   /** Form POST preamble: parse the body and check the double-submit csrf. Answers and returns null on failure. */
   const readCheckedForm = async (
@@ -605,7 +651,7 @@ export function createBuiltinRoutes(
       return;
     }
     const { csrf, setCookie } = await ensureFormCsrf(core, ctx, req);
-    sendPage(req, res, 200, renderLoginForm({ csrf, returnTo }), setCookie);
+    sendPage(req, res, 200, renderLoginForm({ csrf, returnTo, allowRegistration }), setCookie);
   };
 
   const postLogin = async (req: Req, res: Res): Promise<void> => {
@@ -636,7 +682,12 @@ export function createBuiltinRoutes(
         );
         return;
       }
-      sendPage(req, res, 401, renderLoginForm({ csrf: form.csrf, returnTo, email, error: ERROR_MESSAGES.invalid_credentials }));
+      sendPage(
+        req,
+        res,
+        401,
+        renderLoginForm({ csrf: form.csrf, returnTo, email, error: ERROR_MESSAGES.invalid_credentials, allowRegistration }),
+      );
       return;
     }
     signedIn(req, res, result.value, returnTo);
@@ -722,6 +773,76 @@ export function createBuiltinRoutes(
     signedIn(req, res, result.value, "/");
   };
 
+  // ---- /auth/register (auth.allowRegistration) ----------------------------
+
+  const getRegister = async (req: Req, res: Res): Promise<void> => {
+    if (await core.setupRequired()) {
+      sendRedirect(req, res, 302, "/auth/setup");
+      return;
+    }
+    if ((await core.authenticateCookie(req.headers.cookie)) !== null) {
+      sendRedirect(req, res, 302, "/");
+      return;
+    }
+    const { csrf, setCookie } = await ensureFormCsrf(core, ctx, req);
+    sendPage(req, res, 200, renderRegisterForm({ csrf }), setCookie);
+  };
+
+  const postRegister = async (req: Req, res: Res): Promise<void> => {
+    const form = await readCheckedForm(req, res, core.cookies());
+    if (form === null) return;
+    // Nobody could approve a request before there is an owner.
+    if (await core.setupRequired()) {
+      sendRedirect(req, res, 303, "/auth/setup");
+      return;
+    }
+    const email = str(form.fields, "email");
+    const displayName = str(form.fields, "displayName");
+    const password = str(form.fields, "password");
+    const rerender = (error: string): void =>
+      sendPage(req, res, 400, renderRegisterForm({ csrf: form.csrf, email, displayName, error }));
+
+    if (password !== str(form.fields, "confirm")) {
+      rerender(PASSWORD_MISMATCH);
+      return;
+    }
+    // Before any hashing. Per client first, so one client at its limit spends none of the shared budget.
+    const client = clientKeyInfo(req, trustedProxy);
+    const perClient = client.shared ? ({ ok: true } as const) : registerClientLimiter.hit(client.key);
+    const admitted = perClient.ok ? registerGlobalLimiter.hit("*") : perClient;
+    if (!admitted.ok) {
+      res.setHeader("Retry-After", String(admitted.retryAfterSeconds));
+      sendPage(
+        req,
+        res,
+        429,
+        renderMessagePage({ title: "Too many requests", message: "Too many requests to join. Wait a few minutes and try again." }),
+      );
+      return;
+    }
+    const result = await core.register({ email, displayName, password });
+    if (!result.ok) {
+      rerender(ERROR_MESSAGES[result.error]);
+      return;
+    }
+    // The same page, with a code, whether the email is new, already waiting or already a member, and
+    // even when the queue is full.
+    sendPage(
+      req,
+      res,
+      200,
+      renderMessagePage({
+        title: "Request sent",
+        message:
+          `Your request code is ${result.value.code}. Give it to an owner of this DraftMesh, who needs it to approve you. ` +
+          "Once you are approved, sign in with your email and the password you just chose. " +
+          "If the owner cannot find your code, too many requests may have been waiting: send yours again later. " +
+          "If you already have an account, you can sign in now.",
+        link: { href: "/auth/login", text: "Go to sign in" },
+      }),
+    );
+  };
+
   const handleRoute = async (req: Req, res: Res): Promise<void> => {
     let url: URL;
     try {
@@ -747,10 +868,14 @@ export function createBuiltinRoutes(
           return await getInvite(req, res, url);
         case "POST /auth/invite":
           return await postInvite(req, res);
-        default:
-          sendPage(req, res, 404, renderMessagePage({ title: "Not found", message: "There is nothing at this address." }));
-          return;
+        case "GET /auth/register":
+          if (allowRegistration) return await getRegister(req, res);
+          break;
+        case "POST /auth/register":
+          if (allowRegistration) return await postRegister(req, res);
+          break;
       }
+      sendPage(req, res, 404, renderMessagePage({ title: "Not found", message: "There is nothing at this address." }));
     } catch (err) {
       // Never log request contents (passwords, tokens): the route and error class are enough.
       ctx.log(`auth: ${route} failed (${err instanceof Error ? err.name : "error"})`);

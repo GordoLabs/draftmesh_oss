@@ -121,6 +121,7 @@ async function startHarness(opts: {
   requireVerifiedEmail?: boolean;
   owner?: boolean;
   trustedProxy?: boolean;
+  allowRegistration?: boolean;
   limits?: Partial<ExternalRateLimits>;
 } = {}): Promise<Harness> {
   const meta = await openSqliteMetaStore(":memory:");
@@ -142,6 +143,7 @@ async function startHarness(opts: {
   const provider = createExternalAuthProvider(ctx, upstream, {
     requireVerifiedEmail: opts.requireVerifiedEmail ?? true,
     ...(opts.trustedProxy !== undefined ? { trustedProxy: opts.trustedProxy } : {}),
+    ...(opts.allowRegistration !== undefined ? { allowRegistration: opts.allowRegistration } : {}),
     ...(opts.limits !== undefined ? { limits: opts.limits } : {}),
   });
   const server = http.createServer((req, res) => {
@@ -389,6 +391,17 @@ describe("external provider: invited login", () => {
 });
 
 describe("external provider: refusals", () => {
+  it("with allowRegistration, an uninvited person is told they are waiting, with no session", async () => {
+    const h = await startHarness({ allowRegistration: true });
+    h.upstream.nextSignIn(identity({ subject: "eve-sub", email: "eve@example.com" }));
+    const last = (await h.browser().follow("/auth/login")).at(-1)!;
+    expect(last.status).toBe(403);
+    expect(last.body).toContain("eve@example.com is waiting for an owner of this DraftMesh to approve it.");
+    expect(setCookieFor(last, "dm_session")).toBeUndefined();
+    const [request] = await h.meta.registrations.list();
+    expect(last.body).toContain(`Your request code is ${request!.code}.`);
+  });
+
   it("refuses an uninvited person with 403, creating no member and no session", async () => {
     const h = await startHarness();
     const before = (await h.meta.members.list()).length;

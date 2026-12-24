@@ -2,21 +2,26 @@ import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 import type { DaemonRequest } from "../connection/connection-store";
 import { reloadInstanceCaller, type InstanceCaller, type InstanceRole } from "./instance-caller";
 import {
+  approveRegistration,
   createInvite,
+  declineRegistration,
   isPendingInvite,
   listInvites,
   listMembers,
+  listRegistrations,
   revokeInvite,
   updateMember,
   type InviteJson,
   type InviteRole,
   type MemberJson,
+  type RegistrationJson,
+  type Registrations,
 } from "./members-api";
 
 /**
  * Settings → Members: who can sign in to this server and what their role lets
- * them do. Owners change roles, disable and re-enable members, and mint
- * invite links; everyone else reads the same list with no controls. The
+ * them do. Owners change roles, disable and re-enable members, decide requests
+ * to join, and mint invite links; everyone else reads the same list with no controls. The
  * server is the authority on every refusal; its words are shown beside the
  * row or form they belong to.
  */
@@ -69,6 +74,8 @@ export function MembersSection(props: MembersSectionProps): JSX.Element {
   const showInvites = ownerSelf !== null && authMode === "session";
 
   const [list, setList] = useState<ListState>({ status: "loading" });
+  const listRef = useRef(list);
+  listRef.current = list;
   const [loadKey, setLoadKey] = useState(0);
   const [rowError, setRowError] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<Record<string, boolean>>({});
@@ -245,7 +252,171 @@ export function MembersSection(props: MembersSectionProps): JSX.Element {
         </ul>
       )}
 
+      {showInvites ? (
+        <RequestsBlock
+          request={request}
+          onApproved={(m) => {
+            // The latest list, not the one from when Approve was clicked: other changes may have landed since.
+            if (listRef.current.status === "ready") {
+              setList((l) =>
+                l.status === "ready" ? { status: "ready", members: [...l.members.filter((x) => x.id !== m.id), m] } : l,
+              );
+            } else {
+              // A list still on its way may have been read before the approval: ask again.
+              setLoadKey((k) => k + 1);
+            }
+          }}
+          onStale={() => setLoadKey((k) => k + 1)}
+        />
+      ) : null}
       {showInvites ? <InvitesBlock request={request} /> : null}
+    </div>
+  );
+}
+
+type RequestsState = { status: "loading" } | { status: "error"; text: string } | { status: "ready"; value: Registrations };
+
+/** People asking to join. Hidden when the server takes no requests and none are waiting. */
+function RequestsBlock(props: {
+  request: DaemonRequest;
+  onApproved: (member: MemberJson) => void;
+  /** Another owner decided a request first, so the members list may be out of date too. */
+  onStale: () => void;
+}): JSX.Element | null {
+  const { request, onApproved, onStale } = props;
+  const [notice, setNotice] = useState<string | null>(null);
+  const [state, setState] = useState<RequestsState>({ status: "loading" });
+  const [loadKey, setLoadKey] = useState(0);
+  const [roles, setRoles] = useState<Record<string, InviteRole>>({});
+  const [busy, setBusy] = useState<Record<string, boolean>>({});
+  const [rowError, setRowError] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    let live = true;
+    setState({ status: "loading" });
+    void listRegistrations(request).then((r) => {
+      if (!live) return;
+      setState(r.ok ? { status: "ready", value: r.value } : { status: "error", text: r.text });
+    });
+    return () => {
+      live = false;
+    };
+  }, [request, loadKey]);
+
+  async function decide(row: RegistrationJson, approve: boolean): Promise<void> {
+    setBusy((b) => ({ ...b, [row.id]: true }));
+    setNotice(null);
+    const r = approve
+      ? await approveRegistration(request, row.id, roles[row.id] ?? "commenter")
+      : await declineRegistration(request, row.id);
+    setBusy((b) => ({ ...b, [row.id]: false }));
+    if (!r.ok && r.status !== 404) {
+      setRowError((e) => ({ ...e, [row.id]: r.text }));
+      return;
+    }
+    setState((s) =>
+      s.status === "ready"
+        ? { status: "ready", value: { ...s.value, registrations: s.value.registrations.filter((x) => x.id !== row.id) } }
+        : s,
+    );
+    if (!r.ok) {
+      setNotice(`The request with code ${row.code} is gone: another owner decided it, or it expired.`);
+      onStale();
+      return;
+    }
+    if (r.value === true) return;
+    onApproved(r.value);
+    // Approving also deletes any other request for the same email.
+    const email = row.email;
+    setState((s) =>
+      s.status === "ready"
+        ? { status: "ready", value: { ...s.value, registrations: s.value.registrations.filter((x) => x.email !== email) } }
+        : s,
+    );
+  }
+
+  if (state.status === "loading") return null;
+  if (state.status === "ready" && !state.value.enabled && state.value.registrations.length === 0 && notice === null) return null;
+
+  return (
+    <div className="flex flex-col gap-3" data-dm-settings-requests="true">
+      <h4 className="text-[14px] font-bold text-[#172632]">Requests to join</h4>
+      {state.status === "error" ? (
+        <div role="alert" className="flex items-center gap-3 text-[13px] text-[#9b2c2c]">
+          <span>{state.text}</span>
+          <button type="button" className={BUTTON} onClick={() => setLoadKey((k) => k + 1)}>
+            Try again
+          </button>
+        </div>
+      ) : (
+        <>
+          <p className="text-[12px] text-[#5a6874]">
+            {state.value.enabled
+              ? "People can ask to join this server. Nobody gets in until you approve them. Each person was shown a code: ask them for it, and approve only the request with the same code."
+              : "This server no longer takes new requests. These were sent before that. Ask each person for their code, and approve only the request with the same code."}
+          </p>
+          {notice !== null ? (
+            <p role="status" className="text-[12px] text-[#40505d]">
+              {notice}
+            </p>
+          ) : null}
+          {state.value.registrations.length === 0 ? (
+            <p className="text-[13px] text-[#5a6874]">No requests waiting.</p>
+          ) : (
+            <ul aria-label="Requests to join" className="flex flex-col divide-y divide-[#e4e5e2] rounded-lg border border-[#d9dcd9] bg-white">
+              {state.value.registrations.map((r) => {
+                const name = r.displayName !== "" ? r.displayName : r.email;
+                const rowBusy = busy[r.id] === true;
+                // Names and emails can repeat; the code tells two requests apart.
+                const label = `${name}, code ${r.code}`;
+                return (
+                  <li key={r.id} data-dm-request-row={r.id} className="flex flex-col gap-1 px-4 py-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        <span className="break-words text-[13px] font-semibold text-[#172632]">{name}</span>
+                        <span className="break-all text-[12px] text-[#5a6874]">{r.email}</span>
+                        <span className="text-[12px] text-[#5a6874]">Asked {formatDate(r.createdAt)}</span>
+                        <span className="text-[12px] text-[#172632]">
+                          Code <strong className="font-mono">{r.code}</strong>
+                        </span>
+                      </div>
+                      <select
+                        aria-label={`Role for ${label}`}
+                        className={SELECT}
+                        value={roles[r.id] ?? "commenter"}
+                        disabled={rowBusy}
+                        onChange={(e) => {
+                          const next: InviteRole = e.target.value === "editor" ? "editor" : "commenter";
+                          setRoles((s) => ({ ...s, [r.id]: next }));
+                        }}
+                      >
+                        <option value="commenter">Commenter</option>
+                        <option value="editor">Editor</option>
+                      </select>
+                      <button type="button" className={BUTTON} aria-label={`Approve ${label}`} disabled={rowBusy} onClick={() => void decide(r, true)}>
+                        Approve
+                      </button>
+                      <button type="button" className={BUTTON} aria-label={`Decline ${label}`} disabled={rowBusy} onClick={() => void decide(r, false)}>
+                        Decline
+                      </button>
+                    </div>
+                    {r.emailVerified ? null : (
+                      <p className="text-[12px] text-[#7a4b00]">
+                        Email not verified: anyone could have typed it. Check the code with this person first.
+                      </p>
+                    )}
+                    {rowError[r.id] !== undefined ? (
+                      <p role="alert" className="text-[12px] text-[#9b2c2c]">
+                        {rowError[r.id]}
+                      </p>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </>
+      )}
     </div>
   );
 }

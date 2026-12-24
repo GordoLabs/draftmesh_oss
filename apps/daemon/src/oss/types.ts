@@ -71,6 +71,8 @@ export interface OssConfig {
   };
   auth: {
     provider: AuthProviderKind;               // default "none"
+    /** Default false. True: people may ask to join, and an owner approves each request. Never true with provider none. */
+    allowRegistration: boolean;
     /** Present iff provider === "oidc". */
     oidc?: OidcProviderConfig;
     /** Present iff provider === "workos". */

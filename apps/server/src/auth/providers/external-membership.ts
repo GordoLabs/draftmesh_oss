@@ -6,7 +6,8 @@
  * Only these get a session: an existing linked member (by subject), an existing member whose
  * VERIFIED email matches, the owner bootstrapping through the printed setup link, or an invited
  * email (by link, or a bound invite matched by VERIFIED email). Anyone else is refused and no row
- * of any kind is created.
+ * of any kind is created, except that with auth.allowRegistration an uninvited login records a request
+ * to join for an owner to decide. That request is not a member and gets no session.
  *
  * Never written to activity detail, logs or errors: the subject, a token, nonce, state or IdP claims.
  */
@@ -25,7 +26,13 @@ import {
 import type { CookiePolicy, IssuedSession } from "../provider.js";
 import { constantTimeEqual } from "../pkce.js";
 import { DEFAULT_SESSION_TTL_MS, hashSessionToken, mintSessionToken } from "../session-token.js";
-import { validateDisplayName, validateEmail } from "./builtin-core.js";
+import {
+  mintRegistrationCode,
+  REGISTRATION_MAX_PENDING,
+  REGISTRATION_TTL_MS,
+  validateDisplayName,
+  validateEmail,
+} from "./builtin-core.js";
 import {
   externalSubjectKey,
   subjectInNamespace,
@@ -44,13 +51,15 @@ export type ExternalSignInError =
   | "email_mismatch" | "invalid_setup_token" | "invalid_invite" | "invite_expired"
   /** The address changes under full-Unicode lower-casing beyond A-Z (for example U+212A KELVIN SIGN
    *  → "k"), so it could fold onto a different member's or invite's address. */
-  | "email_unsupported";
+  | "email_unsupported"
+  /** auth.allowRegistration: a request to join is waiting for an owner / too many are waiting. */
+  | "registration_pending" | "registration_full";
 
 export type ExternalSignInPath = "subject" | "email_link" | "setup_claimed" | "invite_accepted" | "invite_matched";
 
 export type ExternalSignInResult =
   | { ok: true; issued: IssuedSession; path: ExternalSignInPath }
-  | { ok: false; error: ExternalSignInError; /** normalised email when known, for the page copy */ email: string | null };
+  | { ok: false; error: ExternalSignInError; /** normalised email when known, for the page copy */ email: string | null; /** registration_pending: the request's code */ code?: string };
 
 export interface SignInExternalInput {
   meta: MetaStore;
@@ -60,6 +69,8 @@ export interface SignInExternalInput {
   identity: ExternalIdentity;
   intent: ExternalSignInIntent;
   requireVerifiedEmail: boolean;
+  /** auth.allowRegistration. Default false. */
+  allowRegistration?: boolean;
   userAgent: string | null;
   now: number;
   log(line: string): void;
@@ -332,10 +343,37 @@ async function attemptSignIn(input: SignInExternalInput): Promise<ExternalSignIn
         });
         return { ok: true, issued: issued(cookies, result.member, result.session, raw), path: "invite_matched" };
       }
-      // A failure (for example the invite was revoked in a race) falls to step 8.
+      // A failure (for example the invite was revoked in a race) falls through to step 8.
     }
   }
 
-  // 8. Refuse. No row of any kind; no activity.
+  // 8. Registration on: an uninvited person becomes a request for an owner to decide.
+  if (input.allowRegistration === true) {
+    const requested = await meta.requestRegistration({
+      now,
+      code: mintRegistrationCode(),
+      member: newMember,
+      emailVerified: verified,
+      maxPending: REGISTRATION_MAX_PENDING,
+      expireBefore: now - REGISTRATION_TTL_MS,
+    });
+    if (requested.ok) {
+      if (requested.created) {
+        await audit({
+          actorId: null,
+          actorKind: "system",
+          action: "registration.requested",
+          detail: { registrationId: requested.registration.id, email, provider: providerKind },
+          at: now,
+        });
+      }
+      return { ok: false, error: "registration_pending", email, code: requested.registration.code };
+    }
+    if (requested.error === "full") return refuse("registration_full", email);
+    // already_member: someone took this email or subject between step 4 and here.
+    return refuse("email_taken", email);
+  }
+
+  // 9. Refuse. No row of any kind; no activity.
   return refuse("not_invited", email);
 }

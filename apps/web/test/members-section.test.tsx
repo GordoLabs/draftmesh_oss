@@ -7,6 +7,8 @@
 //   4. Disable confirms first; Enable does not.
 //   5. Invite link shown once with Copy; pending list filtered; Revoke DELETEs.
 //   6. Commenter and `none` mode: no controls, no invite form, no invites fetch.
+//   7. Requests to join: hidden when off and empty; approve sends the picked role and adds the
+//      member; decline removes the row; a refusal stays beside its row; unverified is flagged.
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -52,6 +54,9 @@ function makeRequest(handler: Handler) {
     if (hit !== undefined) return new Response(JSON.stringify(hit.body), { status: hit.status });
     if (path === "/v1/instance/members" && method === "GET") return new Response(JSON.stringify({ members: [cy, bob, me] }), { status: 200 });
     if (path === "/v1/instance/invites" && method === "GET") return new Response(JSON.stringify({ invites: [] }), { status: 200 });
+    if (path === "/v1/instance/registrations" && method === "GET") {
+      return new Response(JSON.stringify({ enabled: false, registrations: [] }), { status: 200 });
+    }
     return new Response(JSON.stringify({ code: "not_found", message: "Not found." }), { status: 404 });
   });
 }
@@ -317,5 +322,109 @@ describe("MembersSection", () => {
     expect(screen.queryByText(/People who can sign in/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Create invite link" })).toBeNull();
     expect(calls(request, "GET", "/v1/instance/invites")).toHaveLength(0);
+  });
+});
+
+describe("MembersSection: requests to join", () => {
+  const ada = { id: "r-ada", code: "K7QF-3MXD", email: "ada@example.com", emailVerified: false, displayName: "Ada", createdAt: 5 };
+  const path = "/v1/instance/registrations";
+  const requestRow = (id: string) => document.querySelector(`[data-dm-request-row="${id}"]`) as HTMLElement;
+  const block = () => document.querySelector("[data-dm-settings-requests]");
+  const withRequests = (body: unknown, decide?: Handler) =>
+    makeRequest((p, init) => (p === path ? { status: 200, body } : p.startsWith(`${path}/`) ? decide?.(p, init) : undefined));
+
+  it("is hidden when the server takes none and none are waiting, and says so when it does", async () => {
+    const off = withRequests({ enabled: false, registrations: [] });
+    render(<MembersSection request={off} caller={ownerSession} />);
+    await waitFor(() => expect(screen.getByText("No pending invites.")).toBeTruthy());
+    expect(block()).toBeNull();
+    cleanup();
+    render(<MembersSection request={withRequests({ enabled: true, registrations: [] })} caller={ownerSession} />);
+    await waitFor(() => expect(screen.getByText("No requests waiting.")).toBeTruthy());
+  });
+
+  it("approves with the picked role, drops the row and lists the new member", async () => {
+    const request = withRequests({ enabled: true, registrations: [ada] }, () => ({
+      status: 200,
+      body: { member: { id: "m-ada", email: ada.email, displayName: "Ada", role: "editor", disabled: false, createdAt: 9 } },
+    }));
+    render(<MembersSection request={request} caller={ownerSession} />);
+    await waitFor(() => expect(requestRow(ada.id)).toBeTruthy());
+    expect(within(requestRow(ada.id)).getByText(/Email not verified/)).toBeTruthy();
+    const role = within(requestRow(ada.id)).getByRole("combobox", { name: "Role for Ada, code K7QF-3MXD" }) as HTMLSelectElement;
+    expect(role.value).toBe("commenter");
+    expect(Array.from(role.options).map((o) => o.value)).toEqual(["commenter", "editor"]);
+    fireEvent.change(role, { target: { value: "editor" } });
+    fireEvent.click(screen.getByRole("button", { name: "Approve Ada, code K7QF-3MXD" }));
+    await waitFor(() => expect(row("m-ada")).toBeTruthy());
+    expect(requestRow(ada.id)).toBeNull();
+    const [sent] = calls(request, "POST", `${path}/${ada.id}`);
+    expect(JSON.parse(sent![1]!.body as string)).toEqual({ role: "editor" });
+  });
+
+  it("declines, and keeps the row with the server's words when refused", async () => {
+    let refuse = true;
+    const request = withRequests({ enabled: false, registrations: [{ ...ada, emailVerified: true }] }, () =>
+      refuse ? { status: 500, body: { code: "server_error", message: "Boom." } } : { status: 200, body: { ok: true } },
+    );
+    render(<MembersSection request={request} caller={ownerSession} />);
+    await waitFor(() => expect(requestRow(ada.id)).toBeTruthy());
+    expect(within(requestRow(ada.id)).queryByText(/Email not verified/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Decline Ada, code K7QF-3MXD" }));
+    await waitFor(() => expect(within(requestRow(ada.id)).getByRole("alert")).toBeTruthy());
+    refuse = false;
+    fireEvent.click(screen.getByRole("button", { name: "Decline Ada, code K7QF-3MXD" }));
+    await waitFor(() => expect(block()).toBeNull());
+    expect(calls(request, "DELETE", `${path}/${ada.id}`)).toHaveLength(2);
+  });
+
+  it("a request another owner already decided goes away, with a notice and a fresh members list", async () => {
+    const request = withRequests({ enabled: false, registrations: [ada] }, () => ({ status: 404, body: { code: "not_found", message: "Not found." } }));
+    render(<MembersSection request={request} caller={ownerSession} />);
+    await waitFor(() => expect(requestRow(ada.id)).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Approve Ada, code K7QF-3MXD" }));
+    await waitFor(() => expect(screen.getByText(/The request with code K7QF-3MXD is gone/)).toBeTruthy());
+    expect(requestRow(ada.id)).toBeNull();
+    expect(calls(request, "GET", "/v1/instance/members")).toHaveLength(2);
+  });
+
+  it("approving one of two requests for an email removes both", async () => {
+    const other = { ...ada, id: "r-2", code: "AAAA-BBBB" };
+    const request = withRequests({ enabled: true, registrations: [ada, other] }, () => ({ status: 200, body: { member: { ...bob, id: "m-ada" } } }));
+    render(<MembersSection request={request} caller={ownerSession} />);
+    await waitFor(() => expect(requestRow("r-2")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Approve Ada, code AAAA-BBBB" }));
+    await waitFor(() => expect(screen.getByText("No requests waiting.")).toBeTruthy());
+  });
+
+  it("two approvals in flight at once both land in the members list", async () => {
+    const bea = { ...ada, id: "r-bea", code: "BBBB-CCCC", email: "bea@example.com", displayName: "Bea" };
+    const base = withRequests({ enabled: true, registrations: [ada, bea] }, (path) => ({
+      status: 200,
+      body: { member: { ...bob, id: path.endsWith("r-bea") ? "m-bea" : "m-ada" } },
+    }));
+    const release: (() => void)[] = [];
+    const request: typeof base = vi.fn(async (path, init) => {
+      if (init?.method === "POST") await new Promise<void>((r) => release.push(r));
+      return base(path, init);
+    });
+    render(<MembersSection request={request} caller={ownerSession} />);
+    await waitFor(() => expect(requestRow("r-bea")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Approve Ada, code K7QF-3MXD" }));
+    fireEvent.click(screen.getByRole("button", { name: "Approve Bea, code BBBB-CCCC" }));
+    await waitFor(() => expect(release).toHaveLength(2));
+    const member = (id: string) => document.querySelector(`[data-dm-member-row="${id}"]`);
+    release[0]!();
+    await waitFor(() => expect(member("m-ada")).toBeTruthy());
+    release[1]!();
+    await waitFor(() => expect(member("m-bea")).toBeTruthy());
+    expect(member("m-ada")).toBeTruthy();
+  });
+
+  it("a commenter never fetches requests", async () => {
+    const request = withRequests({ enabled: true, registrations: [ada] });
+    render(<MembersSection request={request} caller={{ ...ownerSession, memberId: bob.id, role: "commenter" } as InstanceCaller} />);
+    await waitFor(() => expect(row(me.id)).toBeTruthy());
+    expect(calls(request, "GET", path)).toHaveLength(0);
   });
 });

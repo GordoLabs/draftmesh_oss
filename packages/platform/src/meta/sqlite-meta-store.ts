@@ -18,6 +18,7 @@ import {
   type ActivityRecord,
   type ActorKind,
   type AgentRecord,
+  type ApproveRegistrationResult,
   type ClaimOwnerResult,
   type InviteRecord,
   type InviteRole,
@@ -33,12 +34,14 @@ import {
   type NewSession,
   type NewToken,
   type NewWorkspace,
+  type RegistrationRecord,
+  type RegistrationRequestResult,
   type SessionRecord,
   type TokenKind,
   type TokenRecord,
   type WorkspaceRecord,
 } from "./meta-store.js";
-import { BASELINE_DDL, CONNECTION_PRAGMAS, FILE_PRAGMAS, SCHEMA_VERSION } from "./schema.js";
+import { BASELINE_DDL, CONNECTION_PRAGMAS, FILE_PRAGMAS, MIGRATIONS, SCHEMA_VERSION } from "./schema.js";
 
 const MEMORY = ":memory:";
 const SETUP_KEY = "setup";
@@ -91,6 +94,19 @@ function toInvite(r: Row): InviteRecord {
     acceptedAt: numOrNull(r.accepted_at),
     acceptedBy: strOrNull(r.accepted_by),
     revokedAt: numOrNull(r.revoked_at),
+  };
+}
+
+function toRegistration(r: Row): RegistrationRecord {
+  return {
+    id: str(r.id),
+    code: str(r.code),
+    email: str(r.email),
+    displayName: str(r.display_name),
+    passwordHash: strOrNull(r.password_hash),
+    externalSubject: strOrNull(r.external_subject),
+    emailVerified: num(r.email_verified) === 1,
+    createdAt: num(r.created_at),
   };
 }
 
@@ -321,6 +337,12 @@ class SqliteMetaStore implements MetaStore {
     } catch (err) {
       mapConflict(err);
     }
+    // Whoever just became a member (by invite, say) is no longer waiting to be one.
+    this.run(
+      "DELETE FROM registration WHERE email = ? OR external_subject = ?",
+      input.email === null ? null : normalizeEmail(input.email),
+      input.externalSubject ?? null,
+    );
     return this.getMember(id)!;
   }
 
@@ -446,7 +468,7 @@ class SqliteMetaStore implements MetaStore {
       return r ? toMember(r) : null;
     },
     list: async () => this.all("SELECT * FROM member ORDER BY created_at, rowid").map(toMember),
-    create: async (input) => this.insertMember(input, Date.now()),
+    create: async (input) => this.tx(() => this.insertMember(input, Date.now())),
     update: async (id, patch) =>
       this.tx(() => {
         const cur = this.getMember(id);
@@ -538,6 +560,17 @@ class SqliteMetaStore implements MetaStore {
         at,
         id,
       ) > 0,
+  };
+
+  // ---- registrations ----
+
+  readonly registrations: MetaStore["registrations"] = {
+    list: async () => this.all("SELECT * FROM registration ORDER BY created_at, rowid").map(toRegistration),
+    deleteExpired: async (before) => this.run("DELETE FROM registration WHERE created_at < ?", before),
+    remove: async (id) => {
+      const r = this.one("DELETE FROM registration WHERE id = ? RETURNING *", id);
+      return r ? toRegistration(r) : null;
+    },
   };
 
   // ---- sessions ----
@@ -824,6 +857,67 @@ class SqliteMetaStore implements MetaStore {
     });
   }
 
+  async requestRegistration(input: Parameters<MetaStore["requestRegistration"]>[0]): Promise<RegistrationRequestResult> {
+    const credential = credentialColumns(input.member);
+    return this.tx<RegistrationRequestResult>(() => {
+      this.run("DELETE FROM registration WHERE created_at < ?", input.expireBefore);
+      const held = this.one("SELECT * FROM registration WHERE external_subject = ?", credential.externalSubject);
+      if (held) return { ok: true, registration: toRegistration(held), created: false };
+      const waiting = num(this.one("SELECT COUNT(*) AS n FROM registration")?.n ?? 0);
+      if (waiting >= input.maxPending) return { ok: false, error: "full" };
+
+      const email = normalizeEmail(input.member.email);
+      const member = this.one(
+        "SELECT id FROM member WHERE email = ? OR external_subject = ?",
+        email,
+        credential.externalSubject,
+      );
+      if (member) return { ok: false, error: "already_member" };
+
+      const id = ulid();
+      this.run(
+        `INSERT INTO registration (id, code, email, display_name, password_hash, external_subject, email_verified, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        id,
+        input.code,
+        email,
+        input.member.displayName.trim(),
+        credential.passwordHash,
+        credential.externalSubject,
+        input.emailVerified ? 1 : 0,
+        input.now,
+      );
+      return { ok: true, registration: toRegistration(this.one("SELECT * FROM registration WHERE id = ?", id)!), created: true };
+    });
+  }
+
+  async approveRegistration(input: Parameters<MetaStore["approveRegistration"]>[0]): Promise<ApproveRegistrationResult> {
+    return this.tx<ApproveRegistrationResult>(() => {
+      const r = this.one("SELECT * FROM registration WHERE id = ?", input.id);
+      if (!r) return { ok: false, error: "not_found" };
+      const request = toRegistration(r);
+      // An existing member can take the address after the request was made (members.update).
+      const holder = this.one(
+        "SELECT id FROM member WHERE email = ? OR external_subject = ?",
+        request.email,
+        request.externalSubject,
+      );
+      if (holder) return { ok: false, error: "already_member" };
+      // insertMember also deletes the request (same email).
+      const member = this.insertMember(
+        {
+          email: request.email,
+          displayName: request.displayName,
+          role: input.role,
+          passwordHash: request.passwordHash,
+          externalSubject: request.externalSubject,
+        },
+        input.now,
+      );
+      return { ok: true, member };
+    });
+  }
+
   async createAgentWithToken(
     input: Parameters<MetaStore["createAgentWithToken"]>[0],
   ): Promise<{ agent: AgentRecord; token: TokenRecord }> {
@@ -872,6 +966,14 @@ function bootstrap(db: DatabaseSync, durable: boolean): void {
     throw new Error("meta store file is not a DraftMesh meta store (unversioned file with existing tables)");
   }
 
+  if (version > 0 && version < SCHEMA_VERSION) {
+    // Another application's file can carry any user_version: never migrate one that is not ours.
+    const ours = db
+      .prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN ('member', 'invite', 'session', 'activity', 'kv')")
+      .get() as Row | undefined;
+    if (num(ours?.n ?? 0) !== 5) throw new Error("meta store file is not a DraftMesh meta store (its tables are missing)");
+  }
+
   // journal_mode cannot change inside a transaction: set it before the baseline BEGIN.
   if (durable) for (const p of FILE_PRAGMAS) db.exec(p);
 
@@ -891,6 +993,21 @@ function bootstrap(db: DatabaseSync, durable: boolean): void {
     const after = userVersion(db);
     if (after !== SCHEMA_VERSION) {
       throw new Error(`meta store schema version ${after} is not supported (expected ${SCHEMA_VERSION})`);
+    }
+  } else if (version < SCHEMA_VERSION) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      // Re-read under the write lock: another handle may have migrated the file first.
+      for (let v = userVersion(db); v < SCHEMA_VERSION; v++) {
+        const ddl = MIGRATIONS[v];
+        if (ddl === undefined) throw new Error(`meta store schema version ${v} cannot be upgraded`);
+        db.exec(ddl);
+        db.exec(`PRAGMA user_version = ${v + 1}`);
+      }
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
     }
   }
 }

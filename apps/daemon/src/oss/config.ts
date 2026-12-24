@@ -27,7 +27,7 @@ const MAX_WORKSPACE_NAME = 120;
 
 const TOP_KEYS = ["server", "auth", "meta", "defaultStore", "workspaces", "maxDocumentBytes"];
 const SERVER_KEYS = ["bind", "port", "publicOrigin", "webDist", "trustedProxy", "manageDatastores"];
-const AUTH_KEYS = ["provider", "oidc", "workos"];
+const AUTH_KEYS = ["provider", "allowRegistration", "oidc", "workos"];
 const META_KEYS = ["url"];
 const WORKSPACE_KEYS = ["store"];
 
@@ -356,6 +356,19 @@ export async function loadOssConfig(opts: { cwd: string; env: NodeJS.ProcessEnv;
         ? "none"
         : "builtin"
       : parseProvider(providerRaw, providerEnv !== undefined ? "DRAFTMESH_AUTH_PROVIDER (auth.provider)" : "auth.provider");
+  // auth.allowRegistration: may people ask to join; an owner approves each request.
+  const allowRegistrationEnv = envValue(env, "DRAFTMESH_ALLOW_REGISTRATION");
+  const allowRegistration =
+    allowRegistrationEnv !== undefined
+      ? parseBooleanSetting(allowRegistrationEnv, "DRAFTMESH_ALLOW_REGISTRATION (auth.allowRegistration)")
+      : auth.allowRegistration === undefined || auth.allowRegistration === null
+        ? false
+        : parseBooleanSetting(auth.allowRegistration, "auth.allowRegistration");
+  if (allowRegistration && provider === "none") {
+    throw new ConfigError(
+      "auth.allowRegistration needs sign-in, and auth.provider is none; set auth.provider to builtin, oidc or workos, or turn auth.allowRegistration off.",
+    );
+  }
   // auth.oidc / auth.workos (p6 §15): both blocks key-checked; only the active provider's is parsed and returned.
   const providerConfig = parseAuthProviderConfig(auth, env, provider);
 
@@ -450,7 +463,7 @@ export async function loadOssConfig(opts: { cwd: string; env: NodeJS.ProcessEnv;
 
   return {
     server: { bind, port, publicOrigin, webDist, trustedProxy, manageDatastores },
-    auth: { provider, ...providerConfig },
+    auth: { provider, allowRegistration, ...providerConfig },
     meta: { url: metaUrl },
     baseDir,
     defaultStore,

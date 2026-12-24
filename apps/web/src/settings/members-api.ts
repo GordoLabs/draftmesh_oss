@@ -3,7 +3,7 @@ import type { InstanceRole } from "./instance-caller";
 import { instanceCall, type InstanceResult } from "./instance-errors";
 
 /**
- * Typed calls over `/v1/instance/members` and `/v1/instance/invites`
+ * Typed calls over `/v1/instance/members`, `/v1/instance/invites` and `/v1/instance/registrations`
  * (`apps/daemon/src/oss/instance-routes.ts`). Rows are parsed defensively: a
  * list skips a malformed row rather than failing, and a role this build does
  * not know is kept as a display string.
@@ -31,6 +31,24 @@ export type InviteJson = {
   acceptedAt: number | null;
   acceptedBy: string | null;
   revokedAt: number | null;
+};
+
+/** Someone asking to join (auth.allowRegistration). Not a member until an owner approves. */
+export type RegistrationJson = {
+  id: string;
+  /** What the requester was shown, for the owner to compare. */
+  code: string;
+  email: string;
+  /** True only when an identity provider vouched for the address. */
+  emailVerified: boolean;
+  displayName: string;
+  createdAt: number;
+};
+
+export type Registrations = {
+  /** Whether the server takes new requests. */
+  enabled: boolean;
+  registrations: RegistrationJson[];
 };
 
 export type InviteRole = "editor" | "commenter";
@@ -93,6 +111,25 @@ export function parseInvite(raw: unknown): InviteJson | null {
     acceptedAt: nullableNum(r["acceptedAt"]),
     acceptedBy: nullableStr(r["acceptedBy"]),
     revokedAt: nullableNum(r["revokedAt"]),
+  };
+}
+
+/** One request row, or null when the id, code or email is missing. */
+export function parseRegistration(raw: unknown): RegistrationJson | null {
+  const r = record(raw);
+  if (r === null) return null;
+  const id = str(r["id"]);
+  const email = nullableStr(r["email"]);
+  const code = nullableStr(r["code"]);
+  if (id === null || id === "" || email === null || code === null) return null;
+  return {
+    id,
+    code,
+    email,
+    // Anything but an explicit `true` counts as unverified, so the warning shows.
+    emailVerified: r["emailVerified"] === true,
+    displayName: str(r["displayName"]) ?? "",
+    createdAt: num(r["createdAt"]) ?? 0,
   };
 }
 
@@ -172,6 +209,40 @@ export function revokeInvite(request: DaemonRequest, id: string): Promise<Instan
     `/v1/instance/invites/${encodeURIComponent(id)}`,
     { method: "DELETE" },
     "Revoke invite",
+    parseOk,
+  );
+}
+
+function parseRegistrations(body: unknown): Registrations | null {
+  const registrations = parseList("registrations", parseRegistration)(body);
+  if (registrations === null) return null;
+  return { enabled: record(body)?.["enabled"] === true, registrations };
+}
+
+export function listRegistrations(request: DaemonRequest): Promise<InstanceResult<Registrations>> {
+  return instanceCall(request, "/v1/instance/registrations", undefined, "Load requests to join", parseRegistrations);
+}
+
+export function approveRegistration(
+  request: DaemonRequest,
+  id: string,
+  role: InviteRole,
+): Promise<InstanceResult<MemberJson>> {
+  return instanceCall(
+    request,
+    `/v1/instance/registrations/${encodeURIComponent(id)}`,
+    { method: "POST", body: JSON.stringify({ role }), headers: JSON_HEADERS },
+    "Approve request",
+    parseOne("member", parseMember),
+  );
+}
+
+export function declineRegistration(request: DaemonRequest, id: string): Promise<InstanceResult<true>> {
+  return instanceCall(
+    request,
+    `/v1/instance/registrations/${encodeURIComponent(id)}`,
+    { method: "DELETE" },
+    "Decline request",
     parseOk,
   );
 }

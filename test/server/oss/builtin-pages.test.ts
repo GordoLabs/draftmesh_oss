@@ -8,10 +8,13 @@ import { createBuiltinAuthProvider } from "@draftmesh/server/auth/providers/buil
 import {
   BUILTIN_ROUTES,
   PAGE_SECURITY_HEADERS,
+  REGISTER_CLIENT_LIMIT,
+  REGISTER_GLOBAL_LIMIT,
   escapeHtml,
   readForm,
   renderInviteForm,
   renderLoginForm,
+  renderRegisterForm,
   renderSetupForm,
   tokensEqual,
 } from "@draftmesh/server/auth/providers/builtin-pages";
@@ -46,7 +49,7 @@ interface Harness {
   close(): Promise<void>;
 }
 
-async function startHarness(opts: { trustedProxy?: boolean } = {}): Promise<Harness> {
+async function startHarness(opts: { trustedProxy?: boolean; allowRegistration?: boolean } = {}): Promise<Harness> {
   const meta = await openSqliteMetaStore(":memory:");
   const installId = await meta.install.id();
   const logs: string[] = [];
@@ -193,6 +196,7 @@ describe("renderers", () => {
     const pages = [
       renderSetupForm({ token: evil, csrf: evil, email: evil, displayName: evil, error: evil }),
       renderLoginForm({ csrf: evil, returnTo: evil, email: evil, error: evil }),
+      renderRegisterForm({ csrf: evil, email: evil, displayName: evil, error: evil }),
       renderInviteForm({ token: evil, csrf: evil, role: "editor", boundEmail: evil, displayName: evil, error: evil }),
       renderInviteForm({ token: evil, csrf: evil, role: "commenter", boundEmail: null, email: evil, displayName: evil }),
     ];
@@ -225,6 +229,8 @@ describe("ownsRoute", () => {
       for (const [method, path] of [
         ["GET", "/auth/logout"],
         ["GET", "/auth/callback"],
+        ["GET", "/auth/register"],
+        ["POST", "/auth/register"],
         ["POST", "/auth/me"],
         ["PUT", "/auth/login"],
         ["GET", "/auth/login/"],
@@ -562,3 +568,129 @@ function hiddenFieldFromCookie(cookie: string): string {
   const m = /(?:^|;\s*)(?:__Host-)?dm_csrf=([^;]+)/.exec(cookie);
   return m?.[1] ?? "";
 }
+
+describe("/auth/register (auth.allowRegistration)", () => {
+  const PW = "ada has a long password";
+  const open: Harness[] = [];
+  afterEach(async () => {
+    while (open.length > 0) await open.pop()!.close();
+  });
+  async function start(opts: { owner?: boolean; allowRegistration?: boolean; trustedProxy?: boolean } = {}): Promise<Harness> {
+    const h = await startHarness({ allowRegistration: opts.allowRegistration ?? true, trustedProxy: opts.trustedProxy ?? false });
+    open.push(h);
+    if (opts.owner !== false) {
+      await h.meta.members.create({ email: OWNER_EMAIL, displayName: "Owner", role: "owner", passwordHash: "scrypt$x" });
+    }
+    return h;
+  }
+  async function submit(h: Harness, path: string, fields: Record<string, string>, headers: Record<string, string> = {}): Promise<Captured> {
+    const page = await h.get(path);
+    return h.post(path, { csrf: hiddenField(page.body, "csrf"), ...fields }, { cookie: cookieFrom(page.headers), headers });
+  }
+  const ask = (h: Harness, email: string, password = PW, headers: Record<string, string> = {}) =>
+    submit(h, "/auth/register", { email, displayName: "Ada", password, confirm: password }, headers);
+  const login = (h: Harness, email: string, password: string) => submit(h, "/auth/login", { email, password });
+
+  it("off: no route and no link on the sign-in page", async () => {
+    const h = await start({ allowRegistration: false });
+    expect((await h.get("/auth/register")).status).toBe(404);
+    expect((await h.get("/auth/login")).body).not.toContain("/auth/register");
+  });
+
+  it("before there is an owner it leads to setup", async () => {
+    const h = await start({ owner: false });
+    const r = await h.get("/auth/register");
+    expect(r.status).toBe(302);
+    expect(r.headers.get("location")).toBe("/auth/setup");
+  });
+
+  it("request, wait, approve, sign in", async () => {
+    const h = await start();
+    expect((await h.get("/auth/login")).body).toContain('href="/auth/register"');
+    const sent = await ask(h, "ada@example.com");
+    expect(sent.status).toBe(200);
+    expect(sent.body).toContain("Request sent");
+    expectSecurityHeaders(sent, "request sent");
+    expect(sent.headers.getSetCookie().join()).not.toContain("dm_session");
+
+    // Waiting looks exactly like a wrong password: sign-in never tells which emails are known.
+    const waiting = await login(h, "ada@example.com", PW);
+    expect(waiting.status).toBe(401);
+    expect(waiting.body).toContain("You can sign in once an owner approves your request.");
+    expect(waiting.headers.getSetCookie().join()).not.toContain("dm_session");
+
+    const [row] = await h.meta.registrations.list();
+    expect(sent.body).toContain(`Your request code is ${row!.code}.`);
+    await h.meta.approveRegistration({ id: row!.id, role: "editor", now: Date.now() });
+    const ok = await login(h, "ada@example.com", PW);
+    expect(ok.status).toBe(303);
+    expect(ok.headers.getSetCookie().join()).toContain("dm_session");
+  });
+
+  it("answers the same, bar the code, for a new, a waiting and an already registered email", async () => {
+    const h = await start();
+    const code = /[2-9A-Z]{4}-[2-9A-Z]{4}/;
+    const pages = [await ask(h, "ada@example.com"), await ask(h, "ADA@example.com", "a different password"), await ask(h, OWNER_EMAIL)];
+    for (const p of pages) {
+      expect(p.body).toMatch(code);
+      expect([p.status, p.body.replace(code, "")]).toEqual([pages[0]!.status, pages[0]!.body.replace(code, "")]);
+    }
+    const logins = [await login(h, "ada@example.com", PW), await login(h, OWNER_EMAIL, PW), await login(h, "nobody@example.com", PW)];
+    expect(logins.map((r) => r.status)).toEqual([401, 401, 401]);
+  });
+
+  it("a full queue looks the same to a stranger and a member, and drops the request", async () => {
+    const h = await start();
+    for (let i = 0; i < 200; i++) {
+      await h.meta.requestRegistration({
+        now: Date.now(), code: `C-${i}`, member: { email: `p${i}@example.com`, displayName: "P", passwordHash: "x" },
+        emailVerified: false, maxPending: 200, expireBefore: 0,
+      });
+    }
+    const code = /[2-9A-Z]{4}-[2-9A-Z]{4}/;
+    const [stranger, member] = [await ask(h, "nobody@example.com"), await ask(h, OWNER_EMAIL)];
+    expect([stranger.status, stranger.body.replace(code, "")]).toEqual([member.status, member.body.replace(code, "")]);
+    expect(stranger.status).toBe(200);
+    expect(await h.meta.registrations.list()).toHaveLength(200);
+  });
+
+  it("someone who asks first in another person's name cannot take their approval", async () => {
+    const h = await start();
+    await ask(h, "ada@example.com", "mallory's long password");
+    const real = await ask(h, "ada@example.com");
+    const code = /[2-9A-Z]{4}-[2-9A-Z]{4}/.exec(real.body)![0];
+    const rows = await h.meta.registrations.list();
+    expect(rows).toHaveLength(2);
+    await h.meta.approveRegistration({ id: rows.find((r) => r.code === code)!.id, role: "editor", now: Date.now() });
+    expect((await login(h, "ada@example.com", "mallory's long password")).status).toBe(401);
+    expect((await login(h, "ada@example.com", PW)).status).toBe(303);
+  });
+
+  it("refuses a bad csrf, mismatched passwords and a weak password, recording nothing", async () => {
+    const h = await start();
+    expect((await h.post("/auth/register", { csrf: "x", email: "a@example.com" })).status).toBe(403);
+    const mismatch = await submit(h, "/auth/register", { email: "a@example.com", displayName: "A", password: PW, confirm: "other" });
+    expect(mismatch.status).toBe(400);
+    expect(mismatch.body).toContain("The two passwords do not match.");
+    expect((await ask(h, "a@example.com", "short")).status).toBe(400);
+    expect(await h.meta.registrations.list()).toEqual([]);
+  });
+
+  it("limits requests per client address, so another client still gets through", async () => {
+    const h = await start({ trustedProxy: true });
+    // A weak password is refused before hashing but still spends the budget, which keeps this quick.
+    for (let i = 0; i < REGISTER_CLIENT_LIMIT; i++) {
+      expect((await ask(h, "a@example.com", "short", { "x-forwarded-for": "203.0.113.7" })).status).toBe(400);
+    }
+    const limited = await ask(h, "a@example.com", PW, { "x-forwarded-for": "203.0.113.7" });
+    expect(limited.status).toBe(429);
+    expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect((await ask(h, "b@example.com", PW, { "x-forwarded-for": "198.51.100.20" })).status).toBe(200);
+  });
+
+  it("a shared (proxy) address has only the global limit", async () => {
+    const h = await start();
+    for (let i = 0; i < REGISTER_GLOBAL_LIMIT; i++) expect((await ask(h, "a@example.com", "short")).status).toBe(400);
+    expect((await ask(h, "a@example.com")).status).toBe(429);
+  });
+});

@@ -34,7 +34,7 @@ interface Harness {
 
 let h: Harness;
 
-async function boot(providerKind: AuthProviderKind = "builtin", withSecondOwner = false): Promise<Harness> {
+async function boot(providerKind: AuthProviderKind = "builtin", withSecondOwner = false, allowRegistration = false): Promise<Harness> {
   const meta = await openSqliteMetaStore(":memory:");
   const owner = await meta.members.create({ email: "owner@example.com", displayName: "Owner", role: "owner", passwordHash: "secret-hash-owner" });
   const owner2 = withSecondOwner
@@ -44,7 +44,7 @@ async function boot(providerKind: AuthProviderKind = "builtin", withSecondOwner 
   const commenter = await meta.members.create({ email: "commenter@example.com", displayName: "Commenter", role: "commenter", passwordHash: "secret-hash-c" });
   const admin = createInstanceAdmin({ meta, publicOrigin: () => ORIGIN, providerKind });
   const seeded = await admin.createAgent({ name: "seed-bot", worksFor: owner.id, createdBy: owner.id });
-  const routes = createInstanceRoutes({ admin, meta, providerKind });
+  const routes = createInstanceRoutes({ admin, meta, providerKind, allowRegistration });
 
   const callerFor = async (key: string | undefined): Promise<OssCaller> => {
     if (key === "agent") {
@@ -124,6 +124,9 @@ describe("instance routes", () => {
       ["PATCH", "/v1/instance/members/01XXXXXXXXXXXXXXXXXXXXXXXX", { role: "editor" }],
       ["POST", "/v1/instance/invites", { role: "editor" }],
       ["GET", "/v1/instance/invites"],
+      ["GET", "/v1/instance/registrations"],
+      ["POST", "/v1/instance/registrations/01XXXXXXXXXXXXXXXXXXXXXXXX", { role: "editor" }],
+      ["DELETE", "/v1/instance/registrations/01XXXXXXXXXXXXXXXXXXXXXXXX"],
       ["DELETE", "/v1/instance/invites/01XXXXXXXXXXXXXXXXXXXXXXXX"],
       ["POST", "/v1/instance/agents", { name: "evil" }],
       ["GET", "/v1/instance/agents"],
@@ -509,5 +512,101 @@ describe("instance routes: provider oidc (Phase 6)", () => {
     expect(r.status).toBe(201);
     expect(String(r.body["url"])).toContain(`${ORIGIN}/auth/invite?token=`);
     expect(await h.meta.invites.list()).toHaveLength(1);
+  });
+});
+
+describe("instance routes: registrations", () => {
+  const seed = async (email: string): Promise<string> => {
+    const r = await h.meta.requestRegistration({
+      now: Date.now(),
+      code: "K7QF-3MXD",
+      member: { email, displayName: "Ada", passwordHash: "secret-hash-ada" },
+      emailVerified: false,
+      maxPending: 10,
+      expireBefore: 0,
+    });
+    if (!r.ok) throw new Error(r.error);
+    return r.registration.id;
+  };
+  const url = (id: string): string => `/v1/instance/registrations/${id}`;
+
+  beforeEach(async () => {
+    h = await boot("builtin", false, true);
+  });
+  afterEach(async () => {
+    await shutdown(h);
+  });
+
+  it("lists requests for an owner without the credential; editors and commenters are refused everything", async () => {
+    const id = await seed("ada@example.com");
+    const r = await call("owner", "GET", "/v1/instance/registrations");
+    expect(r.status).toBe(200);
+    expect(r.body).toEqual({
+      enabled: true,
+      registrations: [{ id, code: "K7QF-3MXD", email: "ada@example.com", emailVerified: false, displayName: "Ada", createdAt: expect.any(Number) }],
+    });
+    for (const who of ["editor", "commenter"] as const) {
+      for (const [method, path, body] of [["GET", "/v1/instance/registrations"], ["POST", url(id), { role: "editor" }], ["DELETE", url(id)]] as const) {
+        const refused = await call(who, method, path, body);
+        expect(refused.status, `${who} ${method}`).toBe(403);
+        expect(refused.body["reason"]).toBe("capability_too_low");
+      }
+    }
+    expect(await h.meta.registrations.list()).toHaveLength(1);
+  });
+
+  it("approve makes a member with the chosen role, once, and is audited without the credential", async () => {
+    const id = await seed("ada@example.com");
+    const r = await call("owner", "POST", url(id), { role: "commenter" });
+    expect(r.status).toBe(200);
+    expect(r.body["member"]).toMatchObject({ email: "ada@example.com", role: "commenter", disabled: false });
+    expect(r.text).not.toContain("secret-hash");
+    expect((await call("owner", "POST", url(id), { role: "editor" })).status).toBe(404);
+    expect((await h.meta.members.getByEmail("ada@example.com"))?.role).toBe("commenter");
+    const row = (await h.meta.activity.list({ limit: 100 })).find((a) => a.action === "registration.approved");
+    expect(row).toMatchObject({ actorId: h.members.owner.id, detail: { registrationId: id, role: "commenter" } });
+    expect(JSON.stringify(row)).not.toContain("secret-hash");
+  });
+
+  it("refuses owner, a missing role and unknown fields, leaving the request waiting", async () => {
+    const id = await seed("ada@example.com");
+    for (const body of [{ role: "owner" }, {}, { role: "editor", email: "x@example.com" }]) {
+      expect((await call("owner", "POST", url(id), body)).status).toBe(400);
+    }
+    expect(await h.meta.registrations.list()).toHaveLength(1);
+  });
+
+  it("decline deletes the request; a second decline is 404", async () => {
+    const id = await seed("ada@example.com");
+    expect((await call("owner", "DELETE", url(id))).body).toEqual({ ok: true });
+    expect((await call("owner", "DELETE", url(id))).status).toBe(404);
+    expect(await h.meta.registrations.list()).toEqual([]);
+    expect(await h.meta.members.getByEmail("ada@example.com")).toBeNull();
+  });
+
+  it("409 when an existing member took the address meanwhile", async () => {
+    const id = await seed("ada@example.com");
+    await h.meta.members.update(h.members.editor.id, { email: "ada@example.com" });
+    const r = await call("owner", "POST", url(id), { role: "editor" });
+    expect(r.status).toBe(409);
+    expect(r.body["code"]).toBe("already_exists");
+  });
+
+  it("listing drops requests older than 30 days", async () => {
+    const r = await h.meta.requestRegistration({
+      now: Date.now() - 31 * 86_400_000, code: "OLD", member: { email: "old@example.com", displayName: "Old", passwordHash: "x" },
+      emailVerified: false, maxPending: 10, expireBefore: 0,
+    });
+    expect(r.ok).toBe(true);
+    expect((await call("owner", "GET", "/v1/instance/registrations")).body["registrations"]).toEqual([]);
+    expect(await h.meta.registrations.list()).toEqual([]);
+  });
+
+  it("with the setting off, requests already waiting are still listed and decidable", async () => {
+    await shutdown(h);
+    h = await boot("builtin");
+    const id = await seed("ada@example.com");
+    expect((await call("owner", "GET", "/v1/instance/registrations")).body["enabled"]).toBe(false);
+    expect((await call("owner", "POST", url(id), { role: "editor" })).status).toBe(200);
   });
 });

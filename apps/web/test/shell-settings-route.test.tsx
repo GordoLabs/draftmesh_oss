@@ -51,6 +51,7 @@ function storeFor(opts: {
     http.get("*/v1/workspaces", () => workspacesResponse([opts.row ?? summary()])),
     http.get("*/v1/instance/members", () => json({ members: [ME] })),
     http.get("*/v1/instance/invites", () => json({ invites: [] })),
+    http.get("*/v1/instance/registrations", () => json({ enabled: false, registrations: [] })),
     http.get("*/v1/instance/agents", () => json({ agents: [] })),
     http.get("*/v1/instance/tokens", () => json({ tokens: [] })),
     http.get("*/v1/info", () => infoResponse())

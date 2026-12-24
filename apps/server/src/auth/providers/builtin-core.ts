@@ -9,10 +9,13 @@
  *    new issue replaces any previous one.
  *  - Unknown email, disabled member, credential-less member and wrong password are the SAME error
  *    (`invalid_credentials`) after the same amount of scrypt work.
+ *  - A request to join is a MetaStore registration, never a member, so it can sign nobody in, and
+ *    neither asking nor signing in reveals whether an email is known.
  *  - Failed logins are rate limited per (remoteKey, email) BEFORE any hashing.
  *  - Nothing here logs or records a password, raw token, or hash.
  */
 
+import { randomInt } from "node:crypto";
 import {
   KV_INSTALL,
   MetaConflictError,
@@ -43,6 +46,20 @@ export const LOGIN_MAX_FAILURES = 10;
 export const LOGIN_FAILURE_WINDOW_MS = 15 * 60 * 1000;
 /** lastSeenAt is bumped at most this often per session. */
 export const SESSION_TOUCH_INTERVAL_MS = 60 * 1000;
+
+/** Most requests to join waiting at once; beyond it new ones are refused until an owner decides some. */
+export const REGISTRATION_MAX_PENDING = 200;
+/** An undecided request to join is dropped after this long. */
+export const REGISTRATION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** No 0/O, 1/I/L or U: the code is read out and compared by people. 30 symbols. */
+const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/** The code that ties a request to join to the person who sent it, such as "K7QF-3MXD". */
+export function mintRegistrationCode(): string {
+  const chars = Array.from({ length: 8 }, () => CODE_ALPHABET[randomInt(CODE_ALPHABET.length)]!);
+  return `${chars.slice(0, 4).join("")}-${chars.slice(4).join("")}`;
+}
 
 const SESSION_TTL_SECONDS = Math.floor(DEFAULT_SESSION_TTL_MS / 1000);
 const MAX_EMAIL_LENGTH = 254;
@@ -227,7 +244,8 @@ export function createBuiltinAuthCore(ctx: AuthProviderContext): BuiltinAuthCore
       const email = validateEmail(normalized);
       const member = email === null ? null : await meta.members.getByEmail(email);
       if (member === null || member.disabledAt !== null || member.passwordHash === null) {
-        // Same scrypt cost as a real check, same error as a wrong password.
+        // Same scrypt cost as a real check, same error as a wrong password. A waiting request to join is
+        // not mentioned either: saying so would tell unknown emails from registered ones.
         await verifyPassword(password, await dummyPasswordHash());
         return fail();
       }
@@ -238,6 +256,36 @@ export function createBuiltinAuthCore(ctx: AuthProviderContext): BuiltinAuthCore
       const created = await meta.sessions.create({ ...session, memberId: member.id });
       await audit({ actorId: member.id, actorKind: "member", action: "auth.login", at: now() });
       return { ok: true, value: issued(member, created, raw) };
+    },
+
+    async register(input): Promise<BuiltinResult<{ code: string }>> {
+      const valid = validateNewAccount(input);
+      if (!valid.ok) return valid;
+      // Hash before any lookup, so the time taken does not tell whether the email is known.
+      const passwordHash = await hashPassword(input.password);
+      const at = now();
+      const code = mintRegistrationCode();
+      const result = await meta.requestRegistration({
+        now: at,
+        code,
+        member: { email: valid.email, displayName: valid.displayName, passwordHash },
+        emailVerified: false,
+        maxPending: REGISTRATION_MAX_PENDING,
+        expireBefore: at - REGISTRATION_TTL_MS,
+      });
+      // `full` and `already_member` are not reported. Requests for a member's email take no slot, so an
+      // answer that changed when the queue filled up would tell members from strangers. The code of a
+      // dropped request matches nothing in the owner's list, so nobody can be approved by mistake.
+      if (result.ok && result.created) {
+        await audit({
+          actorId: null,
+          actorKind: "system",
+          action: "registration.requested",
+          detail: { registrationId: result.registration.id, email: result.registration.email },
+          at,
+        });
+      }
+      return { ok: true, value: { code } };
     },
 
     async logout(sessionId: string): Promise<void> {

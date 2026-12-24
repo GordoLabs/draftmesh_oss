@@ -1,17 +1,42 @@
-// SQLite MetaStore baseline schema (Phase 2). One fresh baseline, versioned by
-// `PRAGMA user_version`: 0 + no tables → create; SCHEMA_VERSION → open; newer → refuse.
+// SQLite MetaStore schema (Phase 2), versioned by `PRAGMA user_version`: 0 + no tables → create the
+// baseline; older → run MIGRATIONS in order; SCHEMA_VERSION → open; newer → refuse.
 //
 // Conventions: snake_case columns, INTEGER epoch-ms times, TEXT ids. Rows are never
-// hard-deleted except sessions (deleteExpired) and kv entries.
+// hard-deleted except sessions (deleteExpired), kv entries and registration requests (deleted once
+// decided, so a declined person's password hash does not linger).
 
 /** The schema version this build creates and opens. */
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 /** Pragmas applied to every connection (busy timeout is set via the constructor option). */
 export const CONNECTION_PRAGMAS = ["PRAGMA foreign_keys = ON"] as const;
 
 /** Extra pragmas for an on-disk database (not `:memory:`). Must run outside a transaction. */
 export const FILE_PRAGMAS = ["PRAGMA journal_mode = WAL", "PRAGMA synchronous = NORMAL"] as const;
+
+/**
+ * Requests to join (auth.allowRegistration), waiting for an owner. Deliberately NOT member rows: a
+ * request can authenticate nothing until an owner approves it and a member is created from it.
+ * Emails are NOT unique: anyone can ask in anyone's name, so a second request for an address is kept
+ * beside the first, and `code` (shown to the requester) tells the owner which one a person sent.
+ */
+const REGISTRATION_DDL = `
+CREATE TABLE registration (
+  id               TEXT PRIMARY KEY,
+  code             TEXT NOT NULL,
+  email            TEXT NOT NULL,
+  display_name     TEXT NOT NULL,
+  password_hash    TEXT,
+  external_subject TEXT UNIQUE,
+  email_verified   INTEGER NOT NULL CHECK (email_verified IN (0, 1)),
+  created_at       INTEGER NOT NULL,
+  CHECK ((password_hash IS NULL) <> (external_subject IS NULL))
+);
+CREATE INDEX registration_email ON registration(email);
+`;
+
+/** MIGRATIONS[v] takes a version v database to v + 1. Each runs inside one transaction. */
+export const MIGRATIONS: Readonly<Record<number, string>> = { 1: REGISTRATION_DDL };
 
 /** Baseline DDL, executed inside one transaction on a fresh database. */
 export const BASELINE_DDL = `
@@ -121,4 +146,4 @@ CREATE TABLE kv (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (namespace, key)
 );
-`;
+${REGISTRATION_DDL}`;

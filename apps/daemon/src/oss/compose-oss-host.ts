@@ -308,7 +308,10 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
       noneOwner = () => none.owner();
       provider = none;
     } else if (providerKind === "builtin") {
-      provider = createBuiltinAuthProvider(ctx, { trustedProxy: config.server.trustedProxy });
+      provider = createBuiltinAuthProvider(ctx, {
+        trustedProxy: config.server.trustedProxy,
+        allowRegistration: config.auth.allowRegistration,
+      });
     } else if (providerKind === "oidc") {
       // Dynamic imports keep jose and the upstream code out of none/builtin boots.
       const cfg = config.auth.oidc;
@@ -320,7 +323,11 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
       provider = createExternalAuthProvider(
         ctx,
         createOidcUpstream(cfg, { ...(opts.authDeps?.fetch !== undefined ? { fetch: opts.authDeps.fetch } : {}) }),
-        { requireVerifiedEmail: cfg.requireVerifiedEmail, trustedProxy: config.server.trustedProxy },
+        {
+          requireVerifiedEmail: cfg.requireVerifiedEmail,
+          trustedProxy: config.server.trustedProxy,
+          allowRegistration: config.auth.allowRegistration,
+        },
       );
     } else if (providerKind === "workos") {
       const cfg = config.auth.workos;
@@ -335,7 +342,11 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
           ...(opts.authDeps?.loadWorkosSdk !== undefined ? { loadSdk: opts.authDeps.loadWorkosSdk } : {}),
           ...(opts.authDeps?.fetch !== undefined ? { fetch: opts.authDeps.fetch } : {}),
         }),
-        { requireVerifiedEmail: true, trustedProxy: config.server.trustedProxy },
+        {
+          requireVerifiedEmail: true,
+          trustedProxy: config.server.trustedProxy,
+          allowRegistration: config.auth.allowRegistration,
+        },
       );
     } else {
       throw new ConfigError(`Unknown auth.provider "${String(providerKind)}"; use none, builtin, oidc or workos.`);
@@ -355,6 +366,7 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
       admin,
       meta: metaStore,
       providerKind,
+      allowRegistration: config.auth.allowRegistration,
       datastores: {
         catalog: datastores,
         registry,

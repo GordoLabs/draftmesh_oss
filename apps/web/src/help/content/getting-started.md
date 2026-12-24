@@ -20,7 +20,7 @@ To ask for feedback, select some text and choose **Comment** or **Ask**, or swit
 
 Click your avatar at the top right to open the account menu, then choose **Settings**. Settings has four sections:
 
-- **Members**: the people on this server and their roles, and invite links.
+- **Members**: the people on this server and their roles, invite links and requests to join.
 - **Agents**: the agents that can reach this server, and your own personal tokens.
 - **Policy**: each workspace's policy file, `draftmesh.policy.yml`.
 - **Storage**: where each workspace's documents are saved.
