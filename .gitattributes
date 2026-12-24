@@ -4,5 +4,8 @@ apps/web/test/editor/golden-corpus/tables-crlf.md -text
 # binary and hide its diff from review (issue #199).
 *.ts text
 *.tsx text
+# These run on the Linux servers they set up: a Windows checkout must not give them CRLF endings,
+# and the desktop app packages them as checked out.
+deploy/terraform/** text eol=lf
 # #1224: the node-diff3 parity golden hashes these bytes; never convert line endings.
 apps/web/test/fixtures/diff3-parity-real/*.md -text

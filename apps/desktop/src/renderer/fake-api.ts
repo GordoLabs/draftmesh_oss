@@ -1,0 +1,434 @@
+// An in-memory DeployerApi for tests and for looking at the screens in a browser (?preview=1). It
+// keeps the contract's rules: stages move on their own, and calls are refused in the wrong stage.
+import type {
+  Choice, Credentials, DeployerApi, DeploymentSettings, DeploymentView, FieldErrors, Finishing, LinkId, ProgressStep,
+  Result, SettingsInput, Stage, TargetId, TargetOptions, UserError,
+} from "../shared/contract";
+
+export interface FakeOptions {
+  /** Milliseconds between automatic transitions. */
+  tick?: number;
+  deployments?: DeploymentView[];
+  awsProfiles?: string[];
+  canRemember?: boolean;
+  zones?: Choice[];
+  /** What the finishing step finds for DNS. */
+  dns?: "resolved" | "waiting" | "wrong";
+  /** Fails the next apply with this error. */
+  applyError?: UserError;
+}
+
+export interface FakeApi extends DeployerApi {
+  /** Every call, in order, with its arguments. */
+  calls: { method: string; args: unknown[] }[];
+  /** Replaces part of a deployment and tells the listeners. */
+  patch(id: string, change: Partial<DeploymentView>): void;
+}
+
+const COMMIT = "a1b2c3d4".repeat(5);
+const IP = "203.0.113.10";
+export const FAKE_FINGERPRINT = "SHA256:q8Yw2nT0fJx7bVd4LkMzR1sHcPgAeU5oWi9tXyE3KjN";
+
+const fail = (title: string, hint: string, fields?: FieldErrors): Result<never> =>
+  ({ ok: false, error: { title, hint }, ...(fields ? { fields } : {}) });
+const done: Result<null> = { ok: true, value: null };
+
+const size = (value: string, cpu: number, gb: number, monthlyUsd?: number): Choice => ({
+  value, label: `${gb} GB memory`, detail: `${cpu} vCPU`, memoryMb: gb * 1024,
+  ...(monthlyUsd === undefined ? {} : { monthlyUsd }),
+});
+
+function optionsFor(target: TargetId, region: string | undefined, zones: Choice[]): TargetOptions {
+  const none: TargetOptions = {
+    regions: [], zones: [], sizes: [], dnsZones: [], defaults: { region: "", zone: "", size: "" }, notices: [],
+  };
+  switch (target) {
+    case "digitalocean":
+      return {
+        ...none,
+        regions: [
+          { value: "nyc3", label: "New York 3" }, { value: "sfo3", label: "San Francisco 3" },
+          { value: "ams3", label: "Amsterdam 3" }, { value: "fra1", label: "Frankfurt 1" },
+          { value: "sgp1", label: "Singapore 1" },
+        ],
+        sizes: [
+          size("s-1vcpu-2gb", 1, 2, 12), size("s-2vcpu-4gb", 2, 4, 24), size("s-4vcpu-8gb", 4, 8, 48),
+          size("s-8vcpu-16gb", 8, 16, 96),
+        ],
+        dnsZones: zones,
+        defaults: { region: "nyc3", zone: "", size: "s-2vcpu-4gb" },
+      };
+    case "aws":
+      return {
+        ...none,
+        regions: [
+          { value: "us-east-1", label: "N. Virginia (us-east-1)" }, { value: "eu-west-1", label: "Ireland (eu-west-1)" },
+        ],
+        sizes: [size("t3.small", 2, 2), size("t3.medium", 2, 4), size("t3.large", 2, 8)],
+        dnsZones: zones.map((z, i) => ({ value: `Z0EXAMPLE${i}`, label: z.label })),
+        defaults: { region: "us-east-1", zone: "", size: "t3.medium" },
+      };
+    case "gcp": {
+      const chosen = region || "us-central1";
+      return {
+        ...none,
+        regions: [
+          { value: "us-central1", label: "Iowa (us-central1)" }, { value: "europe-west1", label: "Belgium (europe-west1)" },
+        ],
+        zones: ["b", "c", "d"].map((z) => ({ value: `${chosen}-${z}`, label: `${chosen}-${z}` })),
+        sizes: [size("e2-medium", 2, 4), size("e2-standard-2", 2, 8)],
+        dnsZones: zones.map((z) => ({ value: z.label.replaceAll(".", "-"), label: z.label })),
+        defaults: { region: "us-central1", zone: `${chosen}-b`, size: "e2-medium" },
+      };
+    }
+    case "server":
+      return none;
+  }
+}
+
+const RESOURCES: Record<TargetId, string[]> = {
+  digitalocean: ["Server", "Data disk", "Fixed address", "Firewall"],
+  aws: ["Private network", "Server", "Data disk", "Fixed address", "Firewall"],
+  gcp: ["Server", "Data disk", "Fixed address", "Firewall rules"],
+  server: ["DraftMesh on your server"],
+};
+
+const steps = (labels: string[], active: number): ProgressStep[] =>
+  labels.map((label, i) => ({
+    id: `s${i}`, label, state: i < active ? "done" : i === active ? "active" : "pending",
+    ...(i < active ? { note: `${7 + i * 5} s` } : {}),
+  }));
+const planSteps = (active: number) => steps(planLabels, active).map((s, i) => ({ ...s, id: ["check", "tools", "plan"][i]! }));
+const planLabels = ["Check your account", "Prepare the deployment tools", "Work out what to create"];
+const applyLabels = (target: TargetId) =>
+  target === "server" ? ["Sign in to your server", "Install DraftMesh"] : RESOURCES[target].map((r) => `Create the ${r.toLowerCase()}`);
+
+const LOG = [
+  "Installing system updates", "Installing the container engine", "Mounting the data disk",
+  "Fetching the DraftMesh source", "Building DraftMesh (this takes several minutes)", "Starting DraftMesh",
+];
+const finishing = (change: Partial<Finishing> = {}): Finishing => ({
+  publicIp: IP,
+  dns: { automatic: false, state: "waiting", found: [] },
+  install: { state: "active", lines: LOG.slice(0, 2) },
+  site: { state: "pending" },
+  setupLinkReady: false,
+  ...change,
+});
+
+const BLANK: DeploymentSettings = {
+  domain: "", name: "draftmesh", region: "", zone: "", size: "", diskGb: 20, dnsZone: "",
+  signIn: { kind: "builtin" }, image: { kind: "release" },
+};
+
+export function fakeView(change: Partial<DeploymentView> = {}): DeploymentView {
+  return {
+    id: "d1", target: "digitalocean", stage: "draft", createdAt: "2026-01-15T10:00:00.000Z",
+    settings: BLANK, hasClientSecret: false, credentials: "missing", accountLabel: null, hasResources: false,
+    url: "", progress: [], review: null, finishing: null, error: null, sshOpen: false,
+    releaseCommit: COMMIT, upgradeAvailable: false, ...change,
+  };
+}
+
+const settled: Partial<DeploymentView> = {
+  settings: { ...BLANK, domain: "docs.example.com", region: "nyc3", size: "s-2vcpu-4gb" },
+  credentials: "session", accountLabel: "Example team", url: "https://docs.example.com",
+};
+const FAILURE: UserError = {
+  title: "DigitalOcean could not create the server.",
+  hint: "This region has no servers of that size left right now. Choose another region or size, then try again.",
+  detail: "Error: creating Droplet: 422 size is not available in this region",
+};
+const created = (credentials: DeploymentView["credentials"]): Partial<DeploymentView> =>
+  ({ ...settled, credentials, hasResources: true, sshOpen: true });
+const finished = finishing({
+  dns: { automatic: false, state: "resolved", found: [] }, install: { state: "done", lines: LOG },
+  site: { state: "done" }, setupLinkReady: true,
+});
+
+/** The states ?stage= can open. */
+export const PREVIEWS: Record<string, () => DeploymentView[]> = {
+  welcome: () => [],
+  home: () => [
+    fakeView({ ...created("missing"), stage: "ready" }),
+    fakeView({ id: "d2", target: "aws", ...settled, stage: "failed", error: FAILURE, settings: { ...BLANK, domain: "wiki.example.com" } }),
+    fakeView({ id: "d3", target: "server" }),
+  ],
+  connect: () => [fakeView()],
+  "connect-aws": () => [fakeView({ target: "aws" })],
+  "connect-gcp": () => [fakeView({ target: "gcp" })],
+  "connect-server": () => [fakeView({ target: "server" })],
+  address: () => [fakeView({ credentials: "session", accountLabel: "Example team" })],
+  server: () => [fakeView({ credentials: "session", accountLabel: "Example team", settings: { ...BLANK, domain: "docs.example.com" } })],
+  draft: () => [fakeView(settled)],
+  planning: () => [fakeView({ ...settled, stage: "planning", progress: planSteps(1) })],
+  review: () => [fakeView({ ...settled, stage: "review", review: reviewFor("digitalocean", false) })],
+  replace: () => [fakeView({ ...created("session"), stage: "review", review: reviewFor("digitalocean", true) })],
+  applying: () => [fakeView({ ...created("session"), stage: "applying", progress: steps(applyLabels("digitalocean"), 2) })],
+  finishing: () => [fakeView({ ...created("session"), stage: "finishing", finishing: finishing() })],
+  "wrong-dns": () => [fakeView({
+    ...created("session"), stage: "finishing",
+    finishing: finishing({ dns: { automatic: false, state: "wrong", found: ["198.51.100.4"] } }),
+  })],
+  ready: () => [fakeView({ ...created("session"), stage: "ready", finishing: finished, upgradeAvailable: true })],
+  failed: () => [fakeView({ ...created("session"), stage: "failed", error: FAILURE })],
+  removing: () => [fakeView({ ...created("session"), stage: "removing", progress: steps(["Delete the server", "Delete the data disk"], 0) })],
+};
+
+function reviewFor(target: TargetId, replaces: boolean): DeploymentView["review"] {
+  return {
+    create: replaces ? [] : RESOURCES[target].map((label) => ({ label, count: 1 })),
+    change: replaces ? [{ label: "Server", count: 1 }] : [],
+    remove: [],
+    replacesMachine: replaces,
+    monthlyUsd: target === "digitalocean" ? 26 : null,
+    pricingUrl: target === "aws" || target === "gcp" ? "https://example.com/pricing" : null,
+  };
+}
+
+function validate(target: TargetId, s: SettingsInput, hasSecret: boolean): FieldErrors {
+  const errors: FieldErrors = {};
+  if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(s.domain)) errors.domain = "Enter a domain name, such as docs.example.com.";
+  if (target !== "server") {
+    if (s.region === "") errors.region = "Choose a region.";
+    if (s.size === "") errors.size = "Choose a size.";
+    if (!(s.diskGb >= 10)) errors.diskGb = "Choose at least 10 GB.";
+    if (!/^[a-z][a-z0-9-]*$/.test(s.name)) errors.name = "Use lowercase letters, digits and hyphens.";
+  }
+  if (s.signIn.kind === "oidc") {
+    if (!s.signIn.issuer.startsWith("https://")) errors.issuer = "Enter the issuer address. It starts with https://.";
+    if (s.signIn.clientId === "") errors.clientId = "Enter the client ID.";
+    if (!s.clientSecret && !hasSecret) errors.clientSecret = "Enter the client secret.";
+  }
+  if (s.image.kind === "custom" && s.image.image === "") errors.image = "Enter the image address.";
+  return errors;
+}
+
+export function createFakeApi(options: FakeOptions = {}): FakeApi {
+  const tick = options.tick ?? 900;
+  const views = new Map((options.deployments ?? []).map((v) => [v.id, v]));
+  const changed = new Set<(view: DeploymentView) => void>();
+  const removed = new Set<(id: string) => void>();
+  const calls: FakeApi["calls"] = [];
+  const zones = options.zones ?? [{ value: "example.com", label: "example.com" }];
+  let nextId = views.size + 1;
+  let applyError = options.applyError;
+  /** Deployments whose site has been up: what a dropped plan goes back to. */
+  const sound = new Set([...views.values()].filter((v) => v.stage === "ready").map((v) => v.id));
+
+  const pause = (ticks = 1) => new Promise<void>((resolve) => setTimeout(resolve, tick * ticks));
+  const patch = (id: string, change: Partial<DeploymentView>) => {
+    const view = views.get(id);
+    if (!view) return;
+    const next = { ...view, ...change };
+    views.set(id, next);
+    for (const listener of changed) listener(next);
+  };
+  const drop = (id: string) => {
+    views.delete(id);
+    for (const listener of removed) listener(id);
+  };
+  const settle = (id: string) => patch(id, {
+    stage: sound.has(id) ? "ready" : views.get(id)?.hasResources ? "failed" : "draft", review: null, error: null,
+  });
+  const gone = fail("This deployment is no longer in the list.", "Go back to your deployments.");
+  const wrongStage = fail("This can't be done right now.", "Wait for the current step to finish, then try again.");
+  const reconnect = fail("The app is not connected to your account.", "Connect again, then retry.");
+  const during = (id: string, stage: Stage) => views.get(id)?.stage === stage;
+
+  async function runPlan(id: string) {
+    for (let i = 0; i < planLabels.length; i++) {
+      patch(id, { stage: "planning", progress: planSteps(i), error: null, review: null, finishing: null });
+      await pause();
+      if (!during(id, "planning")) return;
+    }
+    const view = views.get(id);
+    if (view) patch(id, { stage: "review", progress: [], review: reviewFor(view.target, view.hasResources) });
+  }
+
+  async function runFinish(id: string) {
+    const target = views.get(id)?.target;
+    const automatic = views.get(id)?.settings.dnsZone !== "";
+    const dns = options.dns ?? "resolved";
+    const base = finishing({ dns: { automatic, state: "waiting", found: [] } });
+    const show = (change: Partial<Finishing>) => patch(id, { stage: "finishing", progress: [], error: null, finishing: { ...base, ...change } });
+    show({});
+    await pause(2);
+    if (!during(id, "finishing")) return;
+    const found = dns === "wrong" ? ["198.51.100.4"] : [];
+    base.dns = { automatic, state: dns, found };
+    base.install = { state: "active", lines: LOG.slice(0, 5) };
+    show({});
+    await pause(2);
+    if (!during(id, "finishing")) return;
+    base.install = { state: "done", lines: LOG };
+    base.site = { state: "active" };
+    base.setupLinkReady = true;
+    show({});
+    if (dns !== "resolved") return;
+    await pause(2);
+    if (!during(id, "finishing")) return;
+    base.site = { state: "done" };
+    show({});
+    sound.add(id);
+    patch(id, { stage: "ready", sshOpen: target !== "server" });
+  }
+
+  async function runApply(id: string, target: TargetId) {
+    const labels = applyLabels(target);
+    patch(id, { url: `https://${views.get(id)?.settings.domain}` });
+    for (let i = 0; i < labels.length; i++) {
+      patch(id, { stage: "applying", review: null, hasResources: true, progress: steps(labels, i) });
+      await pause();
+      if (applyError && i === 1) {
+        patch(id, { stage: "failed", error: applyError, progress: [] });
+        applyError = undefined;
+        return;
+      }
+    }
+    await runFinish(id);
+  }
+
+  async function runDestroy(id: string) {
+    patch(id, { stage: "removing", error: null, progress: steps(["Delete the server", "Delete the data disk"], 0) });
+    await pause(2);
+    drop(id);
+  }
+
+  const api: DeployerApi = {
+    appInfo: async () => ({
+      version: "0.1.0", platform: "darwin", releaseCommit: COMMIT, canRemember: options.canRemember ?? true,
+    }),
+    list: async () => [...views.values()],
+    onChange(listener) {
+      changed.add(listener);
+      return () => void changed.delete(listener);
+    },
+    onRemoved(listener) {
+      removed.add(listener);
+      return () => void removed.delete(listener);
+    },
+    async create(target) {
+      const view = fakeView({ id: `d${nextId++}`, target });
+      views.set(view.id, view);
+      return { ok: true, value: view };
+    },
+    pickFile: async (purpose) =>
+      purpose === "gcp-key" ? { ref: "file-1", name: "draftmesh-key.json" } : { ref: "file-2", name: "server-key" },
+    awsProfiles: async () => options.awsProfiles ?? [],
+    async connect(id, credentials: Credentials, remember) {
+      if (!views.has(id)) return gone;
+      await pause();
+      if (credentials.target === "digitalocean" && credentials.token === "bad") {
+        return fail("DigitalOcean did not accept this token.", "Check that you copied all of it, or generate a new one.");
+      }
+      if (credentials.target === "server" && !credentials.acceptedFingerprint) {
+        return { ok: true, value: { kind: "confirmHostKey", fingerprint: FAKE_FINGERPRINT } };
+      }
+      const accountLabel = { digitalocean: "Example team", aws: "Account 111122223333", gcp: "example-project", server: "root at your server" }[credentials.target];
+      patch(id, { credentials: remember || credentials.target === "server" ? "remembered" : "session", accountLabel });
+      if (during(id, "review")) settle(id);
+      return { ok: true, value: { kind: "connected", accountLabel } };
+    },
+    async options(id, region) {
+      const view = views.get(id);
+      if (!view) return gone;
+      if (view.credentials === "missing") return reconnect;
+      return { ok: true, value: optionsFor(view.target, region || view.settings.region, zones) };
+    },
+    async saveSettings(id, input) {
+      const view = views.get(id);
+      if (!view) return gone;
+      const fields = validate(view.target, input, view.hasClientSecret);
+      if (view.hasResources && input.diskGb < view.settings.diskGb) fields.diskGb = "The disk can only grow.";
+      if (Object.keys(fields).length > 0) return fail("Some settings need attention.", "Check the marked fields.", fields);
+      const { clientSecret, ...settings } = input;
+      patch(id, {
+        settings, ...(view.hasResources ? {} : { url: `https://${settings.domain}` }),
+        ...(clientSecret === undefined ? {} : { hasClientSecret: clientSecret !== "" }),
+      });
+      if (during(id, "review")) settle(id);
+      return { ok: true, value: views.get(id)! };
+    },
+    async plan(id) {
+      const view = views.get(id);
+      if (!view) return gone;
+      if (view.credentials === "missing") return reconnect;
+      if (!["draft", "failed", "ready", "finishing"].includes(view.stage)) return wrongStage;
+      void runPlan(id);
+      return done;
+    },
+    async apply(id) {
+      const view = views.get(id);
+      if (!view) return gone;
+      if (view.stage !== "review") return wrongStage;
+      if (view.credentials === "missing") return reconnect;
+      void runApply(id, view.target);
+      return done;
+    },
+    async discardPlan(id) {
+      if (!during(id, "review") && !(during(id, "failed") && sound.has(id))) return wrongStage;
+      settle(id);
+      return done;
+    },
+    async resume(id) {
+      if (!during(id, "failed")) return wrongStage;
+      void runFinish(id);
+      return done;
+    },
+    openSite: async () => done,
+    async openSetupLink(id) {
+      return views.get(id)?.finishing?.setupLinkReady ? done : fail("There is no setup link yet.", "Get a new link first.");
+    },
+    async renewSetupLink(id) {
+      const view = views.get(id);
+      if (!view) return gone;
+      if (view.target !== "server" && !view.sshOpen) return fail("This computer can't reach the server.", "Choose Allow this computer, then try again.");
+      await pause();
+      patch(id, { finishing: { ...(view.finishing ?? finished), setupLinkReady: true } });
+      return done;
+    },
+    async setSsh(id, open) {
+      const view = views.get(id);
+      if (!view) return gone;
+      if (view.credentials === "missing") return reconnect;
+      patch(id, { stage: "applying", progress: steps(["Check the firewall", "Change the firewall"], 1) });
+      await pause();
+      patch(id, { stage: view.stage, progress: [], sshOpen: open });
+      return done;
+    },
+    async upgrade(id) {
+      if (views.get(id)?.credentials === "missing") return reconnect;
+      patch(id, { upgradeAvailable: false });
+      void runPlan(id);
+      return done;
+    },
+    async destroy(id, confirmDomain) {
+      const view = views.get(id);
+      if (!view) return gone;
+      if (confirmDomain !== view.settings.domain) return fail("The domain does not match.", "Type it exactly as shown.");
+      if (view.credentials === "missing") return reconnect;
+      void runDestroy(id);
+      return done;
+    },
+    async forget(id) {
+      if (views.get(id)?.hasResources) return fail("This deployment still has a server.", "Delete it first.");
+      drop(id);
+      return done;
+    },
+    copyText: async () => {},
+    openLink: async (_link: LinkId) => {},
+    revealFolder: async () => {},
+  };
+
+  const recorded = Object.fromEntries(
+    Object.entries(api).map(([method, run]) => [
+      method,
+      (...args: unknown[]) => {
+        calls.push({ method, args });
+        return (run as (...a: unknown[]) => unknown)(...args);
+      },
+    ]),
+  ) as unknown as DeployerApi;
+  return { ...recorded, calls, patch };
+}

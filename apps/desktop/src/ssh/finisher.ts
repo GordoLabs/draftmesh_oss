@@ -1,0 +1,309 @@
+import { lookup, Resolver } from "node:dns/promises";
+import { BlockList, isIPv4 } from "node:net";
+import { setTimeout as delay } from "node:timers/promises";
+import { DeployError, type ExecResult, type Finisher, type FinishUpdate, type Ssh, type SshTarget } from "../shared/internal";
+import { bootCommand, readBoot, readSetupLink, RESTART, RESTART_CADDY, restartedAt, setupLogCommand } from "./boot-log";
+import { SshError } from "./client";
+
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+const SSH_PATIENCE = 10 * MINUTE;
+const INSTALL_LIMIT = 30 * MINUTE;
+const SITE_LIMIT = 15 * MINUTE;
+const LINK_LIMIT = 2 * MINUTE;
+const RESTART_LIMIT = 90 * SECOND;
+const FETCH_TIMEOUT = 15 * SECOND;
+
+export interface FinisherDeps {
+  ssh: Ssh;
+  fetchFn?: typeof fetch;
+  resolve4?: (host: string) => Promise<string[]>;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  now?: () => number;
+}
+
+/** Public resolvers see a new record before the local one forgets that there was none. */
+async function publicResolve4(host: string): Promise<string[]> {
+  const answers = await Promise.all(["1.1.1.1", "8.8.8.8"].map(async (server) => {
+    const resolver = new Resolver({ timeout: 4000, tries: 2 });
+    resolver.setServers([server]);
+    try {
+      return await resolver.resolve4(host);
+    } catch (error) {
+      const { code } = error as NodeJS.ErrnoException;
+      return code === "ENOTFOUND" || code === "ENODATA" ? [] : null;
+    }
+  }));
+  const reached = answers.filter((answer) => answer !== null);
+  if (reached.length > 0) return reached.flat();
+  return (await lookup(host, { family: 4, all: true })).map((entry) => entry.address);
+}
+
+const notPublic = new BlockList();
+for (const [net, prefix] of [
+  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16],
+  ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 3],
+] as const) notPublic.addSubnet(net, prefix);
+
+const later = (promise: Promise<unknown>): Promise<never> => promise.then(() => new Promise<never>(() => undefined));
+
+export function createFinisher({
+  ssh,
+  fetchFn = fetch,
+  resolve4 = publicResolve4,
+  sleep = async (ms, signal) => { await delay(ms, undefined, { signal }); },
+  // Monotonic, so that a clock change does not end a wait.
+  now = () => performance.now(),
+}: FinisherDeps): Finisher {
+  /** This computer could not look up the name in its last request. */
+  let nameUnknown = false;
+
+  async function get(url: string, signal?: AbortSignal): Promise<Response | null> {
+    nameUnknown = false;
+    const timeout = AbortSignal.timeout(FETCH_TIMEOUT);
+    try {
+      return await fetchFn(url, {
+        redirect: "manual",
+        cache: "no-store",
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      });
+    } catch (error) {
+      signal?.throwIfAborted();
+      const { code } = ((error as Error).cause ?? {}) as { code?: string };
+      nameUnknown = code === "ENOTFOUND" || code === "EAI_AGAIN";
+      return null;
+    }
+  }
+
+  async function healthy(domain: string, signal?: AbortSignal): Promise<boolean> {
+    const response = await get(`https://${domain}/v1/health`, signal);
+    await response?.body?.cancel().catch(() => undefined);
+    return response?.status === 200;
+  }
+
+  /** The setup page sends everyone to sign-in once there is an owner; the log still has the old link. */
+  async function ownerExists(domain: string, signal?: AbortSignal): Promise<boolean> {
+    const response = await get(`https://${domain}/auth/setup`, signal);
+    await response?.body?.cancel().catch(() => undefined);
+    return response?.status === 302 && (response.headers.get("location") ?? "").endsWith("/auth/login");
+  }
+
+  /** Trusts the first host key when none is known, and refuses any other from then on. */
+  function pinned(target: SshTarget, signal?: AbortSignal): (command: string, timeoutMs?: number) => Promise<ExecResult> {
+    let first: string | null = null;
+    const onHostKey = (fingerprint: string): void => {
+      first = fingerprint;
+      target.onHostKey?.(fingerprint);
+    };
+    return (command, timeoutMs = MINUTE) => ssh.exec({ ...target, hostKey: target.hostKey ?? first, onHostKey }, command, { timeoutMs, signal });
+  }
+
+  return {
+    async follow({ domain, publicIp, ssh: target, bootLogCommand, signal, onUpdate }) {
+      signal.throwIfAborted();
+      const stop = new AbortController();
+      const live = AbortSignal.any([signal, stop.signal]);
+      const state: FinishUpdate = {
+        publicIp,
+        dnsState: "waiting",
+        dnsFound: [],
+        installState: bootLogCommand === null ? "done" : "active",
+        installLines: [],
+        siteState: "pending",
+        setupUrl: null,
+      };
+      let sent = "";
+      const update = (patch: Partial<FinishUpdate>): void => {
+        live.throwIfAborted();
+        Object.assign(state, patch);
+        const json = JSON.stringify(state);
+        if (json === sent) return;
+        sent = json;
+        onUpdate(JSON.parse(json) as FinishUpdate);
+      };
+      const pause = async (ms: number): Promise<void> => {
+        await sleep(ms, live);
+        live.throwIfAborted();
+      };
+
+      const exec = pinned(target, live);
+      /** `error` when SSH does not work right now. A changed host key is never waited out. */
+      const attempt = async (command: string, timeoutMs?: number): Promise<ExecResult | { error: unknown }> => {
+        try {
+          return await exec(command, timeoutMs);
+        } catch (error) {
+          live.throwIfAborted();
+          if (error instanceof SshError && error.kind === "hostKey") throw error;
+          return { error };
+        }
+      };
+
+      let dnsAt: number | null = null;
+      let installAt = bootLogCommand === null ? now() : null;
+      let sshLost: { at: number; error: unknown } | null = null;
+      update({});
+
+      // No time limit: the user may be creating the record by hand.
+      const followDns = async (): Promise<void> => {
+        for (;;) {
+          const found = [...new Set(await resolve4(domain).catch(() => []))].sort();
+          const resolved = found.includes(publicIp);
+          if (resolved) dnsAt = now();
+          update({ dnsState: resolved ? "resolved" : found.length > 0 ? "wrong" : "waiting", dnsFound: found });
+          if (resolved) return;
+          await pause(10 * SECOND);
+        }
+      };
+
+      const followInstall = async (): Promise<void> => {
+        if (bootLogCommand === null) return;
+        const fail = (title: string, hint: string): never => {
+          update({ installState: "failed" });
+          throw new DeployError({ title, hint, detail: state.installLines.join("\n") });
+        };
+        const command = bootCommand(bootLogCommand);
+        let lastContact = now();
+        let firstContact: number | null = null;
+        for (;;) {
+          const result = await attempt(command);
+          if ("error" in result) {
+            // The site may still come up: many office networks block SSH, not https.
+            if (sshLost === null && now() - lastContact >= SSH_PATIENCE) {
+              sshLost = { at: now(), error: result.error };
+              update({ installLines: [...state.installLines, "This computer cannot reach the server over SSH. Waiting for the site to answer instead."].slice(-8) });
+            }
+          } else {
+            sshLost = null;
+            lastContact = now();
+            firstContact ??= lastContact;
+            const boot = readBoot(result.stdout);
+            update({ installLines: boot.lines });
+            if (boot.verdict === "done") {
+              installAt = now();
+              update({ installState: "done" });
+              return;
+            }
+            if (boot.imageMissing) {
+              fail("The server could not download the DraftMesh image", "Check the image name in the settings and that anyone may download it, then try again.");
+            }
+            if (boot.verdict === "failed") {
+              fail("The installation on the server failed", "This is often a temporary download problem. Try again. If it fails the same way, the details show the last messages from the server.");
+            }
+            if (lastContact - firstContact >= INSTALL_LIMIT) {
+              fail("The installation did not finish within 30 minutes", "The server may be too small or its internet connection too slow. Try again, or choose a bigger server size.");
+            }
+          }
+          await pause(10 * SECOND);
+        }
+      };
+
+      const readLink = async (): Promise<"known" | "not yet" | "no ssh"> => {
+        const result = await attempt(setupLogCommand());
+        if ("error" in result) return "no ssh";
+        const { link, started } = readSetupLink(result.stdout, domain);
+        update({ setupUrl: link });
+        return link !== null || started ? "known" : "not yet";
+      };
+      // Other sign-in methods never print a link, so nothing waits for this.
+      const followLink = async (): Promise<void> => {
+        const from = now();
+        while ((await readLink()) !== "known" && now() - from < LINK_LIMIT) await pause(5 * SECOND);
+      };
+
+      const dns = followDns();
+      const install = followInstall();
+      const link = install.then(followLink);
+
+      const followSite = async (): Promise<void> => {
+        await dns;
+        let restarted = false;
+        while (!(await healthy(domain, live))) {
+          if (installAt !== null) {
+            update({ siteState: "active" });
+            if (!restarted) {
+              // Caddy waits longer after each failed certificate request; a restart asks again now.
+              restarted = true;
+              await attempt(RESTART_CADDY, 2 * MINUTE);
+            } else if (now() - Math.max(dnsAt!, installAt) >= SITE_LIMIT) {
+              update({ siteState: "failed" });
+              if (nameUnknown) {
+                throw new DeployError({
+                  title: "This computer does not see the new web address yet",
+                  hint: `The record for ${domain} is right, but your network still remembers that there was none. Wait an hour or use another network, then try again.`,
+                });
+              }
+              throw new DeployError({
+                title: "The site did not get its certificate in time",
+                hint: `The server runs, but https://${domain} does not answer. Check that ports 80 and 443 are open to everyone and that the domain has no other A or AAAA records, then try again.`,
+              });
+            }
+          } else if (sshLost !== null && now() - Math.max(dnsAt!, sshLost.at) >= SITE_LIMIT) {
+            update({ installState: "failed" });
+            throw new DeployError({
+              title: "The server cannot be reached",
+              hint: "The site does not answer, and this computer cannot sign in to the server over SSH. Some office networks block SSH: try another network, then try again.",
+              detail: sshLost.error instanceof DeployError ? sshLost.error.user.title : String(sshLost.error),
+            }, { cause: sshLost.error });
+          }
+          await pause(5 * SECOND);
+        }
+        update({ installState: "done", siteState: "done" });
+        // The first answer can come a moment before the link is printed.
+        for (let tries = 0; tries < 3 && (await readLink()) === "not yet"; tries++) await pause(3 * SECOND);
+        if (state.setupUrl !== null && (await ownerExists(domain, live))) update({ setupUrl: null });
+      };
+      const site = followSite();
+
+      // The loops stop by themselves at their next step; update() refuses to report after the end.
+      const aborted = new Promise<never>((_resolve, reject) => {
+        live.addEventListener("abort", () => reject(live.reason), { once: true });
+      });
+      try {
+        await Promise.race([site, later(dns), later(install), later(link), aborted]);
+      } catch (error) {
+        signal.throwIfAborted();
+        throw error;
+      } finally {
+        stop.abort();
+      }
+    },
+
+    async setupLink(target, domain, restart) {
+      const exec = pinned(target);
+      if (!restart) {
+        const { link } = readSetupLink((await exec(setupLogCommand())).stdout, domain);
+        return link !== null && (await ownerExists(domain)) ? null : link;
+      }
+      const restarted = await exec(RESTART, 2 * MINUTE);
+      const since = restartedAt(restarted.stdout);
+      if (restarted.code !== 0 || since === null) {
+        throw new DeployError({
+          title: "DraftMesh could not be restarted",
+          hint: "Check that the installation finished, then try again.",
+          detail: (restarted.stderr || restarted.stdout).trim().slice(-2000),
+        });
+      }
+      const from = now();
+      for (;;) {
+        const { link, started } = readSetupLink((await exec(setupLogCommand(since))).stdout, domain);
+        if (link !== null || started) return link;
+        if (now() - from >= RESTART_LIMIT) break;
+        await sleep(3 * SECOND);
+      }
+      if (await healthy(domain)) return null;
+      throw new DeployError({ title: "DraftMesh did not start again", hint: "Wait a minute, then try again." });
+    },
+
+    async publicIpv4() {
+      for (const url of ["https://checkip.amazonaws.com", "https://api.ipify.org"]) {
+        const response = await get(url);
+        const address = response?.status === 200 ? (await response.text().catch(() => "")).trim() : "";
+        if (isIPv4(address) && !notPublic.check(address)) return address;
+      }
+      throw new DeployError({
+        title: "This computer's internet address could not be found",
+        hint: "Check your internet connection, and turn off a VPN or proxy if you use one, then try again.",
+      });
+    },
+  };
+}

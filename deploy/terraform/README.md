@@ -98,7 +98,9 @@ and `data/.draftmesh/` with the meta database and version history) and `caddy/` 
   `terraform.tfvars` and state files are git-ignored here.
 - **SSH.** AWS and DigitalOcean open port 22 only to `ssh_allowed_cidrs`; Google Cloud opens it to
   Google's Identity-Aware Proxy range, which is what `gcloud compute ssh --tunnel-through-iap` uses.
-  You can close it (an empty list) once the owner account exists.
+  You can close it (an empty list) once the owner account exists. To sign in to Google Cloud with a
+  plain SSH client instead, set `ssh_public_key` (the text of your `.pub` file) and your own address in
+  `ssh_allowed_cidrs`, then sign in as `draftmesh`. That turns OS Login off for this VM.
 - **One machine.** DraftMesh keeps its meta database in SQLite on local disk, so these run one
   server, not a cluster. Pick a bigger machine rather than more of them.
 - **Docker's installer.** When the machine has no Docker, the script installs it with Docker's

@@ -1,0 +1,116 @@
+// The settings checks. They mirror deploy/terraform/modules/bootstrap/variables.tf and the server's
+// own reading of the oidc settings (apps/daemon/src/oss/auth-config.ts): a value either one refuses
+// would otherwise fail only after the machine has been paid for.
+import type { DeploymentSettings, FieldErrors, SettingsInput } from "../shared/contract";
+import { inZone } from "./common";
+
+const DOMAIN = /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/;
+const IMAGE = /^[A-Za-z0-9][A-Za-z0-9._/:@-]*$/;
+const NAME = /^[a-z]([-a-z0-9]*[a-z0-9])?$/;
+const SLUG = /^[a-z0-9][a-z0-9.-]*$/;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
+function domainError(domain: string): string | null {
+  if (!domain) return "Enter the web address people will open, such as docs.example.com.";
+  if (/[:/]/.test(domain)) return "Enter only the name, such as docs.example.com, without https:// or anything after a slash.";
+  if (/[A-Z]/.test(domain)) return "Use lower-case letters only.";
+  if (domain.length > 253 || domain.split(".").some((label) => label.length > 63) || !DOMAIN.test(domain)) {
+    return "This is not a complete web address. It should look like docs.example.com.";
+  }
+  return null;
+}
+
+/** Limits of the server's env file, which wraps each value in single quotes. */
+function envError(value: string): string | null {
+  if (/['\r\n]/.test(value)) return "This may not contain a single quote (') or a line break.";
+  if (value.endsWith("\\")) return "This may not end with a backslash (\\).";
+  return null;
+}
+
+function issuerError(issuer: string): string | null {
+  const message = "Enter your sign-in provider's address, starting with https://.";
+  let url: URL;
+  try {
+    url = new URL(issuer);
+  } catch {
+    return message;
+  }
+  if (url.protocol !== "https:" || /\s/.test(issuer)) return message;
+  if (url.username || url.password || /[?#]/.test(issuer)) return "Enter the address without a user name, a ? or a #.";
+  return envError(issuer);
+}
+
+function clientIdError(clientId: string): string | null {
+  if (!clientId) return "Enter the client ID your sign-in provider gave you.";
+  if (Array.from(clientId).length > 255 || /\s/.test(clientId) || CONTROL.test(clientId)) {
+    return "A client ID has no spaces and is at most 255 characters.";
+  }
+  return envError(clientId);
+}
+
+function oidcNameError(name: string): string | null {
+  if (Array.from(name.trim()).length > 60 || CONTROL.test(name)) return "Use at most 60 characters, on one line.";
+  return envError(name);
+}
+
+function secretError(secret: string): string | null {
+  if (secret && !secret.trim()) return "Enter the client secret, or leave this empty.";
+  return envError(secret);
+}
+
+/** Drops the fields with nothing wrong. */
+function collect(checks: Record<string, string | null>): FieldErrors {
+  return Object.fromEntries(Object.entries(checks).filter((e): e is [string, string] => e[1] !== null));
+}
+
+/** The checks for every target. */
+export function validateShared(s: SettingsInput): FieldErrors {
+  const { signIn, image } = s;
+  const oidc = signIn.kind === "oidc";
+  return collect({
+    domain: domainError(s.domain),
+    image:
+      image.kind === "custom" && !IMAGE.test(image.image)
+        ? "Enter a container image name, such as registry.example.com/draftmesh:1.2.3."
+        : null,
+    issuer: oidc ? issuerError(signIn.issuer) : null,
+    clientId: oidc ? clientIdError(signIn.clientId) : null,
+    oidcName: oidc ? oidcNameError(signIn.name) : null,
+    clientSecret: oidc && s.clientSecret !== undefined ? secretError(s.clientSecret) : null,
+  });
+}
+
+/** The checks for the targets that create a machine. */
+export function validateCloud(s: SettingsInput): FieldErrors {
+  return collect({
+    name:
+      s.name.length <= 40 && NAME.test(s.name)
+        ? null
+        : "Use 1 to 40 lower-case letters, digits and dashes. Start with a letter, and do not end with a dash.",
+    region: SLUG.test(s.region) ? null : "Choose a region.",
+    size: SLUG.test(s.size) ? null : "Choose a size.",
+    diskGb:
+      Number.isInteger(s.diskGb) && s.diskGb >= 10 && s.diskGb <= 1000 ? null : "Enter a whole number of GB from 10 to 1000.",
+  });
+}
+
+/** For a provider whose zone value is the domain name itself. */
+export function zoneNameError(domain: string, zone: string): FieldErrors {
+  return zone === "" || inZone(domain, zone)
+    ? {}
+    : { dnsZone: `${zone} cannot hold ${domain || "this address"}. Choose the domain your address ends with.` };
+}
+
+/** The server's settings beyond the ones Terraform sets itself. Holds the client secret. */
+export function extraEnv(settings: DeploymentSettings, clientSecret: string | undefined): Record<string, string> {
+  const { signIn } = settings;
+  if (signIn.kind === "builtin") return {};
+  const name = signIn.name.trim();
+  return {
+    DRAFTMESH_AUTH_PROVIDER: "oidc",
+    DRAFTMESH_OIDC_ISSUER: signIn.issuer,
+    DRAFTMESH_OIDC_CLIENT_ID: signIn.clientId,
+    ...(clientSecret ? { DRAFTMESH_OIDC_CLIENT_SECRET: clientSecret } : {}),
+    ...(name ? { DRAFTMESH_OIDC_NAME: name } : {}),
+  };
+}

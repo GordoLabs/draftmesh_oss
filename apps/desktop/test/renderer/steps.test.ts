@@ -1,0 +1,88 @@
+import { describe, expect, it } from "vitest";
+import type { DeploymentView, SettingsInput, Stage, TargetOptions } from "../../src/shared/contract";
+import { fakeView } from "../../src/renderer/fake-api";
+import {
+  cleanDomain, firstIncomplete, matchZone, mergeSettings, neighbour, railStep, screenFor, sortErrors, stepsFor, usableSizes,
+} from "../../src/renderer/steps";
+
+const zone = (label: string, value = label) => ({ label, value });
+const options: TargetOptions = {
+  regions: [zone("East", "east"), zone("West", "west")],
+  zones: [],
+  sizes: [{ value: "small", label: "2 GB", memoryMb: 2048 }, { value: "medium", label: "4 GB", memoryMb: 4096 }],
+  dnsZones: [], defaults: { region: "west", zone: "", size: "small" }, notices: [],
+};
+
+describe("steps", () => {
+  it("skips the server step for a server the user has", () => {
+    expect(stepsFor("server")).not.toContain("server");
+    expect(neighbour("server", "address", 1)).toBe("signin");
+    expect(neighbour("aws", "address", 1)).toBe("server");
+    expect(neighbour("aws", "where", -1)).toBeNull();
+  });
+
+  it("lets the snapshot's stage decide, and ignores a visit while the app is at work", () => {
+    const visit = { step: "address" } as const;
+    const at = (stage: Stage, v: Parameters<typeof screenFor>[1] = visit) => screenFor(fakeView({ stage }), v);
+    expect(at("planning")).toBe("review");
+    expect(at("applying")).toBe("deploy");
+    expect(at("finishing", null)).toBe("finish");
+    expect(at("finishing")).toBe("address");
+    expect(at("removing")).toBe("removing");
+    expect(at("review", null)).toBe("review");
+    expect(at("review")).toBe("address");
+    expect(at("ready")).toBe("address");
+    expect(at("ready", null)).toBe("manage");
+    expect(at("failed", null)).toBe("failed");
+  });
+
+  it("resumes a draft at its first missing part", () => {
+    const base = fakeView();
+    const with_ = (change: Partial<DeploymentView>) => firstIncomplete({ ...base, ...change });
+    expect(with_({})).toBe("connect");
+    expect(with_({ credentials: "session" })).toBe("address");
+    const settings = { ...base.settings, domain: "docs.example.com" };
+    expect(with_({ credentials: "session", settings })).toBe("server");
+    expect(with_({ credentials: "session", settings, target: "server" })).toBe("review");
+  });
+
+  it("marks a failure on the step it happened in", () => {
+    expect(railStep(fakeView({ stage: "failed" }), "failed")).toBe("review");
+    expect(railStep(fakeView({ stage: "failed", hasResources: true }), "failed")).toBe("deploy");
+  });
+
+  it("finds the earliest step with an error and keeps errors no screen shows", () => {
+    expect(sortErrors("aws", { image: "a", region: "b" })).toEqual({ step: "server", unknown: [] });
+    expect(sortErrors("server", { region: "hidden", image: "a" })).toEqual({ step: "signin", unknown: ["hidden"] });
+    expect(sortErrors("aws", { other: "x" })).toEqual({ step: null, unknown: ["x"] });
+  });
+
+  it("cleans a pasted address", () => {
+    expect(cleanDomain(" https://Docs.Example.com/start?x=1 ")).toBe("docs.example.com");
+    expect(cleanDomain("docs.example.com.")).toBe("docs.example.com");
+  });
+
+  it("matches a domain to its longest hosted zone by name, not by id", () => {
+    const zones = [zone("example.com", "Z1"), zone("team.example.com.", "Z2")];
+    expect(matchZone("docs.team.example.com", zones)?.value).toBe("Z2");
+    expect(matchZone("example.com", zones)?.value).toBe("Z1");
+    expect(matchZone("notexample.com", zones)).toBeNull();
+    expect(matchZone("", zones)).toBeNull();
+  });
+
+  it("offers only sizes that can build the release", () => {
+    expect(usableSizes(options.sizes, { kind: "release" }).map((s) => s.value)).toEqual(["medium"]);
+    expect(usableSizes(options.sizes, { kind: "custom", image: "x" })).toHaveLength(2);
+  });
+
+  it("fills blanks from the defaults, keeps edits, and never picks a size that is too small", () => {
+    const view = fakeView();
+    const merged = (edits: Partial<SettingsInput>, v = view) => mergeSettings(v, edits, options);
+    expect(merged({})).toMatchObject({ region: "west", size: "medium" });
+    expect(merged({ region: "east" }).region).toBe("east");
+    expect(merged({ image: { kind: "custom", image: "x" } }).size).toBe("small");
+    const running = fakeView({ hasResources: true, settings: { ...view.settings, region: "gone", size: "gone" } });
+    expect(merged({}, running)).toMatchObject({ region: "gone", size: "gone" });
+    expect(mergeSettings(view, {}, null).region).toBe("");
+  });
+});

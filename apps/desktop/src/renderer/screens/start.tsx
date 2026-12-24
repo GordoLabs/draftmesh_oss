@@ -1,0 +1,115 @@
+import { useState } from "react";
+import type { DeployerApi, DeploymentView, TargetId } from "../../shared/contract";
+import { TARGETS } from "../steps";
+import { Button, LinkButton, Page, Panel, RadioCards, type PageAction, type Runner } from "../ui";
+
+export function Welcome({ api, runner, notice, onStart }: {
+  api: DeployerApi; runner: Runner; notice: string | null; onStart: () => void;
+}) {
+  return (
+    <Page
+      title="Put DraftMesh on a server of your own"
+      lead="This app sets up everything for you. You answer a few questions, check the plan, and it does the rest."
+      error={runner.error}
+      primary={{ label: "Get started", onClick: onStart }}
+    >
+      {notice && <Panel tone="note"><p role="status">{notice}</p></Panel>}
+      <div className="two-up">
+        <section>
+          <h2>What you will have</h2>
+          <ul className="plain-list">
+            <li>A DraftMesh site at your own web address, with a secure connection</li>
+            <li>Documents kept on a server that you control</li>
+            <li>A link to create the owner account and invite your team</li>
+          </ul>
+        </section>
+        <section>
+          <h2>What you need</h2>
+          <ul className="plain-list">
+            <li>A DigitalOcean, AWS or Google Cloud account, or a Linux server you already have</li>
+            <li>A domain name whose settings you can change</li>
+            <li>About 20 minutes, mostly waiting</li>
+          </ul>
+        </section>
+      </div>
+      <p className="muted">Nothing is created and nothing costs money until you choose Deploy.</p>
+      <LinkButton api={api} link="deployment-guide" runner={runner}>Read the deployment guide</LinkButton>
+    </Page>
+  );
+}
+
+export function statusOf(view: DeploymentView): { text: string; tone: "good" | "bad" | "busy" | "idle" } {
+  switch (view.stage) {
+    case "draft": return { text: "Not deployed yet", tone: "idle" };
+    case "planning": return { text: "Checking the plan", tone: "busy" };
+    case "review": return { text: "Waiting for your review", tone: "idle" };
+    case "applying": return { text: "Deploying", tone: "busy" };
+    case "finishing": return { text: "Finishing", tone: "busy" };
+    case "ready": return { text: "Ready", tone: "good" };
+    case "failed": return { text: "Needs attention", tone: "bad" };
+    case "removing": return { text: "Deleting", tone: "busy" };
+  }
+}
+
+export function Home({ api, runner, views, notice, onOpen, onNew }: {
+  api: DeployerApi; runner: Runner; views: DeploymentView[]; notice: string | null;
+  onOpen: (id: string) => void; onNew: () => void;
+}) {
+  return (
+    <Page
+      title="Your deployments" error={runner.error}
+      primary={{ label: "Set up another server", onClick: onNew }}
+    >
+      {notice && <Panel tone="note"><p role="status">{notice}</p></Panel>}
+      <ul className="deployments">
+        {views.map((view) => {
+          const status = statusOf(view);
+          const name = view.settings.domain || "No address yet";
+          return (
+            <li key={view.id} className="panel">
+              <div>
+                <h2>{name}</h2>
+                <p className="muted">{TARGETS[view.target].name}</p>
+                <p className={`status ${status.tone}`}>{status.text}</p>
+              </div>
+              <div className="deployment-actions">
+                {(view.stage === "draft" || view.stage === "failed") && !view.hasResources && (
+                  <Button
+                    kind="link" label={`Remove ${name} from the list`} disabled={runner.busy !== null}
+                    onClick={() => void runner.call("forget", () => api.forget(view.id))}
+                  >
+                    Remove from list
+                  </Button>
+                )}
+                <Button onClick={() => onOpen(view.id)} label={`Open ${name}`}>Open</Button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </Page>
+  );
+}
+
+export function Where({ runner, initial, back, onChoose }: {
+  runner: Runner; initial: TargetId; back?: PageAction; onChoose: (target: TargetId) => void;
+}) {
+  const [target, setTarget] = useState<TargetId>(initial);
+  return (
+    <Page
+      title="Where should DraftMesh run?" lead="You can't move a deployment later, but you can set up another one."
+      error={runner.error} back={back}
+      primary={{ label: "Continue", onClick: () => onChoose(target), disabled: runner.busy !== null }}
+    >
+      <RadioCards
+        legend="Where DraftMesh runs" hideLegend value={target} onChange={setTarget}
+        choices={(Object.keys(TARGETS) as TargetId[]).map((id) => ({
+          value: id,
+          title: TARGETS[id].name,
+          text: <>{TARGETS[id].line} <span className="suits">{TARGETS[id].suits}</span></>,
+          badge: id === "digitalocean" ? "Simplest" : undefined,
+        }))}
+      />
+    </Page>
+  );
+}

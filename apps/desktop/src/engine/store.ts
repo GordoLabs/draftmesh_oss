@@ -1,0 +1,225 @@
+import { randomBytes } from "node:crypto";
+import {
+  chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync,
+} from "node:fs";
+import { rm } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import {
+  DeployError,
+  type DeploymentRecord, type DeploymentSecrets, type DeploymentStore, type SecretBox,
+} from "../shared/internal";
+import { rescueState } from "./rescue-state";
+import { generatePrivateKey, publicKeyLine } from "./ssh-key";
+
+/** Not carried into a deployment's frozen copy: someone's settings, state, provider downloads. */
+const SKIP = /^\.terraform|\.tfstate|^terraform\.tfvars(\.json)?$|\.auto\.tfvars|(^|_)override\.tf(\.json)?$/;
+const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+/** Windows refuses a rename for a moment while a virus scanner has the new file open. */
+function rename(from: string, to: string): void {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      renameSync(from, to);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      if (process.platform !== "win32" || attempt >= 10 || !["EPERM", "EACCES", "EBUSY"].includes(code)) throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
+  }
+}
+
+function writeAtomic(path: string, data: string | Buffer): void {
+  const temp = `${path}.${randomBytes(4).toString("hex")}.tmp`;
+  try {
+    const fd = openSync(temp, "wx", 0o600);
+    try {
+      writeFileSync(fd, data);
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    rename(temp, path);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
+}
+
+/** Copies contents only: the packaged app's files may be read-only, and the copy must not be. */
+function copyTree(from: string, to: string): void {
+  mkdirSync(to, { recursive: true, mode: 0o700 });
+  for (const entry of readdirSync(from, { withFileTypes: true })) {
+    if (SKIP.test(entry.name)) continue;
+    const source = join(from, entry.name);
+    if (entry.isDirectory()) copyTree(source, join(to, entry.name));
+    else if (entry.isFile()) writeFileSync(join(to, entry.name), readFileSync(source), { mode: 0o600 });
+  }
+}
+
+/**
+ * Deployments as folders under `root`. File work is synchronous on purpose: the files are small, and
+ * no two calls can then interleave between a read and its write.
+ */
+export function createStore(opts: { root: string; templatesDir: string; locksDir: string; box: SecretBox }): DeploymentStore {
+  const { root, templatesDir, locksDir, box } = opts;
+  const session = new Map<string, DeploymentSecrets>();
+
+  function folder(id: string): string {
+    if (!ID.test(id)) throw new Error("Invalid deployment id");
+    return join(root, id);
+  }
+
+  /** Finishes or undoes a template swap that a crash cut short. */
+  function recoverTemplates(id: string): void {
+    const templates = join(folder(id), "templates");
+    if (!existsSync(templates) && existsSync(`${templates}.old`)) rename(`${templates}.old`, templates);
+  }
+
+  function installTemplates(record: DeploymentRecord): void {
+    const templates = join(folder(record.id), "templates");
+    const next = `${templates}.new`;
+    const old = `${templates}.old`;
+    rmSync(next, { recursive: true, force: true });
+    copyTree(templatesDir, next);
+    const lock = join(locksDir, `${record.target}.terraform.lock.hcl`);
+    if (existsSync(lock)) {
+      writeFileSync(join(next, record.target, ".terraform.lock.hcl"), readFileSync(lock), { mode: 0o600 });
+    }
+    rmSync(old, { recursive: true, force: true });
+    if (existsSync(templates)) rename(templates, old);
+    rename(next, templates);
+    rmSync(old, { recursive: true, force: true });
+  }
+
+  function read(id: string): DeploymentRecord | null {
+    const path = join(folder(id), "record.json");
+    if (!existsSync(path)) return null;
+    const record = JSON.parse(readFileSync(path, "utf8")) as DeploymentRecord;
+    if (record?.version !== 1 || record.id !== id) throw new Error("Unreadable deployment record");
+    recoverTemplates(id);
+    return record;
+  }
+
+  const sealedPath = (id: string): string => join(folder(id), "secrets.bin");
+
+  /** Remembered secrets; empty when there are none or this computer can no longer decrypt them. */
+  function unseal(id: string): DeploymentSecrets {
+    try {
+      if (!existsSync(sealedPath(id)) || !box.available()) return {};
+      return JSON.parse(box.decrypt(readFileSync(sealedPath(id)))) as DeploymentSecrets;
+    } catch {
+      return {};
+    }
+  }
+
+  function seal(id: string, secrets: DeploymentSecrets): void {
+    if (secrets.credentials === undefined && secrets.oidcClientSecret === undefined) {
+      rmSync(sealedPath(id), { force: true });
+      return;
+    }
+    mkdirSync(folder(id), { recursive: true, mode: 0o700 });
+    writeAtomic(sealedPath(id), box.encrypt(JSON.stringify(secrets)));
+  }
+
+  return {
+    folder,
+
+    async list() {
+      if (!existsSync(root)) return [];
+      const records: DeploymentRecord[] = [];
+      for (const entry of readdirSync(root, { withFileTypes: true })) {
+        if (!entry.isDirectory() || !ID.test(entry.name)) continue;
+        try {
+          const record = read(entry.name);
+          if (record) records.push(record);
+        } catch {
+          // One damaged folder must not hide the others.
+        }
+      }
+      return records.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : 1));
+    },
+
+    async get(id) {
+      return read(id);
+    },
+
+    async save(record) {
+      const dir = folder(record.id);
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      chmodSync(dir, 0o700);
+      mkdirSync(join(dir, "state"), { recursive: true, mode: 0o700 });
+      recoverTemplates(record.id);
+      if (!existsSync(join(dir, "templates"))) installTemplates(record);
+      // Settings may arrive as the renderer's SettingsInput, which has a secret beside the fields.
+      const { clientSecret: _secret, ...settings } = record.settings as DeploymentRecord["settings"] & { clientSecret?: string };
+      writeAtomic(join(dir, "record.json"), `${JSON.stringify({ ...record, settings }, null, 2)}\n`);
+    },
+
+    async remove(id) {
+      const dir = folder(id);
+      session.delete(id);
+      await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    },
+
+    async refreshTemplates(id) {
+      const record = read(id);
+      if (!record) throw new Error("No such deployment");
+      rescueState(folder(id));
+      installTemplates(record);
+      // A plan made from the old templates must not be applied.
+      rmSync(join(folder(id), "plan.bin"), { force: true });
+    },
+
+    async secrets(id) {
+      return { ...unseal(id), ...session.get(id) };
+    },
+
+    async secretsKind(id) {
+      if (session.get(id)?.credentials) return "session";
+      return unseal(id).credentials ? "remembered" : "missing";
+    },
+
+    async setCredentials(id, credentials, remember) {
+      folder(id);
+      const { credentials: _old, ...others } = session.get(id) ?? {};
+      if (remember) {
+        if (!box.available()) {
+          throw new DeployError({
+            title: "This computer cannot store your sign-in details safely.",
+            hint: "Turn off the option to remember them, and connect again. You will be asked for them the next time you open the app.",
+          });
+        }
+        seal(id, { ...unseal(id), credentials });
+        session.set(id, others);
+        return;
+      }
+      if (existsSync(sealedPath(id))) {
+        const { credentials: _remembered, ...kept } = unseal(id);
+        seal(id, kept);
+      }
+      session.set(id, { ...others, credentials });
+    },
+
+    async setClientSecret(id, secret) {
+      folder(id);
+      const { oidcClientSecret: _old, ...others } = session.get(id) ?? {};
+      const { oidcClientSecret: _stored, ...kept } = unseal(id);
+      const canSeal = box.available();
+      if (canSeal || existsSync(sealedPath(id))) {
+        seal(id, secret && canSeal ? { ...kept, oidcClientSecret: secret } : kept);
+      }
+      session.set(id, secret && !canSeal ? { ...others, oidcClientSecret: secret } : others);
+    },
+
+    async keyPair(id) {
+      const privateKeyPath = join(folder(id), "ssh", "id_ed25519");
+      if (!existsSync(privateKeyPath)) {
+        mkdirSync(dirname(privateKeyPath), { recursive: true, mode: 0o700 });
+        writeAtomic(privateKeyPath, generatePrivateKey());
+      }
+      const privateKey = readFileSync(privateKeyPath, "utf8");
+      return { privateKey, publicKey: publicKeyLine(privateKey), privateKeyPath };
+    },
+  };
+}

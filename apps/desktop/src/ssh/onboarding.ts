@@ -1,0 +1,144 @@
+import { DeployError, type ServerOnboarding, type SshTarget } from "../shared/internal";
+import { checkPrivateKey, passwordExpired, readHostKey, SshError, withConnection, type Exec } from "./client";
+import { COMPOSE, INSTALL_DIR, quote, rootSh, sh } from "./shell";
+
+/** The image is built on the server. Decimal, so that machines sold as "4 GB" pass. */
+const MIN_MEMORY_GB = 3.5;
+
+// Prefixed lines, because a login script may print its own. The port check reads the kernel's
+// table of listening sockets (state 0A), which needs neither root nor extra tools.
+const PROBE = sh([
+  `echo "dm:os=$(uname -s)"`,
+  `echo "dm:arch=$(uname -m)"`,
+  `echo "dm:uid=$(id -u)"`,
+  `[ -d /run/systemd/system ] && echo "dm:systemd=yes"`,
+  `sudo -n true >/dev/null 2>&1 && echo "dm:sudo=yes"`,
+  `echo "dm:memory="$(grep -E "^(MemTotal|SwapTotal):" /proc/meminfo 2>/dev/null)`,
+  `[ -f ${INSTALL_DIR}/docker-compose.yml ] && echo "dm:installed=yes"`,
+  `for p in 0050 01BB; do grep -Eiqs "^ *[0-9]+: [0-9A-F]+:$p [0-9A-F]+:0000 0A" /proc/net/tcp /proc/net/tcp6 && echo "dm:listen$p=yes"; done`,
+  `exit 0`,
+].join("; "));
+
+async function preflight(exec: Exec): Promise<void> {
+  const { stdout, stderr } = await exec(PROBE);
+  const facts = new Map([...stdout.matchAll(/^dm:(\w+)=(.*?)\r?$/gm)].map((m) => [m[1]!, m[2]!]));
+  const os = facts.get("os");
+  if (os === undefined) {
+    const said = `${stderr}\n${stdout}`;
+    if (/password (has |is )?expired|password change required/i.test(said)) throw passwordExpired();
+    // Cloud images answer root this way.
+    const other = /please login as the user "?([\w.-]+?)"? rather than/i.exec(said)?.[1];
+    if (other) {
+      throw new DeployError({ title: "This server does not let root sign in", hint: `Use the user name "${other}" instead, with the same key or password.` });
+    }
+    throw new DeployError({
+      title: "The server could not be checked",
+      hint: "The app signed in, but the server did not run its checks. Use a Linux server where this user has a normal sign-in shell.",
+      detail: (stderr || stdout).trim().slice(-2000),
+    });
+  }
+  if (os !== "Linux") {
+    throw new DeployError({ title: `This server runs ${os}, not Linux`, hint: "DraftMesh needs a Linux server, such as Ubuntu or Debian." });
+  }
+  if (!facts.has("systemd")) {
+    throw new DeployError({
+      title: "This Linux server has no systemd",
+      hint: "DraftMesh needs a full Linux server that runs systemd, such as a current Ubuntu or Debian, not a container.",
+    });
+  }
+  const arch = facts.get("arch") ?? "";
+  if (!["x86_64", "amd64", "aarch64", "arm64"].includes(arch)) {
+    throw new DeployError({ title: "This server's processor is not supported", hint: `DraftMesh needs a 64-bit server. This one reports "${arch}".` });
+  }
+  if (facts.get("uid") !== "0" && !facts.has("sudo")) {
+    throw new DeployError({
+      title: "This user cannot manage the server",
+      hint: "Sign in as root, or ask the server's administrator to give this user administrator rights that do not ask for a password.",
+    });
+  }
+  const kilobytes = [...(facts.get("memory") ?? "").matchAll(/(\d+) kB/g)].reduce((sum, m) => sum + Number(m[1]), 0);
+  const gigabytes = (kilobytes * 1024) / 1e9;
+  if (gigabytes < MIN_MEMORY_GB) {
+    throw new DeployError({
+      title: `This server has too little memory: ${(Math.floor(gigabytes * 10) / 10).toFixed(1)} GB`,
+      hint: "DraftMesh needs a server with 4 GB of memory. Choose a bigger size at your server provider, then try again.",
+    });
+  }
+  const busy = [["0050", 80], ["01BB", 443]].filter(([hex]) => facts.has(`listen${hex}`)).map(([, port]) => port);
+  if (busy.length > 0 && !facts.has("installed")) {
+    throw new DeployError({
+      title: `Something on the server already uses port ${busy.join(" and port ")}`,
+      hint: "DraftMesh needs ports 80 and 443 for itself. Use a server without another website, or ask the server's administrator to free these ports.",
+    });
+  }
+}
+
+async function installKey(exec: Exec, publicKey: string): Promise<void> {
+  const line = publicKey.trim();
+  if (!/^ssh-[a-z0-9-]+ [A-Za-z0-9+/]+=*( [\w.@-]+)?$/.test(line)) throw new Error("Malformed app public key");
+  const key = quote(line);
+  const { code, stderr } = await exec(sh([
+    `umask 077`,
+    `d="$HOME/.ssh"`,
+    `f="$d/authorized_keys"`,
+    // sshd ignores the file when others may write to it.
+    `mkdir -p "$d" && touch "$f" && chmod go-w "$d" "$f" || exit 1`,
+    `grep -qxF ${key} "$f" && exit 0`,
+    `if [ -n "$(tail -c 1 "$f")" ]; then echo >> "$f" || exit 1; fi`,
+    `echo ${key} >> "$f"`,
+  ].join("; ")));
+  if (code !== 0) {
+    throw new DeployError({
+      title: "The app's key could not be saved on the server",
+      hint: "This user's home folder may be read-only or full. Check it, or sign in as another user.",
+      detail: stderr.trim().slice(-2000),
+    });
+  }
+}
+
+export function createOnboarding(): ServerOnboarding {
+  return {
+    async connect({ credentials, privateKey, appKey }) {
+      const { host, port, user, auth, acceptedFingerprint } = credentials;
+      if (auth.kind === "keyFile") {
+        if (!privateKey) throw new DeployError({ title: "The key file could not be read", hint: "Choose the key file again." });
+        checkPrivateKey(privateKey, auth.passphrase);
+      }
+      if (!acceptedFingerprint) return { kind: "confirmHostKey", fingerprint: await readHostKey(host, port) };
+
+      const target: SshTarget = {
+        host, port, user, hostKey: acceptedFingerprint,
+        auth: auth.kind === "password" ? { password: auth.password } : { privateKey: privateKey!, passphrase: auth.passphrase },
+      };
+      await withConnection(target, async (exec) => {
+        await preflight(exec);
+        await installKey(exec, appKey.publicKey);
+      });
+      try {
+        await withConnection({ ...target, auth: { privateKey: appKey.privateKey } }, async () => undefined);
+      } catch (error) {
+        if (!(error instanceof SshError && error.kind === "auth")) throw error;
+        throw new DeployError({
+          title: "The server does not accept sign-in with a key",
+          hint: "The app added its own key for this user, but the server refused it. Ask the server's administrator to allow SSH sign-in with keys, or use another user.",
+        }, { cause: error });
+      }
+      return { kind: "connected", accountLabel: `${user}@${host}`, hostKey: acceptedFingerprint };
+    },
+
+    async stopServer(target) {
+      // The folder is written before Docker is installed, so an early failure leaves nothing to stop.
+      const { code, stdout, stderr } = await withConnection(target, (exec) => exec(
+        rootSh(`[ -f ${INSTALL_DIR}/docker-compose.yml ] || exit 0; command -v docker >/dev/null 2>&1 || exit 0; ${COMPOSE} down`),
+        { timeoutMs: 180_000 },
+      ));
+      if (code !== 0) {
+        throw new DeployError({
+          title: "DraftMesh could not be stopped on the server",
+          hint: "Check that the server is running and that this user still has administrator rights, then try again.",
+          detail: (stderr || stdout).trim().slice(-2000),
+        });
+      }
+    },
+  };
+}

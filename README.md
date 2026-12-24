@@ -15,6 +15,7 @@ editor, keeps review threads beside the text, and gives agents the same door thr
 | Container | `docker run -p 4400:4400 -v "$PWD:/data" ghcr.io/gordolabs/draftmesh_oss` | Same host, folder store on the mounted volume, builtin sign-in because the bind is not loopback. |
 | Team server | [`docker-compose.yml`](docker-compose.yml) in this repo | Host plus Caddy for TLS. No database service; SQLite on the volume. |
 | A cloud server | [`deploy/terraform`](deploy/terraform/README.md) | Terraform for the team server on AWS, Google Cloud, DigitalOcean or a Linux server you already have. |
+| A cloud server, without a command line | [The desktop app](docs/deployment.md#deploy-with-the-desktop-app), from source for now | A window that asks for the settings and sets up the same server for you. |
 | Throwaway | `DRAFTMESH_STORE=temp: draftmesh start` | Documents are held in memory and lost when the server stops, for previews and demos. |
 
 Needs Node ≥ 24.11.
@@ -89,7 +90,8 @@ PDF export needs `pdfkit`.
 - [docs/README.md](docs/README.md): the index.
 - [docs/configuration.md](docs/configuration.md): `draftmesh.config.yml`, environment variables,
   stores and sign-in.
-- [docs/deployment.md](docs/deployment.md): deploying to AWS or DigitalOcean, environments, and CI.
+- [docs/deployment.md](docs/deployment.md): deploying with the desktop app or
+  with Terraform, environments, and CI.
 - [docs/agents.md](docs/agents.md): agents, roles, tokens and the MCP door.
 - [docs/adapters.md](docs/adapters.md): the stores documents can live in.
 

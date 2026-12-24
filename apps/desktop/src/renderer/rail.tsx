@@ -1,0 +1,54 @@
+import type { DeploymentView, TargetId } from "../shared/contract";
+import { STEP_LABELS, stepsFor, type StepId } from "./steps";
+import { Logo } from "./ui";
+
+/** The numbered steps down the left side: where you are, what is done, and the way back. */
+export function Rail({ target, current, view, failed, canOpen, onOpen, onHome, version }: {
+  target: TargetId | null;
+  /** null with a view: every step is done. */
+  current: StepId | null;
+  view: DeploymentView | null;
+  failed?: boolean;
+  canOpen: (step: StepId) => boolean;
+  onOpen: (step: StepId) => void;
+  onHome: (() => void) | null;
+  version: string;
+}) {
+  const steps = stepsFor(target);
+  const at = current ? steps.indexOf(current) : steps.length;
+  const showSteps = (current !== null || view !== null) && view?.stage !== "removing";
+  return (
+    <aside className="rail">
+      <div className="brand"><Logo /><span>DraftMesh Deployer</span></div>
+      {onHome && <button type="button" className="rail-home" onClick={onHome}>All deployments</button>}
+      {showSteps && (
+        <nav aria-label="Steps">
+          {view?.settings.domain && <p className="rail-domain">{view.settings.domain}</p>}
+          <ol>
+            {steps.map((step, i) => {
+              const state = i < at ? "done" : i === at ? (failed ? "failed" : "current") : "todo";
+              const text = (
+                <>
+                  <span className="node" aria-hidden="true">{state === "done" ? <Tick /> : i + 1}</span>
+                  {STEP_LABELS[step]}
+                  {(state === "done" || state === "failed") && <span className="sr-only"> ({state})</span>}
+                </>
+              );
+              return (
+                <li key={step} className={state} aria-current={i === at ? "step" : undefined}>
+                  {canOpen(step) ? <button type="button" onClick={() => onOpen(step)}>{text}</button> : <span>{text}</span>}
+                </li>
+              );
+            })}
+          </ol>
+        </nav>
+      )}
+      <p className="version">{version && `Version ${version}`}</p>
+      <svg className="weave" viewBox="0 0 96 96" aria-hidden="true">
+        <path d="M20 16H48C67 16 80 29 80 48S67 80 48 80H20Z" /><path d="M20 35H41L54 48L41 61H20" />
+      </svg>
+    </aside>
+  );
+}
+
+const Tick = () => <svg viewBox="0 0 12 12"><path d="m2.5 6.5 2.5 2.5 4.5-5.5" /></svg>;

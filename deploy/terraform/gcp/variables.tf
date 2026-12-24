@@ -63,6 +63,12 @@ variable "network" {
   default     = "default"
 }
 
+variable "ssh_public_key" {
+  description = "An SSH public key (the contents of a .pub file) allowed to sign in as the `draftmesh` user, who can run sudo; it turns OS Login off for this VM. Empty leaves sign-in to `gcloud compute ssh`."
+  type        = string
+  default     = ""
+}
+
 variable "ssh_allowed_cidrs" {
   description = "The address ranges allowed to reach SSH. The default is Google's Identity-Aware Proxy range, which is what `gcloud compute ssh --tunnel-through-iap` comes from. An empty list closes SSH."
   type        = list(string)

@@ -77,6 +77,13 @@ resource "google_compute_instance" "this" {
     }
   }
 
+  # Without a key, signing in is left to the project (`gcloud compute ssh`, OS Login). OS Login
+  # ignores keys in metadata, so naming a key turns it off for this VM.
+  metadata = var.ssh_public_key == "" ? null : {
+    ssh-keys       = "draftmesh:${var.ssh_public_key}"
+    enable-oslogin = "FALSE"
+  }
+
   # Runs on every boot (the script is safe to repeat); a changed script replaces the VM.
   metadata_startup_script = module.bootstrap.script
 

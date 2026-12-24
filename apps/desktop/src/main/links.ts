@@ -1,0 +1,15 @@
+import type { LinkId } from "../shared/contract";
+
+/** The only outside pages the renderer can ask for. */
+export const LINKS: Record<LinkId, string> = {
+  "do-signup": "https://cloud.digitalocean.com/registrations/new",
+  "do-token": "https://cloud.digitalocean.com/account/api/tokens",
+  "aws-signup": "https://portal.aws.amazon.com/billing/signup",
+  "aws-keys": "https://console.aws.amazon.com/iam/home#/users",
+  "aws-pricing": "https://aws.amazon.com/ec2/pricing/on-demand/",
+  "gcp-signup": "https://console.cloud.google.com/freetrial",
+  "gcp-service-accounts": "https://console.cloud.google.com/iam-admin/serviceaccounts",
+  "gcp-compute-api": "https://console.cloud.google.com/apis/library/compute.googleapis.com",
+  "gcp-pricing": "https://cloud.google.com/products/compute/pricing",
+  "deployment-guide": "https://github.com/GordoLabs/draftmesh_oss/blob/main/docs/deployment.md",
+};
