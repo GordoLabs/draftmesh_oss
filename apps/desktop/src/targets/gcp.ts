@@ -226,6 +226,7 @@ export function gcpTarget(fetchFn: typeof fetch): TargetAdapter {
           ["firewall rule", `${name}-web`, ["global", "firewalls"]],
           ["firewall rule", `${name}-ssh`, ["global", "firewalls"]],
           ["firewall rule", `${name}-deny-ssh`, ["global", "firewalls"]],
+          ["firewall rule", `${name}-deny-web`, ["global", "firewalls"]],
         ];
         const found = await Promise.all(wanted.map(([, resource, path]) => find("compute", [...path, resource])));
         const taken = wanted.find((_, i) => found[i] !== null);

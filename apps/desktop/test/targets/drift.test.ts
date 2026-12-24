@@ -64,6 +64,21 @@ describe.each(TARGET_IDS)("%s", (target) => {
     expect(varsOf(target, {}, "203.0.113.7/32")).toEqual({ ...closed, ssh_allowed_cidrs: ["203.0.113.7/32"] });
   });
 
+  it.skipIf(target === "server")("limits the site through a declared variable, and says nothing while everyone may connect", () => {
+    expect(varsOf(target)).not.toHaveProperty("web_allowed_cidrs");
+    const limited = (over: object) => targets[target].vars(context(target, credentials[target], { settings: settings(), webLimit: ["104.16.0.0/13"], ...over }), {});
+    expect(limited({})).toEqual({ ...varsOf(target), web_allowed_cidrs: ["104.16.0.0/13"] });
+    // The app checks the server at its own address, also when it may not sign in.
+    expect(limited({ sshCidr: "203.0.113.7/32" }).web_allowed_cidrs).toEqual(["104.16.0.0/13", "203.0.113.7/32"]);
+    expect(limited({ webSelf: "203.0.113.8/32" }).web_allowed_cidrs).toEqual(["104.16.0.0/13", "203.0.113.8/32"]);
+
+    expect(declared.get("web_allowed_cidrs")).toMatch(/default\s*= \["0\.0\.0\.0\/0"/);
+    const main = terraform(target, "main.tf");
+    expect(main.match(/= var\.web_allowed_cidrs$/gm)!.length).toBeGreaterThan(0);
+    // What is open to everyone still: the way out, and HTTP/3 only while the site is.
+    expect(main).toMatch(/web_open = contains\(var\.web_allowed_cidrs, "0\.0\.0\.0\/0"\)/);
+  });
+
   it("signs in to the right place, and refuses while there is none", () => {
     const { ssh } = targets[target];
     const ctx = context(target, credentials[target], { outputs: { publicIp: "203.0.113.5", url: "https://docs.example.com" } });
@@ -95,6 +110,21 @@ it("gcp: refuses SSH from everywhere but the allowed address, whatever the netwo
   expect(Number(allow[1])).toBeLessThan(denied);
   expect(denied).toBeLessThan(65534);
   expect(allow[2]).toBe("1000");
+});
+
+it("gcp: refuses everyone else at the web ports while the site is limited", () => {
+  const main = terraform("gcp", "main.tf");
+  const deny = main.slice(main.indexOf('"deny_web" {'), main.indexOf("\n}", main.indexOf('"deny_web" {')));
+  expect(deny).toMatch(/count = local\.web_open \? 0 : 1/);
+  expect(deny).toMatch(/priority\s*= 1000/);
+  expect(deny).toMatch(/protocol = "tcp"\s*ports\s*= \["80", "443"\]/);
+  expect(deny).toMatch(/protocol = "udp"\s*ports\s*= \["443"\]/);
+  // The same with and without the limit: Google changes the two rules in no fixed order, and a deny wins a tie.
+  expect(main.slice(main.indexOf('"web" {'), main.indexOf('"deny_web" {'))).toMatch(/^  priority = 900$/m);
+});
+
+it("aws: keeps the text whose change would replace the firewall of a running server", () => {
+  expect(terraform("aws", "main.tf")).toContain('description = "DraftMesh: HTTP and HTTPS from anywhere, SSH from the allowed ranges"');
 });
 
 it("a new size can be applied to a running server", () => {

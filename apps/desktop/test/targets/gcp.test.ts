@@ -125,6 +125,7 @@ describe("prepare", () => {
     ["a disk of that name", { [`${COMPUTE}/zones/us-central1-a/disks/draftmesh-data`]: {} }, "", /disk named/],
     ["an address of that name", { [`${COMPUTE}/regions/us-central1/addresses/draftmesh`]: {} }, "", /address named/],
     ["a firewall rule of that name", { [`${COMPUTE}/global/firewalls/draftmesh-web`]: {} }, "", /firewall rule named/],
+    ["the name of the rule for a limited site", { [`${COMPUTE}/global/firewalls/draftmesh-deny-web`]: {} }, "", /firewall rule named/],
     ["the other firewall rule's name", { [`${COMPUTE}/global/firewalls/draftmesh-deny-ssh`]: {} }, "", /firewall rule named/],
     ["a zone for another domain", { [`${DNS}/example-com`]: { body: { dnsName: "example.org." } } }, "example-com", /cannot hold/],
     ["a deleted zone", { [`${DNS}/example-com`]: { status: 404 } }, "example-com", /no longer exists/],

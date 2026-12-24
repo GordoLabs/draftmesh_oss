@@ -1,7 +1,7 @@
 // The screens of a deployment that is under way, finished or in trouble.
 import { useState } from "react";
-import { DNS_NAMES, type AppInfo, type DeployerApi, type DeploymentView, type Finishing, type UserError } from "../../shared/contract";
-import { isDeleted, liveDomain, TARGETS } from "../steps";
+import { DNS_NAMES, type AppInfo, type DeployerApi, type DeploymentView, type Finishing, type UserError, type WebLimitState } from "../../shared/contract";
+import { isClosed, isDeleted, liveDomain, TARGETS } from "../steps";
 import { Button, CopyRow, Dialog, ErrorPanel, Page, Panel, Progress, StateMark, TextField, type PageAction, type Runner } from "../ui";
 import { DnsConnect } from "./dns";
 
@@ -16,7 +16,7 @@ export function Deploying({ runner, view }: Props) {
   const long = view.target === "server";
   return (
     <Page
-      title={runner.busy === "ssh" ? "Changing remote access" : "Deploying"} error={runner.error}
+      title={runner.busy === "ssh" ? "Changing remote access" : runner.busy === "limit" ? "Opening the firewall" : "Deploying"} error={runner.error}
       lead={`${long ? "Installing DraftMesh can take up to 15 minutes." : "This takes a few minutes."} You can keep using your computer, but keep this app open until it is done.`}
     >
       <Progress steps={view.progress} activeHint={long ? "In progress. This can take up to 15 minutes." : undefined} />
@@ -197,10 +197,10 @@ export function Finish(props: Props & { info: AppInfo | null; onChange: () => vo
 const UNKNOWN: UserError = { title: "Something stopped the last step.", hint: "Try again. If it stops at the same place, change the settings." };
 
 export function Failed(props: Props & {
-  onRetry: () => void; onChange: () => void; onDelete: () => void; onAllow: () => void; onDiscard: () => void; onConnect: () => void;
+  onRetry: () => void; onChange: () => void; onDelete: () => void; onAllow: () => void; onOpen: () => void; onDiscard: () => void; onConnect: () => void;
   onAbandon: () => void; info: AppInfo | null;
 }) {
-  const { api, runner, view, onRetry, onChange, onDelete, onAllow, onDiscard, onConnect, onAbandon } = props;
+  const { api, runner, view, onRetry, onChange, onDelete, onAllow, onOpen, onDiscard, onConnect, onAbandon } = props;
   const busy = runner.busy !== null;
   if (view.removalFailed) return <RemovalFailed {...props} />;
   if (isDeleted(view)) return <DnsLeft {...props} />;
@@ -217,6 +217,12 @@ export function Failed(props: Props & {
         <Panel title="If the app can't reach the server">
           <p>Your internet address may have changed, for example because you moved to another network. The server only lets the app in from the address it knows.</p>
           <Button onClick={onAllow} disabled={busy}>Allow this computer</Button>
+        </Panel>
+      )}
+      {view.finishing && isClosed(view) && (
+        <Panel title="If the site no longer goes through Cloudflare">
+          <p>The server lets only Cloudflare connect. If you turned the proxy off in Cloudflare, nobody can open the site until you let everyone connect.</p>
+          <Button onClick={onOpen} disabled={busy}>Open to everyone</Button>
         </Panel>
       )}
       {view.hasResources && view.canDiscard && (
@@ -354,11 +360,51 @@ const BACKUPS = {
   server: "Nothing is backed up until you arrange it. Include the folder /var/lib/draftmesh in your server's backups.",
 };
 
-export function Manage({ api, runner, view, info, onChange, onDelete, onSsh, onUpgrade, onDiscard, onAbandon }: Props & {
-  onChange: () => void; onDelete: () => void; onSsh: (open: boolean) => void; onUpgrade: () => void; onDiscard: () => void;
+const LIMIT_TEXT: Record<WebLimitState, string> = {
+  off: "Anyone who knows the server's own address can go around Cloudflare. You can let only Cloudflare connect.",
+  unavailable: "Anyone who knows the server's own address can go around Cloudflare. After an update of the server, you can let only Cloudflare connect.",
+  waiting: "The app lets only Cloudflare connect once the site has opened through Cloudflare for five minutes. Keep the app open until then. Until it is done, everyone can connect.",
+  connect: "The app is to let only Cloudflare connect, but it is not signed in to your account. Until you connect, everyone can reach the server.",
+  changing: "The app is changing the firewall and checking that the site still opens. Keep the app open.",
+  stuck: "The app could not change the firewall, so everyone can connect.",
+  unsure: "The app limited the server to Cloudflare, but has not seen the site open since. If the site does not open, let everyone connect.",
+  on: "Only Cloudflare can connect to the server. Before you turn the proxy off in Cloudflare, open the server to everyone here.",
+  outdated: "Only Cloudflare can connect to the server, but Cloudflare has added new addresses. Update the list, or some visitors may not reach the site.",
+  bypassed: "The address no longer goes through Cloudflare, but the server lets only Cloudflare in, so nobody can open the site. Turn the proxy on again in Cloudflare, or open the server to everyone.",
+  opening: "Everyone should be able to connect, but the last change did not finish. Until it does, the server may let only Cloudflare in.",
+};
+/** What brings the limit on, or up to date. */
+const LIMIT_ACTION: Partial<Record<WebLimitState, string>> = {
+  off: "Only let Cloudflare connect", connect: "Connect", stuck: "Try again", unsure: "Check now", outdated: "Update the list", bypassed: "Check again",
+};
+
+function WebLimit({ runner, view, state, onLimit }: Pick<Props, "runner" | "view"> & { state: WebLimitState; onLimit: (on: boolean) => void }) {
+  const busy = runner.busy !== null || state === "changing";
+  const action = LIMIT_ACTION[state];
+  return (
+    <section>
+      <div>
+        <h2>Who can connect</h2>
+        <p role={state === "bypassed" ? "alert" : "status"}>
+          {LIMIT_TEXT[state]}
+          {state === "unavailable" && !view.upgradeAvailable && " The app has no update for this server."}
+        </p>
+      </div>
+      <div className="button-stack">
+        {action && <Button onClick={() => onLimit(true)} disabled={busy}>{action}</Button>}
+        {state === "waiting" && <Button onClick={() => onLimit(false)} disabled={busy}>Keep it open to everyone</Button>}
+        {isClosed(view) && <Button onClick={() => onLimit(false)} disabled={busy}>Open to everyone</Button>}
+      </div>
+    </section>
+  );
+}
+
+export function Manage({ api, runner, view, info, onChange, onDelete, onSsh, onLimit, onUpgrade, onDiscard, onAbandon }: Props & {
+  onChange: () => void; onDelete: () => void; onSsh: (open: boolean) => void; onLimit: (on: boolean) => void; onUpgrade: () => void; onDiscard: () => void;
   onAbandon: () => void; info: AppInfo | null;
 }) {
-  const busy = runner.busy !== null;
+  // The app refuses anything else while it changes the firewall.
+  const busy = runner.busy !== null || view.webLimit === "changing";
   const cloud = view.target !== "server";
   const linkReady = view.finishing?.setupLinkReady === true;
   const open: PageAction = { label: "Open DraftMesh", onClick: () => void runner.call("open", () => api.openSite(view.id)), disabled: busy };
@@ -366,9 +412,14 @@ export function Manage({ api, runner, view, info, onChange, onDelete, onSsh, onU
     label: "Create your owner account", onClick: () => void runner.call("setup", () => api.openSetupLink(view.id)), disabled: busy,
   };
   const canRenew = !cloud || view.sshOpen;
+  const bypassed = view.webLimit === "bypassed";
+  const limit = view.webLimit && <WebLimit runner={runner} view={view} state={view.webLimit} onLimit={onLimit} />;
   return (
     <Page
-      title="Your server is ready" lead={<>DraftMesh is running at <b>https://{liveDomain(view)}</b>.</>}
+      title={bypassed ? "Nobody can open your site" : "Your server is ready"}
+      lead={bypassed
+        ? <><b>https://{liveDomain(view)}</b> no longer goes through Cloudflare, and the server lets nobody else in.</>
+        : <>DraftMesh is running at <b>https://{liveDomain(view)}</b>.</>}
       error={runner.error ?? view.problem} primary={linkReady ? setup : open} back={linkReady ? open : undefined}
     >
       <ServerGone runner={runner} view={view} onAbandon={onAbandon} />
@@ -381,6 +432,7 @@ export function Manage({ api, runner, view, info, onChange, onDelete, onSsh, onU
         </Panel>
       )}
       <div className="manage">
+        {bypassed && limit}
         <section>
           <div>
             <h2>Owner account</h2>
@@ -410,6 +462,7 @@ export function Manage({ api, runner, view, info, onChange, onDelete, onSsh, onU
             </div>
           </section>
         )}
+        {!bypassed && limit}
         <section>
           <div>
             <h2>Settings</h2>

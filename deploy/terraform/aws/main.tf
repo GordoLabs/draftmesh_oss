@@ -18,6 +18,9 @@ data "aws_ami" "ubuntu" {
 
 locals {
   az = data.aws_availability_zones.available.names[0]
+
+  # Everyone may connect, not only the ranges of a proxy in front of the site.
+  web_open = contains(var.web_allowed_cidrs, "0.0.0.0/0")
 }
 
 # --- Network ---------------------------------------------------------------
@@ -58,6 +61,7 @@ resource "aws_route_table_association" "public" {
 
 resource "aws_security_group" "this" {
   name_prefix = "${var.name}-"
+  # Never change this text: AWS would replace the group, also of servers that run.
   description = "DraftMesh: HTTP and HTTPS from anywhere, SSH from the allowed ranges"
   vpc_id      = aws_vpc.this.id
   tags        = { Name = var.name }
@@ -67,21 +71,24 @@ resource "aws_security_group" "this" {
     from_port   = 80
     to_port     = 80
     protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
+    cidr_blocks = var.web_allowed_cidrs
   }
   ingress {
     description = "HTTPS"
     from_port   = 443
     to_port     = 443
     protocol    = "tcp"
-    cidr_blocks = ["0.0.0.0/0"]
+    cidr_blocks = var.web_allowed_cidrs
   }
-  ingress {
-    description = "HTTP/3"
-    from_port   = 443
-    to_port     = 443
-    protocol    = "udp"
-    cidr_blocks = ["0.0.0.0/0"]
+  dynamic "ingress" {
+    for_each = local.web_open ? [1] : []
+    content {
+      description = "HTTP/3"
+      from_port   = 443
+      to_port     = 443
+      protocol    = "udp"
+      cidr_blocks = ["0.0.0.0/0"]
+    }
   }
   dynamic "ingress" {
     for_each = length(var.ssh_allowed_cidrs) > 0 ? [1] : []

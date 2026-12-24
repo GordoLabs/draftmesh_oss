@@ -1,9 +1,9 @@
 import { randomBytes } from "node:crypto";
 import {
-  chmodSync, closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync,
+  chmodSync, closeSync, cpSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync,
 } from "node:fs";
 import { rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import {
   DeployError,
   type DeploymentRecord, type DeploymentSecrets, type DeploymentStore, type SecretBox,
@@ -97,6 +97,19 @@ export function createStore(opts: { root: string; templatesDir: string; locksDir
     rmSync(old, { recursive: true, force: true });
   }
 
+  const KEPT = "templates.from-";
+
+  /** Copied, not moved: at no moment may a crash leave the new files without the old ones. */
+  function keepTemplates({ id, releaseCommit }: DeploymentRecord): void {
+    const kept = join(folder(id), `${KEPT}${releaseCommit}`);
+    if (existsSync(kept)) return;
+    const partial = join(folder(id), "templates.partial");
+    rmSync(partial, { recursive: true, force: true });
+    // Provider downloads come back by themselves; the lock file stays with its files.
+    cpSync(join(folder(id), "templates"), partial, { recursive: true, filter: (path) => basename(path) !== ".terraform" });
+    rename(partial, kept);
+  }
+
   function read(id: string): DeploymentRecord | null {
     const path = join(folder(id), "record.json");
     if (!existsSync(path)) return null;
@@ -113,7 +126,15 @@ export function createStore(opts: { root: string; templatesDir: string; locksDir
       dnsRecords: saved.dnsRecords ?? [],
       dnsReplaces: saved.dnsReplaces ?? null,
       dnsProxyAgreed: saved.dnsProxyAgreed ?? false,
-      settings: { ...saved.settings, dnsHost: saved.settings.dnsHost ?? null },
+      settings: {
+        ...saved.settings,
+        dnsHost: saved.settings.dnsHost ?? null,
+        // A server from before keeps its open firewall until the user says otherwise.
+        onlyCloudflare: saved.settings.onlyCloudflare ?? !saved.hasResources,
+      },
+      webLimit: saved.webLimit ?? [],
+      webSelf: saved.webSelf ?? "",
+      webCheck: saved.webCheck ?? false,
       removing: saved.removing ?? false,
       installFailed: saved.installFailed ?? false,
     };
@@ -184,9 +205,35 @@ export function createStore(opts: { root: string; templatesDir: string; locksDir
       const record = read(id);
       if (!record) throw new Error("No such deployment");
       rescueState(folder(id));
+      if (record.hasResources) keepTemplates(record);
       installTemplates(record);
       // A plan made from the old templates must not be applied.
       rmSync(join(folder(id), "plan.bin"), { force: true });
+    },
+
+    async settleTemplates(id) {
+      const record = read(id);
+      if (!record) return;
+      const templates = join(folder(id), "templates");
+      for (const name of readdirSync(folder(id)).filter((n) => n.startsWith(KEPT))) {
+        const kept = join(folder(id), name);
+        if (name !== `${KEPT}${record.releaseCommit}`) {
+          rmSync(kept, { recursive: true, force: true });
+          continue;
+        }
+        rescueState(folder(id));
+        rmSync(`${templates}.old`, { recursive: true, force: true });
+        rename(templates, `${templates}.old`);
+        rename(kept, templates);
+        rmSync(`${templates}.old`, { recursive: true, force: true });
+        rmSync(join(folder(id), "plan.bin"), { force: true });
+      }
+    },
+
+    async canLimitWeb(id) {
+      const record = read(id);
+      const path = join(folder(id), "templates", record?.target ?? "", "variables.tf");
+      return existsSync(path) && /^variable "web_allowed_cidrs"/m.test(readFileSync(path, "utf8"));
     },
 
     async secrets(id) {

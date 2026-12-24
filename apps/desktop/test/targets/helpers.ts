@@ -13,7 +13,7 @@ export const keyPair: KeyPair = {
 
 export function settings(over: Partial<SettingsInput> = {}): SettingsInput {
   return {
-    domain: "docs.example.com", name: "draftmesh", region: "nyc3", zone: "", size: "s-2vcpu-4gb", diskGb: 20, dnsZone: "", dnsHost: null,
+    domain: "docs.example.com", name: "draftmesh", region: "nyc3", zone: "", size: "s-2vcpu-4gb", diskGb: 20, dnsZone: "", dnsHost: null, onlyCloudflare: true,
     signIn: { kind: "builtin" }, image: { kind: "release" }, ...over,
   };
 }
@@ -25,7 +25,7 @@ export function context(target: TargetId, credentials: StoredCredentials, over: 
     record: {
       version: 1, id: "d1", target, createdAt: "2026-01-01T00:00:00.000Z", settings: settings(), accountLabel: null, accountId: null,
       releaseCommit: COMMIT, hasResources: false, applied: false, everApplied: false, deployedDns: null, attemptedDns: null, dnsRecords: [], dnsReplaces: null, dnsProxyAgreed: false,
-      removing: false, installFailed: false, ready: false, sshCidr: "",
+      removing: false, installFailed: false, ready: false, sshCidr: "", webLimit: [], webSelf: "", webCheck: false,
       server: target === "server" ? { host: "203.0.113.9", port: 2222, user: "admin" } : null,
       hostKey: null, outputs: null, ...over,
     },

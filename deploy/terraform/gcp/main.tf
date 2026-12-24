@@ -1,6 +1,11 @@
 # DraftMesh on Google Cloud: one Compute Engine VM, a separate persistent data disk and a static
 # address. Changing the image or a setting replaces the VM; the data disk and the address stay.
 
+locals {
+  # Everyone may connect, not only the ranges of a proxy in front of the site.
+  web_open = contains(var.web_allowed_cidrs, "0.0.0.0/0")
+}
+
 resource "google_compute_address" "this" {
   name = var.name
 }
@@ -15,14 +20,40 @@ resource "google_compute_firewall" "web" {
   name          = "${var.name}-web"
   network       = var.network
   description   = "DraftMesh: HTTP (redirect and certificate challenge), HTTPS and HTTP/3 from anywhere"
-  source_ranges = ["0.0.0.0/0"]
+  source_ranges = var.web_allowed_cidrs
   target_tags   = [var.name]
+  # Always before the rule that refuses everyone else, which wins a tie: the two change in no fixed order.
+  priority = 900
 
   allow {
     protocol = "tcp"
     ports    = ["80", "443"]
   }
-  allow {
+  dynamic "allow" {
+    for_each = local.web_open ? [1] : []
+    content {
+      protocol = "udp"
+      ports    = ["443"]
+    }
+  }
+}
+
+# Another rule of the network may open the web ports of every VM.
+resource "google_compute_firewall" "deny_web" {
+  count = local.web_open ? 0 : 1
+
+  name          = "${var.name}-deny-web"
+  network       = var.network
+  description   = "DraftMesh: the site only from the allowed ranges, whatever the network's other rules allow"
+  source_ranges = ["0.0.0.0/0"]
+  target_tags   = [var.name]
+  priority      = 1000
+
+  deny {
+    protocol = "tcp"
+    ports    = ["80", "443"]
+  }
+  deny {
     protocol = "udp"
     ports    = ["443"]
   }

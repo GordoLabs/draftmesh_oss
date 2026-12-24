@@ -274,6 +274,7 @@ function Deployment({ api, view, info, onHome, onReplace, replacing }: {
 
   const plan = () => act("plan", () => api.plan(id), screen === "failed" ? null : { step: "review" });
   const setSsh = (open: boolean) => act("ssh", () => api.setSsh(id, open));
+  const setLimit = (on: boolean) => act("limit", () => api.setWebLimit(id, on));
 
   /** Drops the plan, and with it the changes to a running server that were not deployed. */
   const discard = async () => {
@@ -346,7 +347,7 @@ function Deployment({ api, view, info, onHome, onReplace, replacing }: {
         return (
           <Failed
             {...shared} onChange={() => go({ step: "review" })} onDelete={askDelete} onAbandon={askAbandon}
-            info={info} onAllow={() => void setSsh(true)} onDiscard={() => void discard()} onConnect={() => connectFirst(null)}
+            info={info} onAllow={() => void setSsh(true)} onOpen={() => void setLimit(false)} onDiscard={() => void discard()} onConnect={() => connectFirst(null)}
             onRetry={() => (view.removalFailed ? askDelete() : view.finishing ? void runner.call("resume", () => api.resume(id)) : void plan())}
           />
         );
@@ -354,7 +355,7 @@ function Deployment({ api, view, info, onHome, onReplace, replacing }: {
         return (
           <Manage
             {...shared} info={info} onChange={() => go({ step: "review" })} onDelete={askDelete} onAbandon={askAbandon}
-            onSsh={(on) => void setSsh(on)} onUpgrade={() => void act("upgrade", () => api.upgrade(id))}
+            onSsh={(on) => void setSsh(on)} onLimit={(on) => void setLimit(on)} onUpgrade={() => void act("upgrade", () => api.upgrade(id))}
             onDiscard={() => void discard()}
           />
         );

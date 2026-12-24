@@ -58,7 +58,8 @@ export function Address({ api, runner, view, info, form, edit, options, errors, 
     const dnsHost = dnsZone === "" ? await dns.resolve() : null;
     if (dnsHost !== undefined && latest.current === answers) onSave(domain === "" ? { domain, dnsZone } : { domain, dnsZone, dnsHost });
   };
-  const choice = <DnsChoice api={api} runner={runner} view={view} info={info} domain={domain} choice={dns} />;
+  const choice = <DnsChoice api={api} runner={runner} view={view} info={info} domain={domain} choice={dns}
+    limit={{ on: form.onlyCloudflare, onChange: (onlyCloudflare) => edit({ onlyCloudflare }) }} />;
   const provider = TARGETS[view.target].name;
   return (
     <Page

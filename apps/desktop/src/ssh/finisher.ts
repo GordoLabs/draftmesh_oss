@@ -1,8 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { lookup, Resolver } from "node:dns/promises";
-import { BlockList, isIPv4 } from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { isBehindCloudflare } from "../dns/cloudflare-ranges";
-import { DeployError, type ExecResult, type Finisher, type FinishUpdate, type Site, type Ssh, type SshTarget } from "../shared/internal";
+import { isPublicIpv4 } from "../dns/public-ip";
+import { DeployError, type ExecResult, type Finisher, type FinishUpdate, type ProxyLead, type Site, type Ssh, type SshTarget } from "../shared/internal";
 import {
   bootCommand, certificateCommand, holdsCertificate, readBoot, readSetupLink, RERUN_INSTALL, rerunLogCommand, rerunState, RESTART,
   RESTART_CADDY, restartedAt, setupLogCommand,
@@ -18,6 +19,8 @@ const INSTALL_LIMIT = 30 * MINUTE;
 const SITE_LIMIT = 15 * MINUTE;
 const LINK_LIMIT = 2 * MINUTE;
 const RESTART_LIMIT = 90 * SECOND;
+/** How long resolvers may go on giving out an address from before the proxy: Cloudflare's own setting. */
+const OLD_ANSWERS = 5 * MINUTE;
 const FETCH_TIMEOUT = 15 * SECOND;
 
 export interface FinisherDeps {
@@ -46,14 +49,6 @@ async function publicResolve4(host: string): Promise<string[]> {
   if (reached.length > 0) return reached.flat();
   return (await lookup(host, { family: 4, all: true })).map((entry) => entry.address);
 }
-
-const notPublic = new BlockList();
-for (const [net, prefix] of [
-  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16],
-  ["172.16.0.0", 12], ["192.0.0.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["224.0.0.0", 3],
-] as const) notPublic.addSubnet(net, prefix);
-
-export const isPublicIpv4 = (address: string): boolean => isIPv4(address) && !notPublic.check(address);
 
 const later = (promise: Promise<unknown>): Promise<never> => promise.then(() => new Promise<never>(() => undefined));
 
@@ -129,6 +124,22 @@ export function createFinisher({
     return (!exactAddress || isBehindCloudflare(found)) && holdsCertificate((await exec(certificateCommand(domain))).stdout);
   }
 
+  async function proxyLead(domain: string): Promise<{ lead: ProxyLead; address?: string }> {
+    const found: string[] = await resolve4(domain).catch(() => []);
+    if (found.length === 0) return { lead: "unknown" };
+    return isBehindCloudflare(found) ? { lead: "proxy", address: found[0]! } : { lead: "elsewhere" };
+  }
+
+  /** One look. Asks Cloudflare itself: this computer may remember the server's own address, or be let in there. */
+  async function opensNow(domain: string, signal?: AbortSignal): Promise<boolean> {
+    const { address } = await proxyLead(domain);
+    if (address === undefined) return false;
+    // A new query each time, so that no cache answers for the server.
+    const response = await get(`https://${domain}/v1/health?check=${randomUUID()}`, signal, address);
+    await response?.body?.cancel().catch(() => undefined);
+    return response?.status === 200;
+  }
+
   /** Trusts the first host key when none is known, and refuses any other from then on. */
   function pinned(target: SshTarget, signal?: AbortSignal): (command: string, timeoutMs?: number) => Promise<ExecResult> {
     let first: string | null = null;
@@ -140,7 +151,7 @@ export function createFinisher({
   }
 
   return {
-    async follow({ domain, publicIp, exactAddress, ssh: target, bootLogCommand, rerunInstall, signal, onUpdate }) {
+    async follow({ domain, publicIp, exactAddress, limited, ssh: target, bootLogCommand, rerunInstall, signal, onUpdate }) {
       signal.throwIfAborted();
       const here: Site = { domain, publicIp, exactAddress };
       const stop = new AbortController();
@@ -390,7 +401,7 @@ export function createFinisher({
               }
               throw new DeployError({
                 title: "The site did not get its certificate in time",
-                hint: `The server runs, but https://${domain} does not answer. Check that ports 80 and 443 are open to everyone and that the domain has no other A or AAAA records, then try again.`,
+                hint: `The server runs, but https://${domain} does not answer. Check that ${limited ? "the record goes through Cloudflare's proxy" : "ports 80 and 443 are open to everyone"} and that the domain has no other A or AAAA records, then try again.`,
               });
             }
           } else if (sshLost !== null && now() - Math.max(since, sshLost.at) >= SITE_LIMIT) {
@@ -460,6 +471,30 @@ export function createFinisher({
         return code === 0 && isPublicIpv4(address) ? address : null;
       } catch {
         return null;
+      }
+    },
+
+    proxyLead: async (domain) => (await proxyLead(domain)).lead,
+
+    async opensThroughProxy(domain, signal) {
+      const from = now();
+      for (;;) {
+        if (await opensNow(domain, signal)) return true;
+        if (now() - from >= MINUTE) return false;
+        await sleep(5 * SECOND, signal);
+      }
+    },
+
+    async settledBehindProxy(domain, signal) {
+      const from = now();
+      let since: number | null = null;
+      for (;;) {
+        signal.throwIfAborted();
+        const { lead } = await proxyLead(domain);
+        if (lead === "elsewhere") since = null;
+        else if (lead === "proxy") since ??= now();
+        if (since !== null && now() - since >= OLD_ANSWERS && (await opensNow(domain, signal))) return;
+        await sleep(now() - from < 30 * MINUTE ? 30 * SECOND : 5 * MINUTE, signal);
       }
     },
 

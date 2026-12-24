@@ -101,6 +101,11 @@ export interface DeploymentSettings {
   dnsZone: string;
   /** Where the app itself writes the address record, when `dnsZone` is "". */
   dnsHost: DnsHost | null;
+  /**
+   * Once the site opens through Cloudflare's proxy, its firewall lets nobody else in. Counts only on a
+   * cloud, and with `dnsHost.proxied`.
+   */
+  onlyCloudflare: boolean;
   signIn: SignInSettings;
   image: ImageSettings;
 }
@@ -196,6 +201,30 @@ export interface Finishing {
   setupLinkReady: boolean;
 }
 
+/** How far the limit to Cloudflare's addresses is (DeploymentSettings.onlyCloudflare). */
+export type WebLimitState =
+  /** Everyone can connect, as the user wants. */
+  | "off"
+  /** The server's configuration is from before the limit existed: it needs an update first. */
+  | "unavailable"
+  /** Wanted. The app waits until it is sure that the site opens through Cloudflare. */
+  | "waiting"
+  /** Wanted, but the app needs the sign-in details of the cloud account again. */
+  | "connect"
+  /** The firewall is being changed right now. */
+  | "changing"
+  /** The last try failed, and everyone can connect; `problem` says why. */
+  | "stuck"
+  | "on"
+  /** On, but the app has not seen the site open since. It may be closed to everyone. */
+  | "unsure"
+  /** On, and Cloudflare has added addresses since. */
+  | "outdated"
+  /** On, but the name does not lead to Cloudflare: the site is closed to everyone. */
+  | "bypassed"
+  /** Not wanted any more, but the firewall may still have it. */
+  | "opening";
+
 export interface DeploymentView {
   id: string;
   target: TargetId;
@@ -237,6 +266,10 @@ export interface DeploymentView {
   diskFixed: boolean;
   /** Clouds only: SSH is reachable from the user's address. */
   sshOpen: boolean;
+  /** Null when the site does not go through Cloudflare's proxy, or its firewall is not the app's. */
+  webLimit: WebLimitState | null;
+  /** The next deployment can limit the site to Cloudflare. False until an update for a server from an older version of the app. */
+  canLimitWeb: boolean;
   /** The commit the server runs or will run, for `image.kind === "release"`. */
   releaseCommit: string;
   /** This app carries a newer release than the deployment runs. */
@@ -299,6 +332,11 @@ export interface DeployerApi {
   renewSetupLink(id: string): Promise<Result<null>>;
   /** Clouds only: opens SSH to this computer's current address, or closes it. */
   setSsh(id: string, open: boolean): Promise<Result<null>>;
+  /**
+   * Clouds only. On: lets only Cloudflare connect to the site, once it opens that way; again, it brings
+   * the list of addresses up to date. Off: lets everyone connect.
+   */
+  setWebLimit(id: string, on: boolean): Promise<Result<null>>;
   /** Pins the deployment to this app's release, then plans. */
   upgrade(id: string): Promise<Result<null>>;
   /** Deletes everything, documents included. `confirmDomain` must equal the domain. */

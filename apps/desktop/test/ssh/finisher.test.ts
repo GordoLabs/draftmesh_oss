@@ -718,3 +718,55 @@ test("knows its own setup page behind the proxy by the certificate", async () =>
   expect(await link(true)).toBeNull();
   expect(await link(false)).toBe(LINK);
 });
+
+/** A finisher that only looks through the proxy. `site`: what Cloudflare answers. */
+function lookThroughProxy(dns: (t: number) => string[], site: (t: number) => number = () => 200) {
+  const clock = new Clock();
+  const asked: string[] = [];
+  const finisher = createFinisher({
+    now: clock.now, sleep: clock.sleep, resolve4: async () => dns(clock.time),
+    // This computer may be let in at the server itself, so its own idea of the address must not count.
+    fetchFn: async () => { throw new Error("asked at the name"); },
+    fetchAt: async (url, address) => (asked.push(`${address} ${url}`), new Response("{}", { status: site(clock.time) })),
+    ssh: { exec: async () => { throw unreachable(); } },
+  });
+  return { clock, asked, finisher };
+}
+
+test("asks Cloudflare, never the server, whether the site opens through the proxy", async () => {
+  const good = lookThroughProxy(() => PROXY);
+  expect(await good.clock.run(good.finisher.opensThroughProxy(DOMAIN))).toBe(true);
+  expect(good.asked).toEqual([expect.stringMatching(new RegExp(`^${PROXY[0]!.replaceAll(".", "\\.")} https://${DOMAIN}/v1/health\\?check=`))]);
+  expect(await good.finisher.proxyLead(DOMAIN)).toBe("proxy");
+
+  const late = lookThroughProxy(() => PROXY, (t) => (t < 20_000 ? 522 : 200));
+  expect(await late.clock.run(late.finisher.opensThroughProxy(DOMAIN))).toBe(true);
+
+  for (const [dns, lead] of [[[IP], "elsewhere"], [[...PROXY, IP], "elsewhere"], [[], "unknown"]] as const) {
+    const bad = lookThroughProxy(() => [...dns]);
+    expect(await bad.clock.run(bad.finisher.opensThroughProxy(DOMAIN))).toBe(false);
+    expect(bad.clock.time).toBeLessThanOrEqual(2 * MINUTE);
+    expect(bad.asked).toEqual([]);
+    expect(await bad.finisher.proxyLead(DOMAIN)).toBe(lead);
+  }
+});
+
+test("waits until old answers for the name are gone, and starts over when one comes back", async () => {
+  const settled = async (dns: (t: number) => string[], site?: (t: number) => number) => {
+    const { clock, finisher } = lookThroughProxy(dns, site);
+    await clock.run(finisher.settledBehindProxy(DOMAIN, new AbortController().signal));
+    return clock.time / MINUTE;
+  };
+  expect(await settled(() => PROXY)).toBe(5);
+  expect(await settled((t) => (t === 3 * MINUTE ? [IP] : PROXY))).toBe(8.5);
+  // One lookup that failed says nothing new.
+  expect(await settled((t) => (t === 3 * MINUTE ? [] : PROXY))).toBe(5);
+  expect(await settled(() => PROXY, (t) => (t < 7 * MINUTE ? 525 : 200))).toBe(7);
+  expect(await settled((t) => (t < 5 * 60 * MINUTE ? [IP] : PROXY))).toBeGreaterThanOrEqual(305);
+  const { clock, finisher } = lookThroughProxy(() => [IP]);
+  const abort = new AbortController();
+  const waiting = finisher.settledBehindProxy(DOMAIN, abort.signal);
+  setTimeout(() => abort.abort(), 5);
+  await expect(waiting).rejects.toThrow();
+  expect(clock.time).toBe(0);
+});

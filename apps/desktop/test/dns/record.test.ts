@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { describe, expect, it, vi } from "vitest";
 import type { DnsHost } from "../../src/shared/contract";
 import type { AddressRecord, DnsProvider, ManagedDns } from "../../src/shared/internal";
-import { CLOUDFLARE_IPV4, isBehindCloudflare } from "../../src/dns/cloudflare-ranges";
+import { CLOUDFLARE_IPV4, fetchCloudflareRanges, isBehindCloudflare } from "../../src/dns/cloudflare-ranges";
 import { detectDns } from "../../src/dns/detect";
 import { nextStep, removeOwn } from "../../src/dns/record";
 import { failure } from "../targets/helpers";
@@ -80,6 +80,20 @@ describe("Cloudflare's addresses", () => {
     const trusted = /trusted_proxies static ((?:.*\\\n)*.*)/.exec(caddyfile)![1]!.split(/[\s\\]+/).filter(Boolean);
     expect(trusted.filter((range) => !range.includes(":"))).toEqual(CLOUDFLARE_IPV4);
     expect(trusted.filter((range) => range.includes(":"))).toHaveLength(7);
+  });
+
+  it("come from Cloudflare, sorted, or not at all when they look wrong", async () => {
+    const answer = (ipv4_cidrs: unknown, status = 200) =>
+      fetchCloudflareRanges(async () => new Response(JSON.stringify({ result: { ipv4_cidrs } }), { status }));
+    expect(await answer(CLOUDFLARE_IPV4)).toEqual([...CLOUDFLARE_IPV4].sort());
+    const wrong = [
+      [], null, "104.16.0.0/13", [1], ["0.0.0.0/0"], ["104.0.0.0/8"], ["10.0.0.0/12"], ["104.16.0.1/13"], ["104.16.0.0"], ["104.16.0.0/33"], ["2400:cb00::/32"],
+      ["999.16.0.0/13"], [...CLOUDFLARE_IPV4, "0.0.0.0/1"], Array.from({ length: 26 }, (_, i) => `104.16.${i}.0/24`),
+    ];
+    for (const ranges of wrong) expect(await answer(ranges), JSON.stringify(ranges)).toBeNull();
+    expect(await answer(CLOUDFLARE_IPV4, 500)).toBeNull();
+    expect(await fetchCloudflareRanges(async () => { throw new TypeError("offline"); })).toBeNull();
+    expect(await fetchCloudflareRanges(async () => new Response("<html>"))).toBeNull();
   });
 
   it("count only when there is nothing else at the name", () => {

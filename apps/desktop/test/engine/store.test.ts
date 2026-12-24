@@ -24,11 +24,11 @@ function record(id: string, extra: Partial<DeploymentRecord> = {}): DeploymentRe
   return {
     version: 1, id, target: "digitalocean", createdAt: "2026-01-01T00:00:00.000Z", accountLabel: null, accountId: null,
     settings: {
-      domain: "docs.example.com", name: "draftmesh", region: "nyc3", zone: "", size: "s", diskGb: 20, dnsZone: "", dnsHost: null,
+      domain: "docs.example.com", name: "draftmesh", region: "nyc3", zone: "", size: "s", diskGb: 20, dnsZone: "", dnsHost: null, onlyCloudflare: true,
       signIn: { kind: "builtin" }, image: { kind: "release" },
     },
     releaseCommit: "0".repeat(40), hasResources: false, applied: false, everApplied: false, deployedDns: null, attemptedDns: null, dnsRecords: [], dnsReplaces: null, dnsProxyAgreed: false,
-    removing: false, installFailed: false, ready: false, sshCidr: "", server: null, hostKey: null, outputs: null,
+    removing: false, installFailed: false, ready: false, sshCidr: "", webLimit: [], webSelf: "", webCheck: false, server: null, hostKey: null, outputs: null,
     ...extra,
   };
 }
@@ -67,11 +67,21 @@ describe("records", () => {
 
   it.each([true, false])("fills in what a record from an earlier version lacks (applied: %s)", async (applied) => {
     const store = make();
-    const { accountId: _a, everApplied: _b, deployedDns: _c, removing: _d, installFailed: _e, attemptedDns: _f, dnsRecords: _g, dnsReplaces: _h, dnsProxyAgreed: _i, ...old } = record("one", { hasResources: true, applied });
-    write(join(store.folder("one"), "record.json"), JSON.stringify({ ...old, settings: { ...old.settings, dnsHost: undefined } }));
-    const filled = record("one", { hasResources: true, applied, everApplied: applied });
+    const { accountId: _a, everApplied: _b, deployedDns: _c, removing: _d, installFailed: _e, attemptedDns: _f, dnsRecords: _g, dnsReplaces: _h, dnsProxyAgreed: _i, webLimit: _j, webSelf: _k, webCheck: _l, ...old } = record("one", { hasResources: true, applied });
+    write(join(store.folder("one"), "record.json"), JSON.stringify({ ...old, settings: { ...old.settings, dnsHost: undefined, onlyCloudflare: undefined } }));
+    const filled = record("one", { hasResources: true, applied, everApplied: applied, settings: { ...old.settings, onlyCloudflare: false } });
     expect(await store.get("one")).toEqual(filled);
     expect(await store.list()).toEqual([filled]);
+  });
+
+  it("knows from the frozen copy, and not from the app's own, whether the site can be limited", async () => {
+    const store = make();
+    expect(await store.canLimitWeb("one")).toBe(false);
+    await store.save(record("one"));
+    write(join(dir, "app", "digitalocean", "variables.tf"), 'variable "web_allowed_cidrs" {\n}\n');
+    expect(await store.canLimitWeb("one")).toBe(false);
+    await store.refreshTemplates("one");
+    expect(await store.canLimitWeb("one")).toBe(true);
   });
 
   it("skips folders it cannot read", async () => {
@@ -120,6 +130,38 @@ describe("templates", () => {
     expect(existsSync(join(templates, "digitalocean", "old.tf"))).toBe(false);
     expect(readFileSync(join(store.folder("one"), "state", "terraform.tfstate"), "utf8")).toBe("state");
     expect(readdirSync(store.folder("one")).sort()).toEqual(["record.json", "state", "templates"]);
+  });
+
+  it("brings the old copy back when a release was not deployed, also after a restart, and drops it when it was", async () => {
+    const [old, next] = ["a".repeat(40), "b".repeat(40)];
+    const store = make();
+    const live = record("one", { hasResources: true, applied: true, releaseCommit: old });
+    await store.save(live);
+    const main = join(store.folder("one"), "templates", "digitalocean", "main.tf");
+    const lock = join(store.folder("one"), "templates", "digitalocean", ".terraform.lock.hcl");
+    const clean = () => expect(readdirSync(store.folder("one")).sort()).toEqual(["record.json", "state", "templates"]);
+    rmSync(join(dir, "app", "digitalocean", "main.tf"));
+    write(join(dir, "app", "digitalocean", "main.tf"), "v2");
+    rmSync(join(dir, "locks", "digitalocean.terraform.lock.hcl"));
+    write(join(dir, "locks", "digitalocean.terraform.lock.hcl"), "lock v2");
+
+    await store.settleTemplates("one");
+    expect(readFileSync(main, "utf8")).toBe("v1");
+    // Twice: the second must not take the new copy for the old one.
+    await store.refreshTemplates("one");
+    await store.refreshTemplates("one");
+    expect(readFileSync(main, "utf8")).toBe("v2");
+    write(join(store.folder("one"), "plan.bin"), "plan");
+    await make().settleTemplates("one");
+    expect(readFileSync(main, "utf8")).toBe("v1");
+    expect(readFileSync(lock, "utf8")).toBe("lock");
+    clean();
+
+    await store.refreshTemplates("one");
+    await store.save({ ...live, releaseCommit: next });
+    await store.settleTemplates("one");
+    expect(readFileSync(main, "utf8")).toBe("v2");
+    clean();
   });
 
   it("saves a state Terraform left in the templates before replacing them", async () => {

@@ -129,7 +129,7 @@ const finishing = (change: Partial<Finishing> = {}): Finishing => ({
 });
 
 const BLANK: DeploymentSettings = {
-  domain: "", name: "draftmesh", region: "", zone: "", size: "", diskGb: 20, dnsZone: "", dnsHost: null,
+  domain: "", name: "draftmesh", region: "", zone: "", size: "", diskGb: 20, dnsZone: "", dnsHost: null, onlyCloudflare: true,
   signIn: { kind: "builtin" }, image: { kind: "release" },
 };
 
@@ -139,7 +139,7 @@ export function fakeView(change: Partial<DeploymentView> = {}): DeploymentView {
     settings: BLANK, hasClientSecret: false, credentials: "missing", accountLabel: null, hasResources: false,
     dnsConnected: [], ownsDnsRecord: false, dnsLeft: [],
     url: "", progress: [], review: null, finishing: null, error: null, problem: null, removalFailed: false,
-    canAbandon: false, canDiscard: false, diskFixed: false, sshOpen: false,
+    canAbandon: false, canDiscard: false, diskFixed: false, sshOpen: false, webLimit: null, canLimitWeb: change.target !== "server",
     releaseCommit: COMMIT, upgradeAvailable: false, ...change,
   };
 }
@@ -223,6 +223,9 @@ export const PREVIEWS: Record<string, () => DeploymentView[]> = {
     ...settled, ...withDns, stage: "failed", dnsLeft: [{ provider: "cloudflare", domain: "docs.example.com" }], error: dnsLeftError("docs.example.com"),
   })],
   ready: () => [fakeView({ ...created("session"), stage: "ready", diskFixed: true, finishing: finished, upgradeAvailable: true })],
+  ...Object.fromEntries((["off", "unavailable", "waiting", "connect", "changing", "stuck", "on", "unsure", "outdated", "bypassed", "opening"] as const).map((webLimit) => [
+    `limit-${webLimit}`, () => [fakeView({ ...created("session"), ...withDns, stage: "ready", diskFixed: true, finishing: finished, webLimit })],
+  ])),
   undeployed: () => [fakeView({
     ...created("session"), stage: "ready", diskFixed: true, canDiscard: true, finishing: finished,
     settings: { ...settled.settings!, size: "s-4vcpu-8gb" },
@@ -367,7 +370,10 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
     base.site = { state: "done" };
     show({});
     sound.add(id);
-    patch(id, { stage: "ready", sshOpen: target !== "server" });
+    patch(id, {
+      stage: "ready", sshOpen: target !== "server",
+      webLimit: target === "server" || !live.dnsHost?.proxied ? null : live.onlyCloudflare ? "on" : "off",
+    });
   }
 
   async function runApply(id: string, target: TargetId) {
@@ -547,6 +553,15 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
       patch(id, { stage: "applying", problem: null, progress: steps(["Check the firewall", "Change the firewall"], 1) });
       await pause();
       patch(id, { stage: view.stage, progress: [], sshOpen: open });
+      return done;
+    },
+    async setWebLimit(id, on) {
+      const view = views.get(id);
+      if (!view) return gone;
+      if (view.credentials === "missing") return reconnect;
+      patch(id, { webLimit: "changing", problem: null, settings: { ...view.settings, onlyCloudflare: on } });
+      await pause();
+      patch(id, { webLimit: on ? "on" : "off" });
       return done;
     },
     async upgrade(id) {

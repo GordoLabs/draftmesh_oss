@@ -56,6 +56,17 @@ variable "ssh_allowed_cidrs" {
   type        = list(string)
 }
 
+variable "web_allowed_cidrs" {
+  description = "The address ranges allowed to reach the site on ports 80 and 443. The default is everyone. Behind a proxy such as Cloudflare's, its ranges close the direct way in; Caddy also needs them to get its certificate. HTTP/3 is open only while everyone may connect."
+  type        = list(string)
+  default     = ["0.0.0.0/0", "::/0"]
+
+  validation {
+    condition     = length(var.web_allowed_cidrs) > 0 && alltrue([for c in var.web_allowed_cidrs : can(cidrhost(c, 0))])
+    error_message = "web_allowed_cidrs must name at least one address range, such as [\"203.0.113.0/24\"]."
+  }
+}
+
 variable "dns_zone" {
   description = "A domain managed in DigitalOcean DNS (example.com) to create the record for var.domain in. Empty leaves DNS to you."
   type        = string

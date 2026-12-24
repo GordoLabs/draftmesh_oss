@@ -1,6 +1,6 @@
 import type { DeploymentView, DnsHost, DnsProviderId, FieldErrors, SettingsInput, TargetId } from "../../src/shared/contract";
 import type {
-  AddressRecord, DeploymentRecord, DeploymentSecrets, DeploymentStore, DnsProvider, Finisher, FinishUpdate, PlannedChange, ServerOnboarding, TargetAdapter,
+  AddressRecord, DeploymentRecord, DeploymentSecrets, DeploymentStore, DnsProvider, Finisher, FinishUpdate, PlannedChange, ProxyLead, ServerOnboarding, TargetAdapter,
   Terraform, TerraformRun,
 } from "../../src/shared/internal";
 import { createManager, type ManagerDeps } from "../../src/main/manager";
@@ -19,7 +19,7 @@ export const change = (type: string, action: PlannedChange["action"] = "create")
 export const NEW_MACHINE = [change("digitalocean_volume"), change("digitalocean_droplet"), change("digitalocean_firewall")];
 
 export const input = (over: Partial<SettingsInput> = {}): SettingsInput => ({
-  domain: DOMAIN, name: "draftmesh", region: "nyc3", zone: "", size: "s-2vcpu-4gb", diskGb: 20, dnsZone: "", dnsHost: null,
+  domain: DOMAIN, name: "draftmesh", region: "nyc3", zone: "", size: "s-2vcpu-4gb", diskGb: 20, dnsZone: "", dnsHost: null, onlyCloudflare: false,
   signIn: { kind: "builtin" }, image: { kind: "release" }, ...over,
 });
 
@@ -27,7 +27,7 @@ export function record(over: Partial<DeploymentRecord> = {}): DeploymentRecord {
   return {
     version: 1, id: "one", target: "digitalocean", createdAt: "2026-01-02T03:04:05.000Z", settings: input(), accountLabel: "Acme", accountId: "id-acme",
     releaseCommit: COMMIT, hasResources: true, applied: true, everApplied: true, deployedDns: { domain: DOMAIN, dnsZone: "" }, attemptedDns: null,
-    dnsRecords: [], dnsReplaces: null, dnsProxyAgreed: false, removing: false, installFailed: false, ready: true, sshCidr: "203.0.113.7/32", server: null, hostKey: "SHA256:old",
+    dnsRecords: [], dnsReplaces: null, dnsProxyAgreed: false, removing: false, installFailed: false, ready: true, sshCidr: "203.0.113.7/32", webLimit: [], webSelf: "", webCheck: false, server: null, hostKey: "SHA256:old",
     outputs: { publicIp: "203.0.113.50", url: `https://${DOMAIN}` }, ...over,
   };
 }
@@ -62,6 +62,11 @@ export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDep
     /** The address records at the DNS provider, by name. */
     dns: {} as Record<string, AddressRecord[]>,
     dnsError: null as Error | null,
+    limitable: true,
+    ranges: ["104.16.0.0/13", "172.64.0.0/13"] as string[] | null,
+    lead: "proxy" as ProxyLead,
+    /** The answers of opensThroughProxy, in order; then true. */
+    opens: [] as boolean[],
   };
 
   const store: DeploymentStore = {
@@ -73,6 +78,8 @@ export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDep
     },
     remove: async (id) => void (log.push("remove folder"), saved.delete(id)),
     refreshTemplates: async () => void log.push("refresh templates"),
+    settleTemplates: async () => undefined,
+    canLimitWeb: async () => state.limitable,
     folder: (id) => `/deployments/${id}`,
     secrets: async (id) => ({ ...secrets.get(id) }),
     secretsKind: async (id) => (secrets.get(id)?.credentials ? "session" : "missing"),
@@ -125,7 +132,7 @@ export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDep
     }),
     validate: () => ({}),
     prepare: async ({ record: r }) => (state.prepared.push(r), { prepared: true }),
-    vars: ({ record: r }, prepared) => ({ ssh: r.sshCidr, commit: r.releaseCommit, domain: r.settings.domain, ...prepared }),
+    vars: ({ record: r }, prepared) => ({ ssh: r.sshCidr, web: [...r.webLimit, r.webSelf].join(" ").trim(), commit: r.releaseCommit, domain: r.settings.domain, ...prepared }),
     env: () => ({ PROVIDER_TOKEN: TOKEN }),
     secretsOf: (c) => (c.target === "digitalocean" ? [c.token] : []),
     cleanup: async () => void log.push("cleanup"),
@@ -143,6 +150,9 @@ export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDep
     setupLink: async () => SETUP_URL,
     serverIpv4: async () => null,
     publicIpv4: async () => state.ip,
+    proxyLead: async () => state.lead,
+    opensThroughProxy: async () => (log.push("check proxy"), state.opens.shift() ?? true),
+    settledBehindProxy: async () => void log.push("settled"),
   };
   const onboarding: ServerOnboarding = {
     connect: async ({ credentials: c }) => c.acceptedFingerprint
@@ -161,6 +171,7 @@ export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDep
     awsProfiles: async () => ["default"],
     picker: { pick: async () => ({ ref: "r", name: "key.json" }), read: async () => "{}", release: (ref) => void released.push(ref) },
     resolve4: async () => ["203.0.113.60"],
+    cloudflareRanges: async () => state.ranges,
     version: "0.1.0",
     platform: "darwin",
     releaseCommit: COMMIT,

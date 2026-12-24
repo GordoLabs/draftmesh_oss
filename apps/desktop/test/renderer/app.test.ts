@@ -858,7 +858,7 @@ describe("the address record at a DNS provider", () => {
     await heading("Review your choices");
     expect(called(api, "connectDns")).toEqual([["d1", { provider: "cloudflare", token: "example" }, false]]);
     expect(saved(api)).toMatchObject({ dnsZone: "", dnsHost: host });
-    expect(screen.getByText("The app writes the address record at Cloudflare, with the proxy on")).toBeTruthy();
+    expect(screen.getByText("The app writes the address record at Cloudflare, with the proxy on, and only Cloudflare can connect")).toBeTruthy();
     expect(wording()).not.toMatch(BANNED);
   });
 
@@ -1068,5 +1068,76 @@ describe("the address record at a DNS provider", () => {
     await heading("Finish setting up");
     expect(screen.getByText(/Nothing to do for now/)).toBeTruthy();
     expect(screen.queryByText(/Change\s+the record/)).toBeNull();
+  });
+});
+
+describe("letting only Cloudflare connect", () => {
+  const LIMIT = /Only let Cloudflare connect/;
+
+  it("is on for a new server behind the proxy, and goes with the proxy", async () => {
+    const api = await openView({ ...preview("address-dns"), dnsConnected: ["cloudflare"] });
+    await press("Edit address");
+    const limit = await screen.findByRole<HTMLInputElement>("checkbox", { name: LIMIT });
+    expect(limit.checked).toBe(true);
+    await user.click(limit);
+    await press("Save");
+    await waitFor(() => expect(called(api, "saveSettings").at(-1)?.[1]).toMatchObject({ onlyCloudflare: false, dnsHost: { proxied: true } }));
+    await press("Edit address");
+    await user.click(await screen.findByRole("checkbox", { name: /Use Cloudflare's proxy/ }));
+    expect(screen.queryByRole("checkbox", { name: LIMIT })).toBeNull();
+  });
+
+  it.each([
+    ["off", "Only let Cloudflare connect", true], ["outdated", "Update the list", true], ["bypassed", "Check again", true], ["stuck", "Try again", true], ["unsure", "Check now", true], ["unsure", "Open to everyone", false],
+    ["on", "Open to everyone", false], ["opening", "Open to everyone", false], ["waiting", "Keep it open to everyone", false],
+  ] as const)("offers what fits: %s", async (state, action, on) => {
+    const api = await openView(preview(`limit-${state}`));
+    await screen.findByRole("heading", { name: "Who can connect" });
+    expect(wording()).not.toMatch(BANNED);
+    await press(action);
+    await waitFor(() => expect(called(api, "setWebLimit")).toEqual([["d1", on]]));
+  });
+
+  it("offers nothing where nothing can be done, and stays out of the way elsewhere", async () => {
+    await openView(preview("limit-unavailable"));
+    await screen.findByText(/After an update of the server/);
+    expect(screen.queryByRole("button", { name: LIMIT })).toBeNull();
+    cleanup();
+    await openView(preview("limit-changing"));
+    await screen.findByText(/changing the firewall/);
+    expect((button("Change settings") as HTMLButtonElement).disabled).toBe(true);
+    cleanup();
+    await openView(preview("ready"));
+    await heading("Your server is ready");
+    expect(screen.queryByRole("heading", { name: "Who can connect" })).toBeNull();
+  });
+
+  it("says first of all when nobody can open the site", async () => {
+    await openView(preview("limit-bypassed"));
+    await heading("Nobody can open your site");
+    expect(screen.getAllByRole("heading", { level: 2 })[0]!.textContent).toBe("Who can connect");
+  });
+
+  it("promises nothing in the review that will not happen, and says when the firewall opens first", async () => {
+    const review = preview("review-dns");
+    await openView({ ...review, canLimitWeb: false });
+    await heading("Check the plan");
+    expect(wording()).not.toMatch(/only Cloudflare can connect/i);
+    await user.click(button("Edit address"));
+    await screen.findByText(/After an update of the server/);
+    expect(screen.queryByRole("checkbox", { name: LIMIT })).toBeNull();
+    cleanup();
+    await openView({ ...review, webLimit: "on" });
+    await heading("Check the plan");
+    expect(screen.queryByRole("heading", { name: "Only Cloudflare can connect" })).toBeNull();
+    cleanup();
+    await openView({ ...review, webLimit: "on", url: "https://old.example.com" });
+    await screen.findByText(/first opens the firewall to everyone/);
+  });
+
+  it("offers to open the server when the site does not come up", async () => {
+    const api = await openView({ ...preview("failed-install"), webLimit: "on" });
+    await press("Open to everyone");
+    await waitFor(() => expect(called(api, "setWebLimit")).toEqual([["d1", false]]));
   });
 });
