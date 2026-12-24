@@ -63,8 +63,13 @@ __pycache__/
 # Terraform templates (deploy/terraform): a user's own settings, state and provider locks
 deploy/terraform/**/terraform.tfvars
 deploy/terraform/**/.terraform.lock.hcl
+deploy/ci/server/terraform.tfvars
+deploy/ci/server/.terraform.lock.hcl
 *.tfstate
 *.tfstate.*
 
 # Written by deploy/terraform/env.sh.
 deploy/terraform/**/backend_override.tf
+
+# The working folder of scripts/ci/update.sh.
+/.update/

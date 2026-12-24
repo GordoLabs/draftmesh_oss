@@ -1,0 +1,17 @@
+# deploy/environments/aws/staging.ci: what the staging server runs, and when CI updates it. Copy it
+# to staging.ci and run: deploy/ci/pipeline.sh aws staging (deploy/ci/README.md).
+
+# Where the code comes from: the https URL of a public git repository, or self for the repository
+# this file is in.
+SOURCE=https://github.com/GordoLabs/draftmesh_oss.git
+BRANCH=main
+
+# Your registry and image name, without a tag. The server pulls without signing in.
+IMAGE=registry.example.com/draftmesh
+
+# When a new commit goes live:
+#   schedule  at the times in SCHEDULE (a cron expression, in the time zone you choose in Woodpecker)
+#   commit    within 15 minutes
+#   manual    when somebody presses Deploy
+UPDATE=schedule
+SCHEDULE=0 3 * * *

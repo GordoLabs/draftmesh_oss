@@ -23,6 +23,8 @@ matrix:
       FILES: test/stores/s3.contract.docker.test.ts
     - SUITE: keycloak
       FILES: apps/daemon/test/oss/oidc-keycloak.docker.test.ts
+    - SUITE: caddy
+      FILES: test/container/caddy-client-address.docker.test.ts
 
 steps:
   - name: install

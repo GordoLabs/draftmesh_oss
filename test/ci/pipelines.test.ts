@@ -40,7 +40,9 @@ function load(dir: string) {
     });
 }
 
-const own = load(".woodpecker");
+/** What deploy/ci/pipeline.sh writes in somebody's own copy; test/deploy/ci-pipeline.test.ts covers it. */
+const generated = (p: { text: string }) => p.text.startsWith("# Written by deploy/ci/pipeline.sh from deploy/environments/");
+const own = load(".woodpecker").filter((p) => !generated(p));
 const optIn = load("deploy/ci/pipelines");
 const files = trackedFiles(REPO_ROOT);
 const pipeline = (name: string) => {
