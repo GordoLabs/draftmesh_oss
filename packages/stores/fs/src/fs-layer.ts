@@ -5,7 +5,8 @@
 //   log.jsonl            one encodeStoredCommit line per commit, append-only, fsync'd.
 //                        HEAD = the last complete line; its token = the log's byte length.
 //   objects/<aa>/<sha>   content-addressed blobs (file bytes and tree manifests).
-//   lock                 {"pid","startedAt"}: one DraftMesh process per folder.
+//   lock                 {"pid","startedAt"}: one DraftMesh process per folder. Its holder rewrites
+//                        the same bytes every couple of seconds (the heartbeat) and before each publish.
 //   log.cut              present only after an append failed and could not be cut back: the byte
 //                        length the log is cut to at the next open (that append never happened).
 //
@@ -135,6 +136,110 @@ function parseLock(text: string): LockRecord | null {
 /** A lock record that cannot be parsed is treated as held (a writer mid-create) for this long after its mtime. */
 const LOCK_GRACE_MS = 5000;
 
+/**
+ * A server in a container is always pid 1, so a lock left by a killed container names the pid of the very
+ * server reading it: the pid alone cannot tell a leftover from a live server in another container on the
+ * same volume. The holder therefore rewrites its lock every `heartbeatMs`, and a lock naming our own pid
+ * that this process does not hold is a leftover only once it has gone untouched for `observeMs`. Watching
+ * for a change, not comparing the mtime with our clock, keeps clock differences out of it.
+ */
+export interface LockTiming {
+  heartbeatMs: number;
+  observeMs: number;
+  pollMs: number;
+}
+const LOCK_TIMING: LockTiming = { heartbeatMs: 2000, observeMs: 8000, pollMs: 500 };
+
+interface HeldLock {
+  /** The record this process wrote. Empty while the lock is still being taken. */
+  text: string;
+  /** Another server's record was seen at the path. Permanent: what we loaded may be out of date. */
+  lost: boolean;
+  released: boolean;
+  beat: ReturnType<typeof setInterval> | null;
+  /** The last check started; the next one, and the release, wait for it. */
+  checking: Promise<unknown>;
+}
+
+/** The locks this process holds or is taking, by lock path. */
+const ownLocks = new Map<string, HeldLock>();
+
+const LOCK_SETTLE_TRIES = 40;
+const LOCK_SETTLE_MS = 25;
+
+/**
+ * Whether the lock at the path is still ours; if so, beat it. The bytes are rewritten rather than the
+ * times set, because a mount can refuse explicit times on a file it lets us write. A contender may move
+ * our lock aside for a moment (see acquireFolderLock) and put back a copy, so this goes by path, not by
+ * an open handle, and puts a missing lock back itself unless another server took the name first.
+ */
+async function checkHeldLock(own: HeldLock, versionsDir: string, lockPath: string): Promise<boolean> {
+  for (let i = 0; i < LOCK_SETTLE_TRIES; i++) {
+    if (own.lost || own.released) return false;
+    let fh: FileHandle | null = null;
+    try {
+      fh = await open(lockPath, "r+");
+      const text = await fh.readFile("utf8");
+      if (text === own.text) {
+        await fh.write(Buffer.from(text, "utf8"), 0, null, 0);
+        return true;
+      }
+      if (parseLock(text) !== null) {
+        own.lost = true;
+        return false;
+      }
+      // Half-written: someone is creating it or putting it back.
+    } catch (err) {
+      if (errCode(err) !== "ENOENT") throw err;
+      try {
+        await createLockExclusive(versionsDir, lockPath, own.text);
+        return true;
+      } catch (createErr) {
+        if (errCode(createErr) !== "EEXIST") throw createErr;
+      }
+    } finally {
+      await fh?.close().catch(() => {});
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, LOCK_SETTLE_MS));
+  }
+  throw new Error("store: the workspace folder's lock cannot be read");
+}
+
+/** Whether this process still holds the folder's lock (and beat it). Checks run one at a time. */
+export function confirmFolderLock(versionsDir: string): Promise<boolean> {
+  const lockPath = join(versionsDir, "lock");
+  const own = ownLocks.get(lockPath);
+  if (own === undefined) return Promise.resolve(false);
+  const check = own.checking.then(() => checkHeldLock(own, versionsDir, lockPath));
+  own.checking = check.catch(() => {});
+  return check;
+}
+
+function startHeartbeat(versionsDir: string, everyMs: number): ReturnType<typeof setInterval> {
+  let busy = false;
+  const timer = setInterval(() => {
+    if (busy) return;
+    busy = true;
+    void confirmFolderLock(versionsDir)
+      .catch(() => {}) // the next beat, or the next publish, tries again
+      .finally(() => {
+        busy = false;
+      });
+  }, everyMs);
+  timer.unref();
+  return timer;
+}
+
+/** Whether the lock stays exactly as it was (same bytes, same mtime) for `timing.observeMs`. */
+async function lockUntouched(lockPath: string, text: string, mtimeMs: number, timing: LockTiming): Promise<boolean> {
+  for (let waited = 0; waited < timing.observeMs; waited += timing.pollMs) {
+    await new Promise<void>((resolve) => setTimeout(resolve, timing.pollMs));
+    if ((await stat(lockPath)).mtimeMs !== mtimeMs) return false;
+    if ((await readFile(lockPath, "utf8")) !== text) return false;
+  }
+  return true;
+}
+
 const LINK_UNSUPPORTED = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EXDEV"]);
 
 /**
@@ -171,8 +276,38 @@ async function createLockExclusive(versionsDir: string, lockPath: string, text: 
  * mismatch means a racing contender had already replaced it with its own live record: that record is
  * put back (link, never clobbering) and this attempt starts over — and then sees a live holder.
  */
-export async function acquireFolderLock(versionsDir: string, root: string): Promise<LockRecord> {
+export async function acquireFolderLock(
+  versionsDir: string,
+  root: string,
+  timing: LockTiming = LOCK_TIMING
+): Promise<LockRecord> {
   const lockPath = join(versionsDir, "lock");
+  if (ownLocks.has(lockPath)) {
+    throw new StoreOpenError(
+      `${root} is already served by another DraftMesh process (pid ${process.pid}).`,
+      "location_in_use"
+    );
+  }
+  // Claimed before the first await, so two opens in this process never judge each other's record.
+  const own: HeldLock = { text: "", lost: false, released: false, beat: null, checking: Promise.resolve() };
+  ownLocks.set(lockPath, own);
+  try {
+    const record = await takeFolderLock(versionsDir, lockPath, root, timing);
+    own.text = JSON.stringify(record);
+    own.beat = startHeartbeat(versionsDir, timing.heartbeatMs);
+    return record;
+  } catch (err) {
+    ownLocks.delete(lockPath);
+    throw err;
+  }
+}
+
+async function takeFolderLock(
+  versionsDir: string,
+  lockPath: string,
+  root: string,
+  timing: LockTiming
+): Promise<LockRecord> {
   const mine: LockRecord = { pid: process.pid, startedAt: Date.now() };
   const mineText = JSON.stringify(mine);
   for (let attempt = 0; attempt < 4; attempt++) {
@@ -192,7 +327,17 @@ export async function acquireFolderLock(versionsDir: string, root: string): Prom
       throw err;
     }
     const held = parseLock(heldText);
-    if (held !== null && pidAlive(held.pid)) {
+    let live = held !== null && pidAlive(held.pid);
+    if (held !== null && held.pid === process.pid) {
+      // Our pid, but not our lock (acquireFolderLock checked): see LockTiming.
+      try {
+        live = !(await lockUntouched(lockPath, heldText, heldMtimeMs, timing));
+      } catch (err) {
+        if (errCode(err) === "ENOENT") continue; // released while we watched: try again
+        throw err;
+      }
+    }
+    if (held !== null && live) {
       throw new StoreOpenError(
         `${root} is already served by another DraftMesh process (pid ${held.pid}).`,
         "location_in_use"
@@ -239,12 +384,21 @@ export async function acquireFolderLock(versionsDir: string, root: string): Prom
 /** Remove the lock only when it still holds our record. */
 export async function releaseFolderLock(versionsDir: string, mine: LockRecord): Promise<void> {
   const lockPath = join(versionsDir, "lock");
+  const own = ownLocks.get(lockPath);
+  if (own !== undefined) {
+    // A check still running could put the lock back after the unlink below.
+    own.released = true;
+    if (own.beat !== null) clearInterval(own.beat);
+    await own.checking;
+  }
   try {
     const held = parseLock(await readFile(lockPath, "utf8"));
     if (held === null || held.pid !== mine.pid || held.startedAt !== mine.startedAt) return;
     await unlink(lockPath);
   } catch {
     // Already gone, or unreadable: nothing of ours to release.
+  } finally {
+    ownLocks.delete(lockPath);
   }
 }
 
@@ -460,6 +614,11 @@ export async function openFsLayer(opts: FsLayerOptions): Promise<FsLayer> {
         throw new Error("store: publishHead names a commit that does not extend HEAD");
       }
       const line = Buffer.from(`${encodeStoredCommit(commit)}\n`, "utf8");
+      // Another server may have taken the folder (its lock on a shared volume, see LockTiming), and may even
+      // have written and left. Appending to a history we did not load would damage it.
+      if (!(await confirmFolderLock(versionsDir)) || (await appendFd.stat()).size !== size) {
+        throw new Error("store: another DraftMesh server has used this workspace folder; restart this one to load its changes");
+      }
       try {
         await writeAll(appendFd, line);
         await appendFd.sync();
