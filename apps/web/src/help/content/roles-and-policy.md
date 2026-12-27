@@ -33,6 +33,8 @@ How people sign in is set by `auth.provider` in `draftmesh.config.yml`:
 
 Other sign-in providers can be set in the same file; invite links work with every provider except `none`. A server can also be tied to a company's directory: its people then join without an invite.
 
+With OpenID Connect sign-in (`oidc`), an owner can connect a directory such as Microsoft Entra ID or Okta in **Settings** → **Members** → **Directory sync**. Turn it on, choose the role people join with, and paste the address and the token into the directory. It then adds people, and disables them here when they leave. It doesn't change roles, bring back someone an owner disabled, or disable the last owner.
+
 People can also ask to join, if whoever runs the server turns that on with `auth.allowRegistration` in the same file. It is off by default. Requests appear in **Settings** → **Members**, where an owner approves each one as an **Editor** or **Commenter**, or declines it. Nobody can sign in before that. DraftMesh doesn't send email about requests, so tell the person once you've approved them. Each request has a code that the person was shown. Ask them for it, and approve only the request with the same code: anyone can type someone else's email address.
 
 ## Disabling a member

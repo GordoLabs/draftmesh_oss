@@ -9,13 +9,13 @@
 // Invariants:
 //  - An agent caller is refused (403 api_token_not_permitted) before ANY routing, so no agent learns
 //    which paths exist.
-//  - Changing who the people are (members, invites, requests to join) needs the owner's own sign-in, never
+//  - Changing who the people are (members, invites, requests to join, the directory) needs the owner's own sign-in, never
 //    their token: a program holding one could otherwise invite itself, join as a person and make the
 //    decisions the policy leaves to people.
 //  - Owner-only verbs are decided by the policy floor table (ROLE_DEFAULTS[role][manage_*]), never by
 //    comparing role strings.
 //  - Records are serialized field by field: no passwordHash, no externalSubject, no tokenHash, ever. A raw secret appears
-//    only in the single 201 that minted it (POST agents / POST tokens / the invite url).
+//    only in the single 201 that minted it (POST agents / POST tokens / POST directory / the invite url).
 //  - Every mutation appends an activity row naming the calling member; no row carries a secret.
 //  - A datastore's store URL never leaves the server: not in a response, an error detail (beyond
 //    the already-masked StoreUrlError message), a log line or an activity row.
@@ -53,6 +53,7 @@ import {
   type DatastoreRecord,
 } from "./datastores.js";
 import { isAgentRole, isInstanceAdminError, isInviteRole, normalizeAgentName } from "./instance-admin.js";
+import type { ScimDirectory } from "./scim/directory.js";
 import { parseStoreUrl } from "./store-url.js";
 import type { InstanceAdmin, OssInstanceRoutes, OssMcpOAuth, StoreRegistry, WorkspaceStorageFact } from "./types.js";
 
@@ -89,6 +90,8 @@ export interface InstanceRoutesOptions {
   datastores?: InstanceDatastoreOptions;
   /** Where apps connect, and the OAuth they can use there. Absent: /v1/instance/connections is not served (404). */
   mcp?: { url(): string; oauth: Pick<OssMcpOAuth, "authorizationServer"> | null };
+  /** Where a company's directory sends its people. Absent: this server's sign-in has no use for it. */
+  directory?: { url(): string; scim: Pick<ScimDirectory, "status" | "issueToken" | "setJoinRole" | "turnOff"> };
   now?: () => number;
 }
 
@@ -326,9 +329,9 @@ function badRequest(res: http.ServerResponse, detail: string): void {
 // Routing
 // ---------------------------------------------------------------------------
 
-const ROUTE_RE = /^\/v1\/instance\/(members|invites|registrations|agents|tokens|connections|datastores)(?:\/([^/]+))?$/;
+const ROUTE_RE = /^\/v1\/instance\/(members|invites|registrations|agents|tokens|connections|datastores|directory)(?:\/([^/]+))?$/;
 
-type Resource = "members" | "invites" | "registrations" | "agents" | "tokens" | "connections" | "datastores";
+type Resource = "members" | "invites" | "registrations" | "agents" | "tokens" | "connections" | "datastores" | "directory";
 
 export function createInstanceRoutes(opts: InstanceRoutesOptions): OssInstanceRoutes {
   const { admin, meta } = opts;
@@ -778,6 +781,54 @@ export function createInstanceRoutes(opts: InstanceRoutesOptions): OssInstanceRo
     send(res, 200, { ok: true });
   }
 
+  // ---- directory sync ----
+
+  async function directoryJson(directory: NonNullable<InstanceRoutesOptions["directory"]>): Promise<JsonObject> {
+    const { enabled, joinRole, lastUsedAt, people } = await directory.scim.status();
+    return { available: true, enabled, url: directory.url(), joinRole, lastUsedAt, people };
+  }
+
+  async function serveDirectory(req: http.IncomingMessage, res: http.ServerResponse, caller: MemberCaller, method: string): Promise<boolean> {
+    if (method !== "GET" && method !== "POST" && method !== "PATCH" && method !== "DELETE") return false;
+    if (!may(caller, "manage_members")) {
+      capabilityTooLow(req, res);
+      return true;
+    }
+    const { directory } = opts;
+    if (directory === undefined) {
+      if (method !== "GET") return false;
+      req.resume();
+      send(res, 200, { directory: { available: false } });
+      return true;
+    }
+    if (method === "POST" || method === "PATCH") {
+      const body = await readJsonObject(req, res, ["role"]);
+      if (body === null) return true;
+      const role = body["role"];
+      if (!isInviteRole(role) && !(role === undefined && method === "POST")) {
+        badRequest(res, "role must be editor or commenter.");
+        return true;
+      }
+      if (method === "POST") {
+        const replaced = (await directory.scim.status()).enabled;
+        const token = await directory.scim.issueToken(isInviteRole(role) ? role : undefined);
+        await audit(caller, replaced ? "directory.token_replaced" : "directory.turned_on", {});
+        send(res, 201, { directory: await directoryJson(directory), token });
+        return true;
+      }
+      if (!isInviteRole(role) || !(await directory.scim.setJoinRole(role))) {
+        sendError(res, "not_found", { detail: "Directory sync is turned off." });
+        return true;
+      }
+      await audit(caller, "directory.role_changed", { role });
+    } else {
+      req.resume();
+      if (method === "DELETE" && (await directory.scim.turnOff())) await audit(caller, "directory.turned_off", {});
+    }
+    send(res, 200, { directory: await directoryJson(directory) });
+    return true;
+  }
+
   // ---- dispatch ----
 
   async function dispatch(
@@ -790,12 +841,15 @@ export function createInstanceRoutes(opts: InstanceRoutesOptions): OssInstanceRo
     url: URL,
   ): Promise<boolean> {
     const changesPeople =
-      method !== "GET" && (resource === "members" || resource === "invites" || resource === "registrations");
+      method !== "GET" &&
+      (resource === "members" || resource === "invites" || resource === "registrations" || resource === "directory");
     if (changesPeople && caller.via !== "session" && caller.via !== "local") {
       refuse(req, res, "forbidden", { reason: "api_token_not_permitted", detail: SIGN_IN_TO_CHANGE_PEOPLE });
       return true;
     }
     switch (resource) {
+      case "directory":
+        return id === null ? serveDirectory(req, res, caller, method) : false;
       case "members":
         if (id === null && method === "GET") {
           req.resume();

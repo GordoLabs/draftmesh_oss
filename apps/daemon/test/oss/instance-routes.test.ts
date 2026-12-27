@@ -17,6 +17,7 @@ import type { AuthProviderKind } from "@draftmesh/server/auth/provider";
 
 import { createInstanceAdmin } from "../../src/oss/instance-admin.js";
 import { createInstanceRoutes, MAX_INSTANCE_BODY_BYTES, SIGN_IN_TO_CHANGE_PEOPLE } from "../../src/oss/instance-routes.js";
+import { createScimDirectory } from "../../src/oss/scim/directory.js";
 
 const ORIGIN = "http://127.0.0.1:4400";
 
@@ -44,7 +45,11 @@ async function boot(providerKind: AuthProviderKind = "builtin", withSecondOwner 
   const commenter = await meta.members.create({ email: "commenter@example.com", displayName: "Commenter", role: "commenter", passwordHash: "secret-hash-c" });
   const admin = createInstanceAdmin({ meta, publicOrigin: () => ORIGIN, providerKind });
   const seeded = await admin.createAgent({ name: "seed-bot", worksFor: owner.id, createdBy: owner.id });
-  const routes = createInstanceRoutes({ admin, meta, providerKind, allowRegistration });
+  const scim = createScimDirectory({ meta, revokeCredentials: async () => undefined, log: () => undefined });
+  const routes = createInstanceRoutes({
+    admin, meta, providerKind, allowRegistration,
+    ...(providerKind === "oidc" ? { directory: { url: () => `${ORIGIN}/scim/v2`, scim } } : {}),
+  });
 
   const callerFor = async (key: string | undefined): Promise<OssCaller> => {
     if (key === "agent") {
@@ -642,5 +647,52 @@ describe("instance routes: registrations", () => {
     const id = await seed("ada@example.com");
     expect((await call("owner", "GET", "/v1/instance/registrations")).body["enabled"]).toBe(false);
     expect((await call("owner", "POST", url(id), { role: "editor" })).status).toBe(200);
+  });
+});
+
+describe("/v1/instance/directory", () => {
+  const PATH = "/v1/instance/directory";
+  afterEach(() => shutdown(h));
+
+  it("says when this server's sign-in has no use for it", async () => {
+    h = await boot("builtin");
+    expect((await call("owner", "GET", PATH)).body).toEqual({ directory: { available: false } });
+    expect((await call("owner", "POST", PATH, {})).status).toBe(404);
+  });
+
+  it("turns on, changes the role, replaces the token and turns off", async () => {
+    h = await boot("oidc");
+    const off = { available: true, enabled: false, url: `${ORIGIN}/scim/v2`, joinRole: "commenter", lastUsedAt: null, people: 0 };
+    expect((await call("owner", "GET", PATH)).body).toEqual({ directory: off });
+    expect((await call("owner", "PATCH", PATH, { role: "editor" })).status).toBe(404);
+
+    const on = await call("owner", "POST", PATH, { role: "editor" });
+    expect(on.status).toBe(201);
+    expect(on.body["token"]).toMatch(/^dm_scim_[\w-]+$/);
+    expect(on.body["directory"]).toEqual({ ...off, enabled: true, joinRole: "editor" });
+    const again = await call("owner", "POST", PATH, {});
+    expect(again.body["token"]).not.toBe(on.body["token"]);
+    expect(again.body["directory"]).toMatchObject({ joinRole: "editor" });
+
+    expect((await call("owner", "PATCH", PATH, { role: "commenter" })).body["directory"]).toMatchObject({ joinRole: "commenter" });
+    for (const body of [{}, { role: "owner" }, { role: "editor", x: 1 }]) expect((await call("owner", "PATCH", PATH, body)).status).toBe(400);
+    expect((await call("owner", "GET", PATH)).text).not.toContain("dm_scim_");
+    expect((await call("owner", "DELETE", PATH)).body["directory"]).toMatchObject({ enabled: false });
+
+    const rows = (await h.meta.activity.list({ limit: 50 })).filter((r) => r.action.startsWith("directory."));
+    expect(rows.map((r) => r.action)).toEqual(["directory.turned_on", "directory.token_replaced", "directory.role_changed", "directory.turned_off"]);
+    expect(JSON.stringify(rows)).not.toContain("dm_scim_");
+  });
+
+  it("is for owners, signed in as themselves", async () => {
+    h = await boot("oidc");
+    for (const who of ["editor", "commenter", "agent"] as const) {
+      expect((await call(who, "GET", PATH)).status, who).toBe(403);
+      expect((await call(who, "POST", PATH, {})).status, who).toBe(403);
+    }
+    expect((await call("owner-pat", "GET", PATH)).status).toBe(200);
+    const refused = await call("owner-pat", "POST", PATH, {});
+    expect(refused.status).toBe(403);
+    expect(refused.body["detail"]).toBe(SIGN_IN_TO_CHANGE_PEOPLE);
   });
 });

@@ -20,6 +20,8 @@ import {
   type AgentRecord,
   type ApproveRegistrationResult,
   type ClaimOwnerResult,
+  type DirectoryProfile,
+  type DirectoryUserRecord,
   type InviteRecord,
   type InviteRole,
   type KvEntry,
@@ -97,6 +99,22 @@ function toInvite(r: Row): InviteRecord {
     acceptedAt: numOrNull(r.accepted_at),
     acceptedBy: strOrNull(r.accepted_by),
     revokedAt: numOrNull(r.revoked_at),
+  };
+}
+
+function toDirectoryUser(r: Row): DirectoryUserRecord {
+  return {
+    id: str(r.id),
+    userName: str(r.user_name),
+    externalId: strOrNull(r.external_id),
+    email: str(r.email),
+    profile: JSON.parse(str(r.profile)) as DirectoryProfile,
+    active: num(r.active) === 1,
+    memberId: strOrNull(r.member_id),
+    disabledAt: numOrNull(r.disabled_at),
+    createdAt: num(r.created_at),
+    updatedAt: num(r.updated_at),
+    deletedAt: numOrNull(r.deleted_at),
   };
 }
 
@@ -238,6 +256,7 @@ function mapConflict(err: unknown): never {
     if (cols === "member.email") throw new MetaConflictError("email_taken");
     if (cols === "member.external_subject") throw new MetaConflictError("external_subject_taken");
     if (cols === "agent.name") throw new MetaConflictError("agent_name_taken");
+    if (cols === "directory_user.user_name") throw new MetaConflictError("directory_user_name_taken");
     if (cols === "workspace.name") throw new MetaConflictError("workspace_name_taken");
   }
   throw err;
@@ -755,6 +774,87 @@ class SqliteMetaStore implements MetaStore {
         this.run("DELETE FROM oauth_token WHERE expires_at <= ?", now);
         return this.run("DELETE FROM oauth_grant WHERE id NOT IN (SELECT grant_id FROM oauth_token)");
       }),
+  };
+
+  // ---- directory users ----
+
+  private getDirectoryUser(id: string): DirectoryUserRecord | null {
+    const r = this.one("SELECT * FROM directory_user WHERE id = ?", id);
+    return r ? toDirectoryUser(r) : null;
+  }
+
+  readonly directoryUsers: MetaStore["directoryUsers"] = {
+    get: async (id) => this.getDirectoryUser(id),
+    getByMember: async (memberId) => {
+      const r = this.one("SELECT * FROM directory_user WHERE member_id = ?", memberId);
+      return r ? toDirectoryUser(r) : null;
+    },
+    list: async ({ offset, limit, ...match }) => {
+      const where = ["deleted_at IS NULL"];
+      const params: SQLInputValue[] = [];
+      const equals = (column: string, value: string | undefined): void => {
+        if (value === undefined) return;
+        where.push(`${column} = ?`);
+        params.push(value);
+      };
+      equals("id", match.id);
+      equals("user_name", match.userName);
+      equals("external_id", match.externalId);
+      equals("email", match.email === undefined ? undefined : normalizeEmail(match.email));
+      const from = `FROM directory_user WHERE ${where.join(" AND ")}`;
+      return {
+        total: num(this.one(`SELECT COUNT(*) AS n ${from}`, ...params)?.n ?? 0),
+        users: this.all(`SELECT * ${from} ORDER BY created_at, rowid LIMIT ? OFFSET ?`, ...params, limit, offset).map(toDirectoryUser),
+      };
+    },
+    create: async (input) => {
+      const id = ulid();
+      const at = Date.now();
+      try {
+        this.run(
+          `INSERT INTO directory_user
+             (id, user_name, external_id, email, profile, active, member_id, disabled_at, created_at, updated_at, deleted_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+          id,
+          input.userName,
+          input.externalId,
+          normalizeEmail(input.email),
+          JSON.stringify(input.profile),
+          input.active ? 1 : 0,
+          input.memberId,
+          input.disabledAt,
+          at,
+          at,
+        );
+      } catch (err) {
+        mapConflict(err);
+      }
+      return this.getDirectoryUser(id)!;
+    },
+    update: async (id, patch) => {
+      const sets = ["updated_at = ?"];
+      const params: SQLInputValue[] = [Date.now()];
+      const set = (column: string, value: SQLInputValue | undefined): void => {
+        if (value === undefined) return;
+        sets.push(`${column} = ?`);
+        params.push(value);
+      };
+      set("user_name", patch.userName);
+      set("external_id", patch.externalId);
+      set("email", patch.email === undefined ? undefined : normalizeEmail(patch.email));
+      set("profile", patch.profile === undefined ? undefined : JSON.stringify(patch.profile));
+      set("active", patch.active === undefined ? undefined : patch.active ? 1 : 0);
+      set("member_id", patch.memberId);
+      set("disabled_at", patch.disabledAt);
+      set("deleted_at", patch.deletedAt);
+      try {
+        this.run(`UPDATE directory_user SET ${sets.join(", ")} WHERE id = ?`, ...params, id);
+      } catch (err) {
+        mapConflict(err);
+      }
+      return this.getDirectoryUser(id);
+    },
+    remove: async (id) => this.run("DELETE FROM directory_user WHERE id = ?", id) > 0,
   };
 
   // ---- workspaces ----

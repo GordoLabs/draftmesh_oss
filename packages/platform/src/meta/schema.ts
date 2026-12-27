@@ -6,7 +6,7 @@
 // decided, so a declined person's password hash does not linger).
 
 /** The schema version this build creates and opens. */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 /** Pragmas applied to every connection (busy timeout is set via the constructor option). */
 export const CONNECTION_PRAGMAS = ["PRAGMA foreign_keys = ON"] as const;
@@ -63,8 +63,32 @@ CREATE TABLE oauth_token (
 CREATE INDEX oauth_token_grant_id ON oauth_token(grant_id);
 `;
 
+/**
+ * People a company's directory sent over SCIM (apps/daemon/src/oss/scim/). A row is the directory's
+ * view of a person and points at the member it stands for, if there is one yet. `deleted_at` keeps a
+ * row the directory deleted, so the person can get their access back if it adds them again.
+ */
+const DIRECTORY_DDL = `
+CREATE TABLE directory_user (
+  id          TEXT PRIMARY KEY,
+  user_name   TEXT NOT NULL COLLATE NOCASE,
+  external_id TEXT,
+  email       TEXT NOT NULL,
+  profile     TEXT NOT NULL,
+  active      INTEGER NOT NULL CHECK (active IN (0, 1)),
+  member_id   TEXT UNIQUE REFERENCES member(id) ON DELETE CASCADE,
+  disabled_at INTEGER,
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL,
+  deleted_at  INTEGER
+);
+CREATE UNIQUE INDEX directory_user_name ON directory_user(user_name) WHERE deleted_at IS NULL;
+CREATE INDEX directory_user_external_id ON directory_user(external_id);
+CREATE INDEX directory_user_email ON directory_user(email);
+`;
+
 /** MIGRATIONS[v] takes a version v database to v + 1. Each runs inside one transaction. */
-export const MIGRATIONS: Readonly<Record<number, string>> = { 1: REGISTRATION_DDL, 2: OAUTH_DDL };
+export const MIGRATIONS: Readonly<Record<number, string>> = { 1: REGISTRATION_DDL, 2: OAUTH_DDL, 3: DIRECTORY_DDL };
 
 /** Baseline DDL, executed inside one transaction on a fresh database. */
 export const BASELINE_DDL = `
@@ -174,4 +198,4 @@ CREATE TABLE kv (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (namespace, key)
 );
-${REGISTRATION_DDL}${OAUTH_DDL}`;
+${REGISTRATION_DDL}${OAUTH_DDL}${DIRECTORY_DDL}`;

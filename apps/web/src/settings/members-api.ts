@@ -3,7 +3,8 @@ import type { InstanceRole } from "./instance-caller";
 import { instanceCall, type InstanceResult } from "./instance-errors";
 
 /**
- * Typed calls over `/v1/instance/members`, `/v1/instance/invites` and `/v1/instance/registrations`
+ * Typed calls over `/v1/instance/members`, `/v1/instance/invites`, `/v1/instance/registrations`
+ * and `/v1/instance/directory`
  * (`apps/daemon/src/oss/instance-routes.ts`). Rows are parsed defensively: a
  * list skips a malformed row rather than failing, and a role this build does
  * not know is kept as a display string.
@@ -49,6 +50,17 @@ export type Registrations = {
   /** Whether the server takes new requests. */
   enabled: boolean;
   registrations: RegistrationJson[];
+};
+
+/** Directory sync over SCIM. */
+export type DirectoryJson = {
+  enabled: boolean;
+  /** What to paste into the directory, beside the token. */
+  url: string;
+  /** The role of people the directory adds. */
+  joinRole: InviteRole;
+  lastUsedAt: number | null;
+  people: number;
 };
 
 export type InviteRole = "editor" | "commenter";
@@ -245,6 +257,61 @@ export function declineRegistration(request: DaemonRequest, id: string): Promise
     "Decline request",
     parseOk,
   );
+}
+
+const DIRECTORY_PATH = "/v1/instance/directory";
+
+function parseDirectory(raw: unknown): DirectoryJson | null {
+  const r = record(raw);
+  const url = str(r?.["url"]);
+  if (r === null || url === null) return null;
+  return {
+    enabled: r["enabled"] === true,
+    url,
+    joinRole: r["joinRole"] === "editor" ? "editor" : "commenter",
+    lastUsedAt: nullableNum(r["lastUsedAt"]),
+    people: num(r["people"]) ?? 0,
+  };
+}
+
+/** A null value: this server's sign-in has no use for directory sync. */
+export async function loadDirectory(request: DaemonRequest): Promise<InstanceResult<DirectoryJson | null>> {
+  const r = await instanceCall(request, DIRECTORY_PATH, undefined, "Load directory sync", (body) => {
+    const raw = record(record(body)?.["directory"]);
+    if (raw?.["available"] === false) return { directory: null };
+    const directory = parseDirectory(raw);
+    return directory === null ? null : { directory };
+  });
+  return r.ok ? { ok: true, value: r.value.directory } : r;
+}
+
+/** Turns directory sync on, or replaces its token. The token is only ever in this answer. */
+export function startDirectory(request: DaemonRequest): Promise<InstanceResult<{ directory: DirectoryJson; token: string }>> {
+  return instanceCall(
+    request,
+    DIRECTORY_PATH,
+    { method: "POST", body: "{}", headers: JSON_HEADERS },
+    "Turn on directory sync",
+    (body) => {
+      const directory = parseDirectory(record(body)?.["directory"]);
+      const token = nullableStr(record(body)?.["token"]);
+      return directory === null || token === null ? null : { directory, token };
+    },
+  );
+}
+
+export function setDirectoryRole(request: DaemonRequest, role: InviteRole): Promise<InstanceResult<DirectoryJson>> {
+  return instanceCall(
+    request,
+    DIRECTORY_PATH,
+    { method: "PATCH", body: JSON.stringify({ role }), headers: JSON_HEADERS },
+    "Change directory sync",
+    parseOne("directory", parseDirectory),
+  );
+}
+
+export function stopDirectory(request: DaemonRequest): Promise<InstanceResult<DirectoryJson>> {
+  return instanceCall(request, DIRECTORY_PATH, { method: "DELETE" }, "Turn off directory sync", parseOne("directory", parseDirectory));
 }
 
 /** Not accepted, not revoked and not yet expired. */
