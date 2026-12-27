@@ -229,6 +229,10 @@ describe("composeOssHost: workos with an organization", () => {
     expect((await handle.meta.members.getByEmail("ada@example.com"))!.role).toBe("editor");
     const me = async (): Promise<unknown> => (await get(handle, "/v1/auth/me", { headers: { cookie: ada.cookie } })).json();
     expect(await me()).toMatchObject({ signedIn: true });
+    const found = await get(handle, "/__draftmesh/discovery", { headers: { cookie: ada.cookie, "sec-fetch-site": "same-origin" } });
+    const { token } = (await found.json()) as { token: string };
+    const apps = await get(handle, "/v1/instance/connections", { headers: { cookie: ada.cookie, authorization: `Bearer ${token}` } });
+    expect(await apps.json()).toMatchObject({ approvedBy: "provider", connections: [] });
 
     active.delete("ada");
     expect((await signIn(handle, "/auth/login")).body).toContain("Account turned off");

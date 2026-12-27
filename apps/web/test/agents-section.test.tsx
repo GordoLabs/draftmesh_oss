@@ -70,7 +70,7 @@ function json(status: number, body: unknown): Response {
 
 type Call = { path: string; method: string; body: unknown };
 
-function server(opts: { agents?: Agent[]; tokens?: Token[]; allTokens?: Token[]; agentPost?: () => Response; mcpUrl?: string; oauth?: boolean; connections?: Connection[]; allConnections?: Connection[] } = {}) {
+function server(opts: { agents?: Agent[]; tokens?: Token[]; allTokens?: Token[]; agentPost?: () => Response; mcpUrl?: string; oauth?: boolean; approvedBy?: string; connections?: Connection[]; allConnections?: Connection[] } = {}) {
   let agents = [...(opts.agents ?? [agentRow({}), agentRow({ id: "a2", name: "Helper", role: "reader", worksFor: "m2" })])];
   const calls: Call[] = [];
   const request = vi.fn<DaemonRequest>(async (path, init) => {
@@ -106,7 +106,7 @@ function server(opts: { agents?: Agent[]; tokens?: Token[]; allTokens?: Token[];
     }
     if (path.startsWith("/v1/instance/connections") && method === "GET") {
       const connections = path.endsWith("?all=1") ? (opts.allConnections ?? []) : (opts.connections ?? []);
-      return json(200, { mcpUrl: opts.mcpUrl ?? "https://docs.example.com/mcp", oauth: opts.oauth ?? true, connections });
+      return json(200, { mcpUrl: opts.mcpUrl ?? "https://docs.example.com/mcp", oauth: opts.oauth ?? true, approvedBy: opts.approvedBy ?? "draftmesh", connections });
     }
     if (/^\/v1\/instance\/connections\/[^/]+$/.test(path) && method === "DELETE") return json(200, { ok: true });
     if (path === "/v1/instance/tokens" && method === "GET") return json(200, { tokens: opts.tokens ?? [tokenRow({})] });
@@ -353,6 +353,35 @@ describe("Connect an AI tool", () => {
     const { container } = render(<AgentsSection request={request} caller={COMMENTER} />);
     await waitFor(() => expect(container.querySelector("[data-dm-connect-unavailable]")).toBeTruthy());
     expect(screen.queryByLabelText("Your tool")).toBeNull();
+  });
+
+  it("where the sign-in provider approves apps, the steps name its page and the empty list is explained", async () => {
+    const { request } = server({ approvedBy: "provider" });
+    const { container } = render(<AgentsSection request={request} caller={COMMENTER} />);
+    const steps = await screen.findByRole("list", { name: /^Steps for Claude/ });
+    expect(steps.textContent).toContain("opens your sign-in provider's page");
+    expect(steps.textContent).not.toContain("opens DraftMesh");
+    const note = container.querySelector("[data-dm-connections-elsewhere]");
+    expect(note?.textContent).toContain("aren't listed here");
+    expect(note?.textContent).not.toContain("no longer work");
+    expect(screen.queryByText("No connected apps yet.")).toBeNull();
+  });
+
+  it("says apps DraftMesh approved before the provider took over no longer work", async () => {
+    const { request } = server({ approvedBy: "provider", connections: [connectionRow({})] });
+    const { container } = render(<AgentsSection request={request} caller={COMMENTER} />);
+    expect(await screen.findByRole("button", { name: "Disconnect Claude" })).toBeTruthy();
+    expect(container.querySelector("[data-dm-connections-elsewhere]")?.textContent).toContain("no longer work");
+  });
+
+  it("offers no steps for old apps where the provider can't approve apps", async () => {
+    const { request } = server({ approvedBy: "provider", oauth: false, connections: [connectionRow({})] });
+    const { container } = render(<AgentsSection request={request} caller={COMMENTER} />);
+    await screen.findByRole("button", { name: "Disconnect Claude" });
+    const note = container.querySelector("[data-dm-connections-elsewhere]")?.textContent;
+    expect(note).toContain("no longer work");
+    expect(note).not.toContain("steps above");
+    expect(note).not.toContain("approves apps");
   });
 
   it("lists connected apps and disconnects one", async () => {

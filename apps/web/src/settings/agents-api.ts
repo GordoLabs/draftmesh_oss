@@ -51,6 +51,8 @@ export type ConnectionsJson = {
   mcpUrl: string;
   /** Whether an app can connect with the address alone, by asking the person to approve. */
   oauth: boolean;
+  /** Who approves apps: this server, or the sign-in provider, whose apps `connections` does not hold. */
+  approvedBy: "draftmesh" | "provider";
   connections: ConnectionJson[];
 };
 
@@ -195,7 +197,12 @@ export function listConnections(request: DaemonRequest, all: boolean): Promise<I
     const mcpUrl = record(b)?.["mcpUrl"];
     const rows = connections(b);
     if (rows === null || typeof mcpUrl !== "string" || mcpUrl === "") return null;
-    return { mcpUrl, oauth: record(b)?.["oauth"] === true, connections: rows };
+    return {
+      mcpUrl,
+      oauth: record(b)?.["oauth"] === true,
+      approvedBy: record(b)?.["approvedBy"] === "provider" ? "provider" : "draftmesh",
+      connections: rows,
+    };
   });
 }
 

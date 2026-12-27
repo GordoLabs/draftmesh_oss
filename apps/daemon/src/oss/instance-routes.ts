@@ -888,6 +888,8 @@ export function createInstanceRoutes(opts: InstanceRoutesOptions): OssInstanceRo
             mcpUrl: mcp.url(),
             // Whether an app can connect with the address alone, by asking the person to approve.
             oauth: mcp.oauth !== null && (await mcp.oauth.authorizationServer()) !== null,
+            // Who shows the approval page. Apps the identity provider approved are not in `connections`.
+            approvedBy: opts.providerKind === "oidc" || opts.providerKind === "workos" ? "provider" : "draftmesh",
             connections: (await visibleConnections(caller, url.searchParams.get("all") === "1")).map(connectionJson),
           });
           return true;
