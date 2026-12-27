@@ -2,11 +2,11 @@
 // baseline; older → run MIGRATIONS in order; SCHEMA_VERSION → open; newer → refuse.
 //
 // Conventions: snake_case columns, INTEGER epoch-ms times, TEXT ids. Rows are never
-// hard-deleted except sessions (deleteExpired), kv entries and registration requests (deleted once
+// hard-deleted except sessions and connected apps (deleteExpired), kv entries and registration requests (deleted once
 // decided, so a declined person's password hash does not linger).
 
 /** The schema version this build creates and opens. */
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 /** Pragmas applied to every connection (busy timeout is set via the constructor option). */
 export const CONNECTION_PRAGMAS = ["PRAGMA foreign_keys = ON"] as const;
@@ -35,8 +35,36 @@ CREATE TABLE registration (
 CREATE INDEX registration_email ON registration(email);
 `;
 
+/**
+ * Apps connected to /mcp through this server's own OAuth (apps/daemon/src/oss/mcp-authorize.ts). A
+ * grant is one person's approval of one app; its tokens are stored only as sha256 hashes. A refresh
+ * token is single use: `used_at` keeps the spent ones, so a replayed one is recognised.
+ */
+const OAUTH_DDL = `
+CREATE TABLE oauth_grant (
+  id            TEXT PRIMARY KEY,
+  member_id     TEXT NOT NULL REFERENCES member(id) ON DELETE CASCADE,
+  client_id     TEXT NOT NULL,
+  client_name   TEXT NOT NULL,
+  redirect_host TEXT NOT NULL,
+  created_at    INTEGER NOT NULL,
+  last_used_at  INTEGER,
+  revoked_at    INTEGER
+);
+CREATE INDEX oauth_grant_member_id ON oauth_grant(member_id);
+
+CREATE TABLE oauth_token (
+  token_hash TEXT PRIMARY KEY,
+  grant_id   TEXT NOT NULL REFERENCES oauth_grant(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL CHECK (kind IN ('access', 'refresh')),
+  expires_at INTEGER NOT NULL,
+  used_at    INTEGER
+);
+CREATE INDEX oauth_token_grant_id ON oauth_token(grant_id);
+`;
+
 /** MIGRATIONS[v] takes a version v database to v + 1. Each runs inside one transaction. */
-export const MIGRATIONS: Readonly<Record<number, string>> = { 1: REGISTRATION_DDL };
+export const MIGRATIONS: Readonly<Record<number, string>> = { 1: REGISTRATION_DDL, 2: OAUTH_DDL };
 
 /** Baseline DDL, executed inside one transaction on a fresh database. */
 export const BASELINE_DDL = `
@@ -146,4 +174,4 @@ CREATE TABLE kv (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (namespace, key)
 );
-${REGISTRATION_DDL}`;
+${REGISTRATION_DDL}${OAUTH_DDL}`;

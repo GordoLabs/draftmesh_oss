@@ -89,6 +89,28 @@ export interface NewToken {
   memberId: string | null; agentId: string | null; createdBy: string; expiresAt: number | null;
 }
 
+/** One person's approval of one app on /mcp (this server's own OAuth). */
+export interface OAuthGrantRecord {
+  id: string; memberId: string;
+  /** What the app registered as; long (it carries the registration), so show `clientName`. */
+  clientId: string;
+  /** The app's own claim about its name: display only. */
+  clientName: string;
+  /** Where the approval was sent, e.g. "claude.ai" or "localhost". */
+  redirectHost: string;
+  createdAt: number; lastUsedAt: number | null; revokedAt: number | null;
+  /** When its newest refresh token lapses; each refresh moves it. */
+  expiresAt: number;
+}
+/** A fresh access + refresh pair, as sha256 hashes. */
+export interface NewOAuthTokens {
+  accessHash: string; accessExpiresAt: number; refreshHash: string; refreshExpiresAt: number;
+}
+export type RefreshOAuthResult =
+  | { ok: true; grant: OAuthGrantRecord }
+  /** reused: a spent refresh token came back after the grace period, so the grant is now revoked. */
+  | { ok: false; error: "invalid" } | { ok: false; error: "reused"; grant: OAuthGrantRecord };
+
 export interface WorkspaceRecord {
   id: string;                    // ULID (uppercase; passes isValidWorkspaceId)
   name: string;                  // unique, trimmed, 1..120 chars
@@ -194,6 +216,26 @@ export interface MetaStore {
     revoke(id: string, at: number): Promise<boolean>;
     /** Best-effort lastUsedAt bump; callers throttle (at most once per minute per token). */
     touch(id: string, at: number): Promise<void>;
+  };
+  oauthGrants: {
+    /** Creates the grant and its first token pair together. */
+    create(input: Pick<OAuthGrantRecord, "memberId" | "clientId" | "clientName" | "redirectHost"> & { now: number; tokens: NewOAuthTokens }):
+      Promise<OAuthGrantRecord>;
+    /** The unrevoked grant behind an unexpired access token, with that token's expiry. */
+    getByAccessHash(accessHash: string, now: number): Promise<{ grant: OAuthGrantRecord; accessExpiresAt: number } | null>;
+    /**
+     * Spends a refresh token and stores the next pair, in one transaction. The token must be a live
+     * one of `clientId`'s whose member is active. A token already spent is honoured again for `graceMs`
+     * (a client whose answer was lost, or two of its requests at once); after that it revokes the grant.
+     */
+    refresh(input: { refreshHash: string; clientId: string; now: number; graceMs: number; tokens: NewOAuthTokens }): Promise<RefreshOAuthResult>;
+    /** Usable grants (unrevoked, unexpired at `now`), createdAt ascending. */
+    list(filter: { now: number; memberId?: string }): Promise<OAuthGrantRecord[]>;
+    revoke(id: string, at: number): Promise<boolean>;
+    revokeAllForMember(memberId: string, at: number): Promise<number>;
+    touch(id: string, at: number): Promise<void>;
+    /** Deletes expired tokens, then every grant left without one; how many grants. */
+    deleteExpired(now: number): Promise<number>;
   };
   workspaces: {
     get(id: string): Promise<WorkspaceRecord | null>;

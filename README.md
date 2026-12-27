@@ -36,8 +36,14 @@ Needs Node ≥ 24.11.
 
 Configuration: [docs/configuration.md](docs/configuration.md).
 
-## Connect an agent
+## Connect an AI tool
 
+In the web app, open **Settings** → **Agents** → **Connect an AI tool**, pick Claude, ChatGPT, Cursor, VS
+Code or another tool, and follow its steps. You give the tool this server's address and approve it in
+your browser, with no token to copy. Claude and ChatGPT connect from the internet, so they need a server
+with a public `https` address.
+
+To give a tool its own name and role instead of yours, add an agent.
 `draftmesh agent add <name>` creates a Collaborator agent and prints the line to paste into your
 agent's MCP setup. Run it in the folder the server runs in. For the default install it looks like
 this:
@@ -50,7 +56,7 @@ The token is shown once. `--role reader` or `--role reviewer` gives the agent a 
 Collaborator; [docs/agents.md](docs/agents.md) describes each.
 
 `/mcp` always needs a token, even on loopback: a server with no sign-in still refuses an MCP client
-that does not present one.
+that does not present one. Approving a tool in the browser gives it one.
 
 More in [docs/agents.md](docs/agents.md), and a runnable client in
 [examples/mcp-agent/](examples/mcp-agent/).

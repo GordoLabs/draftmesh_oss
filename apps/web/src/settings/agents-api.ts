@@ -35,6 +35,25 @@ export type TokenJson = {
   revokedAt: number | null;
 };
 
+export type ConnectionJson = {
+  id: string;
+  /** The app's own claim about its name. */
+  name: string;
+  /** Where the approval was sent. */
+  redirectHost: string;
+  memberId: string;
+  createdAt: number;
+  lastUsedAt: number | null;
+  expiresAt: number;
+};
+
+export type ConnectionsJson = {
+  mcpUrl: string;
+  /** Whether an app can connect with the address alone, by asking the person to approve. */
+  oauth: boolean;
+  connections: ConnectionJson[];
+};
+
 const str = (v: unknown, fallback = ""): string => (typeof v === "string" ? v : fallback);
 const strOrNull = (v: unknown): string | null => (typeof v === "string" ? v : null);
 const num = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -78,6 +97,20 @@ export function parseToken(v: unknown): TokenJson | null {
   };
 }
 
+function parseConnection(v: unknown): ConnectionJson | null {
+  const r = record(v);
+  if (r === null || typeof r["id"] !== "string" || r["id"] === "") return null;
+  return {
+    id: r["id"],
+    name: str(r["name"]),
+    redirectHost: str(r["redirectHost"]),
+    memberId: str(r["memberId"]),
+    createdAt: num(r["createdAt"]),
+    lastUsedAt: numOrNull(r["lastUsedAt"]),
+    expiresAt: num(r["expiresAt"]),
+  };
+}
+
 function list<T>(key: string, item: (v: unknown) => T | null) {
   return (body: unknown): T[] | null => {
     const raw = record(body)?.[key];
@@ -97,6 +130,7 @@ function jsonInit(method: string, body: unknown): RequestInitOf {
 
 const AGENTS = "/v1/instance/agents";
 const TOKENS = "/v1/instance/tokens";
+const CONNECTIONS = "/v1/instance/connections";
 
 export function listAgents(request: DaemonRequest): Promise<InstanceResult<AgentJson[]>> {
   return instanceCall(request, AGENTS, undefined, "Loading agents", list("agents", parseAgent));
@@ -153,4 +187,18 @@ export function createToken(
 
 export function revokeToken(request: DaemonRequest, id: string): Promise<InstanceResult<true>> {
   return instanceCall(request, `${TOKENS}/${encodeURIComponent(id)}`, { method: "DELETE" }, "Revoking the token", () => true);
+}
+
+export function listConnections(request: DaemonRequest, all: boolean): Promise<InstanceResult<ConnectionsJson>> {
+  const connections = list("connections", parseConnection);
+  return instanceCall(request, all ? `${CONNECTIONS}?all=1` : CONNECTIONS, undefined, "Loading connected apps", (b) => {
+    const mcpUrl = record(b)?.["mcpUrl"];
+    const rows = connections(b);
+    if (rows === null || typeof mcpUrl !== "string" || mcpUrl === "") return null;
+    return { mcpUrl, oauth: record(b)?.["oauth"] === true, connections: rows };
+  });
+}
+
+export function disconnectApp(request: DaemonRequest, id: string): Promise<InstanceResult<true>> {
+  return instanceCall(request, `${CONNECTIONS}/${encodeURIComponent(id)}`, { method: "DELETE" }, "Disconnecting the app", () => true);
 }

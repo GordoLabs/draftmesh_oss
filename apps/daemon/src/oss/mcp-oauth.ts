@@ -3,6 +3,7 @@
 //
 // Enabled only when the upstream describes an authorization server (WorkOS AuthKit, or an OIDC IdP
 // with dynamic client registration). Otherwise /mcp advertises nothing and stays bearer-only.
+// Under providers builtin and none, mcp-authorize.ts takes this module's place.
 // No auto-provisioning ever: a valid token for a non-member is 403, never a new row.
 import type * as http from "node:http";
 

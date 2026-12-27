@@ -25,7 +25,9 @@ There are two doors to the same server. Use whichever your harness offers.
   `https://docs.example.com/mcp`), as a remote MCP server, with an agent
   credential (`dm_agt_…`) as its bearer token. A person creates that
   credential on the server with `draftmesh agent add <name>`, which prints the
-  `claude mcp add …` line that connects a client. The tools are the ones named
+  `claude mcp add …` line that connects a client. A client that supports OAuth
+  can use the address alone: a person approves it in the browser, and it then
+  works for them with their role. The tools are the ones named
   in this skill (`read_doc`, `suggest_edit`, `approve_doc`, …).
 - **CLI.** With a shell and the `draftmesh` command installed, set
   `DRAFTMESH_API_ORIGIN` to the server (for example `https://docs.example.com`)

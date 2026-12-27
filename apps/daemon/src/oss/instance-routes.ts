@@ -1,5 +1,5 @@
 // Phase 2 (instance-admin unit): the owner-gated `/v1/instance/*` JSON routes (p2-interfaces §10):
-// members, invites, registration requests, agents and personal API tokens. The Settings UI over them is Phase 5.
+// members, invites, registration requests, agents, personal API tokens and connected apps. The Settings UI over them is Phase 5.
 // Named datastores (Settings → Storage): GET for any member; POST/DELETE owner-only
 // (manage_storage) and behind the operator switch server.manageDatastores.
 //
@@ -34,6 +34,7 @@ import {
   type MemberRecord,
   type MetaAgentRole,
   type MetaStore,
+  type OAuthGrantRecord,
   type RegistrationRecord,
   type TokenRecord,
 } from "@draftmesh/platform/meta/meta-store";
@@ -53,7 +54,7 @@ import {
 } from "./datastores.js";
 import { isAgentRole, isInstanceAdminError, isInviteRole, normalizeAgentName } from "./instance-admin.js";
 import { parseStoreUrl } from "./store-url.js";
-import type { InstanceAdmin, OssInstanceRoutes, StoreRegistry, WorkspaceStorageFact } from "./types.js";
+import type { InstanceAdmin, OssInstanceRoutes, OssMcpOAuth, StoreRegistry, WorkspaceStorageFact } from "./types.js";
 
 export const MAX_INSTANCE_BODY_BYTES = 16 * 1024;
 
@@ -86,6 +87,8 @@ export interface InstanceRoutesOptions {
   allowRegistration?: boolean;
   /** Absent: /v1/instance/datastores is not served (404). */
   datastores?: InstanceDatastoreOptions;
+  /** Where apps connect, and the OAuth they can use there. Absent: /v1/instance/connections is not served (404). */
+  mcp?: { url(): string; oauth: Pick<OssMcpOAuth, "authorizationServer"> | null };
   now?: () => number;
 }
 
@@ -162,6 +165,19 @@ function tokenJson(t: TokenRecord): JsonObject {
     expiresAt: t.expiresAt,
     lastUsedAt: t.lastUsedAt,
     revokedAt: t.revokedAt,
+  };
+}
+
+/** clientId stays out: it is long, opaque and says nothing clientName and redirectHost do not. */
+function connectionJson(g: OAuthGrantRecord): JsonObject {
+  return {
+    id: g.id,
+    name: g.clientName,
+    redirectHost: g.redirectHost,
+    memberId: g.memberId,
+    createdAt: g.createdAt,
+    lastUsedAt: g.lastUsedAt,
+    expiresAt: g.expiresAt,
   };
 }
 
@@ -310,9 +326,9 @@ function badRequest(res: http.ServerResponse, detail: string): void {
 // Routing
 // ---------------------------------------------------------------------------
 
-const ROUTE_RE = /^\/v1\/instance\/(members|invites|registrations|agents|tokens|datastores)(?:\/([^/]+))?$/;
+const ROUTE_RE = /^\/v1\/instance\/(members|invites|registrations|agents|tokens|connections|datastores)(?:\/([^/]+))?$/;
 
-type Resource = "members" | "invites" | "registrations" | "agents" | "tokens" | "datastores";
+type Resource = "members" | "invites" | "registrations" | "agents" | "tokens" | "connections" | "datastores";
 
 export function createInstanceRoutes(opts: InstanceRoutesOptions): OssInstanceRoutes {
   const { admin, meta } = opts;
@@ -396,6 +412,7 @@ export function createInstanceRoutes(opts: InstanceRoutesOptions): OssInstanceRo
             revokedTokens: cut.revokedTokens,
             disabledAgents: cut.disabledAgentIds,
             revokedAgentTokens: cut.revokedAgentTokens,
+            revokedApps: cut.revokedApps,
           }
         : {}),
     });
@@ -622,6 +639,28 @@ export function createInstanceRoutes(opts: InstanceRoutesOptions): OssInstanceRo
     send(res, 200, { ok: true });
   }
 
+  // ---- connections (apps connected to /mcp with this server's own OAuth) ----
+
+  /** The connections this caller may see: everyone's with manage_credentials, else its own. */
+  function visibleConnections(caller: MemberCaller, all: boolean): Promise<OAuthGrantRecord[]> {
+    const everyone = all && may(caller, "manage_credentials");
+    return meta.oauthGrants.list({ now: now(), ...(everyone ? {} : { memberId: caller.member.id }) });
+  }
+
+  async function revokeConnection(req: http.IncomingMessage, res: http.ServerResponse, caller: MemberCaller, id: string): Promise<void> {
+    req.resume();
+    // Someone else's connection is indistinguishable from an unknown one: 404 either way.
+    const grant = (await visibleConnections(caller, true)).find((g) => g.id === id);
+    if (grant === undefined) {
+      sendError(res, "not_found");
+      return;
+    }
+    if (await meta.oauthGrants.revoke(grant.id, now())) {
+      await audit(caller, "app.disconnected", { grantId: grant.id, name: grant.clientName, memberId: grant.memberId });
+    }
+    send(res, 200, { ok: true });
+  }
+
   // ---- datastores ----
 
   async function listDatastores(ds: InstanceDatastoreOptions): Promise<JsonObject> {
@@ -840,6 +879,25 @@ export function createInstanceRoutes(opts: InstanceRoutesOptions): OssInstanceRo
           return true;
         }
         return false;
+      case "connections": {
+        const mcp = opts.mcp;
+        if (mcp === undefined) return false;
+        if (id === null && method === "GET") {
+          req.resume();
+          send(res, 200, {
+            mcpUrl: mcp.url(),
+            // Whether an app can connect with the address alone, by asking the person to approve.
+            oauth: mcp.oauth !== null && (await mcp.oauth.authorizationServer()) !== null,
+            connections: (await visibleConnections(caller, url.searchParams.get("all") === "1")).map(connectionJson),
+          });
+          return true;
+        }
+        if (id !== null && method === "DELETE") {
+          await revokeConnection(req, res, caller, id);
+          return true;
+        }
+        return false;
+      }
       case "datastores": {
         const ds = opts.datastores;
         if (ds === undefined) return false;
