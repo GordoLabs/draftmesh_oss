@@ -30,9 +30,10 @@ import { InvalidSource } from "../engine/source";
 import {
   DeployError, NothingFoundError,
   type DeploymentRecord, type DeploymentSecrets, type DeploymentStore, type DnsProvider, type Finisher, type ManagedDns, type PlannedChange, type ServerOnboarding, type Site,
-  type Release, type Source, type SshTarget, type StoredCredentials, type TargetAdapter, type Terraform, type TerraformRun,
+  type Release, type Source, type SshTarget, type StoredCredentials, type TargetAdapter, type Terraform, type TerraformRun, type WorkosSetup,
 } from "../shared/internal";
 import { wordingFor } from "../shared/wording";
+import { workosAddresses } from "../signin/workos";
 import type { Calls } from "./ipc";
 import { LINKS } from "./links";
 import type { Picker } from "./picker";
@@ -49,6 +50,7 @@ export interface ManagerDeps {
   terraform: Terraform;
   targets: Record<TargetId, TargetAdapter>;
   dns: Record<DnsProviderId, DnsProvider>;
+  workos: WorkosSetup;
   detectDns(domain: string): Promise<DnsProviderId | "other" | null>;
   onboarding: ServerOnboarding;
   finisher: Finisher;
@@ -951,6 +953,19 @@ export function createManager(deps: ManagerDeps): Manager {
     }
   }
 
+  /** The addresses WorkOS still needs. A deployment that finished with these settings had them. */
+  async function planWorkos(rt: Entry, settings: DeploymentSettings): Promise<PlanReview["workos"]> {
+    const wanted = workosAddresses(settings);
+    if (wanted.length === 0) return null;
+    const { record, pending } = rt;
+    const before = JSON.stringify(workosAddresses(record.settings));
+    const sameAccount = pending?.clientSecret === undefined && record.settings.signIn.kind === "workos" && settings.signIn.kind === "workos"
+      && record.settings.signIn.clientId === settings.signIn.clientId;
+    if (record.applied && sameAccount && before === JSON.stringify(wanted)) return null;
+    const found = await deps.workos.check(pending?.clientSecret ?? (await clientSecretOf(rt)) ?? "", wanted);
+    return found.add.length + found.byHand.length > 0 ? found : null;
+  }
+
   async function planJob(rt: Entry, signal: AbortSignal): Promise<void> {
     await stopFollow(rt);
     const steps: [string, string][] = [
@@ -982,14 +997,15 @@ export function createManager(deps: ManagerDeps): Manager {
     const secrets = { oidcClientSecret: rt.pending?.clientSecret ?? (await clientSecretOf(rt)), gitToken: release.token };
     const tfRun = await buildRun(rt, { ...rt.record, ...candidate }, secrets, true, signal);
     const dns = await planDns(rt, settings, signal);
+    const workos = await planWorkos(rt, settings);
 
     setSteps(rt, steps, "plan");
     const changes = await terraform.plan(tfRun, () => undefined);
-    if (changes.length === 0 && dns === null && rt.record.hasResources) return adopt(rt, tfRun, release, candidate);
+    if (changes.length === 0 && dns === null && workos === null && rt.record.hasResources) return adopt(rt, tfRun, release, candidate);
 
     const monthlyUsd = await monthlyPrice(rt, settings);
-    rt.planned = { run: tfRun, changes, dns, settings, release, sshCidr, webLimit, webSelf };
-    rt.review = toReview(changes, labeller(rt.record, adapterOf(rt)), monthlyUsd, adapterOf(rt).pricingUrl, dns);
+    rt.planned = { run: tfRun, changes, dns, workos, settings, release, sshCidr, webLimit, webSelf };
+    rt.review = toReview(changes, labeller(rt.record, adapterOf(rt)), monthlyUsd, adapterOf(rt).pricingUrl, dns, workos);
     rt.progress = [];
     rt.stage = "review";
   }
@@ -1029,7 +1045,7 @@ export function createManager(deps: ManagerDeps): Manager {
   }
 
   async function applyJob(rt: Entry, signal: AbortSignal): Promise<void> {
-    const { run: planRun, changes, settings, release, sshCidr, webLimit, webSelf, dns } = rt.planned!;
+    const { run: planRun, changes, settings, release, sshCidr, webLimit, webSelf, dns, workos } = rt.planned!;
     const newMachine = changes.some((c) => isMachine(c) && (c.action === "create" || c.action === "replace"));
     rt.planned = null;
     rt.review = null;
@@ -1037,6 +1053,8 @@ export function createManager(deps: ManagerDeps): Manager {
     rt.setupUrl = null;
     rt.givenUp = false;
     emit(rt);
+    // First, and before anything is recorded: a server that starts without them lets nobody sign in.
+    if (workos && workos.add.length > 0) await deps.workos.add(rt.pending?.clientSecret ?? (await clientSecretOf(rt)) ?? "", workos.add);
     await commitPending(rt, release, {
       settings, ...pinned(release), sshCidr, webLimit, webSelf, webCheck: webLimit.length > 0, hasResources: true, applied: false, ready: false, ...attempting(rt.record, settings),
       dnsReplaces: dns?.replaces ?? null,

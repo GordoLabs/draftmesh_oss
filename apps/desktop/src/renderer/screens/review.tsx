@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { DNS_NAMES, type DeployerApi, type DeploymentView, type PlanReview, type TargetOptions } from "../../shared/contract";
 import { isClosed, liveDomain, sizeText, TARGETS, usd, type ConfigStep, whatOf } from "../steps";
-import { Button, LinkButton, Page, Panel, Progress, useSay, type PageAction, type Runner } from "../ui";
+import { Button, CopyRow, LinkButton, Page, Panel, Progress, useSay, type PageAction, type Runner } from "../ui";
 
 export function Review({ api, runner, view, options, back, onEdit, onPlan, onDeploy }: {
   api: DeployerApi; runner: Runner; view: DeploymentView; options: TargetOptions | null; back?: PageAction;
@@ -38,6 +38,32 @@ export function Review({ api, runner, view, options, back, onEdit, onPlan, onDep
     >
       <Summary view={view} options={options} onEdit={onEdit} disabled={busy} />
     </Page>
+  );
+}
+
+const WORKOS_LABELS = { redirect: "Redirect address", signOut: "Sign-out redirect", ai: "Resource indicator" };
+
+function WorkosAddresses({ api, runner, workos }: { api: DeployerApi; runner: Runner; workos: NonNullable<PlanReview["workos"]> }) {
+  const rows = (addresses: typeof workos.add, copy: boolean) => (
+    <dl className="copy-list">
+      {addresses.map(({ kind, uri }) => <CopyRow key={kind} api={api} runner={runner} label={WORKOS_LABELS[kind]} value={uri} copy={copy} />)}
+    </dl>
+  );
+  return (
+    <>
+      {workos.add.length > 0 && (
+        <Panel tone="note" title="WorkOS">
+          <p>The app adds {workos.add.length === 1 ? "this address" : "these addresses"} to your WorkOS environment. What is there already stays as it is.</p>
+          {rows(workos.add, false)}
+        </Panel>
+      )}
+      {workos.byHand.length > 0 && (
+        <Panel tone="warn" title="Check WorkOS before you deploy">
+          <p>Your API key does not let the app see or add {workos.byHand.length === 1 ? "this address" : "these addresses"}. Make sure the WorkOS dashboard has {workos.byHand.length === 1 ? "it" : "them"}, or sign-in there won't work.</p>
+          {rows(workos.byHand, true)}
+        </Panel>
+      )}
+    </>
   );
 }
 
@@ -86,6 +112,7 @@ function Plan({ api, runner, view, review }: { api: DeployerApi; runner: Runner;
           </p>
         </Panel>
       ))}
+      {review.workos && <WorkosAddresses api={api} runner={runner} workos={review.workos} />}
       {limits && (!closed || moves) && (
         <Panel tone="note" title="Only Cloudflare can connect">
           <p>{moves && "The app first opens the firewall to everyone, so that the new address can start working. "}About five minutes after the site first opens through Cloudflare, the app closes the server's firewall to everyone else.{say(" Keep the app open until then.")}</p>

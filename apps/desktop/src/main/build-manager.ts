@@ -10,6 +10,7 @@ import { createStore } from "../engine/store";
 import { createTerraform } from "../engine/terraform";
 import type { SecretBox } from "../shared/internal";
 import { RELEASE_BRANCH, RELEASE_COMMIT, RELEASE_REPOSITORY } from "../shared/release";
+import { createWorkosSetup } from "../signin/workos";
 import { createSsh } from "../ssh/client";
 import { createFinisher } from "../ssh/finisher";
 import { createOnboarding } from "../ssh/onboarding";
@@ -49,6 +50,7 @@ export function buildManager(host: Host): Manager {
     terraform: createTerraform({ toolsDir: join(data, "tools"), fetchFn }),
     targets: createTargets(),
     dns: createDnsProviders(),
+    workos: createWorkosSetup(),
     detectDns: (domain) => detectDns(resolveNs, domain),
     onboarding: createOnboarding(),
     finisher: createFinisher({ ssh: createSsh() }),

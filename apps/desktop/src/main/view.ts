@@ -31,6 +31,7 @@ export interface Planned {
   webLimit: string[];
   webSelf: string;
   dns: PlanReview["dns"];
+  workos: PlanReview["workos"];
 }
 
 /** One deployment while the app runs. Holds secrets (setupUrl, pending, planned.run): only toView leaves main. */
@@ -152,7 +153,7 @@ export const labeller = (record: DeploymentRecord, adapter: TargetAdapter) => (t
     ? `Install ${record.product === "deployer" ? "the Deployer" : "DraftMesh"} on ${record.server?.host ?? "your server"}`
     : adapter.resourceLabels[type] ?? OTHER_LABEL;
 
-export function toReview(changes: PlannedChange[], labelOf: (type: string) => string, monthlyUsd: number | null, pricingUrl: string | null, dns: PlanReview["dns"]): PlanReview {
+export function toReview(changes: PlannedChange[], labelOf: (type: string) => string, monthlyUsd: number | null, pricingUrl: string | null, dns: PlanReview["dns"], workos: PlanReview["workos"]): PlanReview {
   const count = (...actions: PlannedChange["action"][]) => {
     const totals = new Map<string, number>();
     for (const c of changes) if (actions.includes(c.action)) totals.set(labelOf(c.type), (totals.get(labelOf(c.type)) ?? 0) + 1);
@@ -166,5 +167,6 @@ export function toReview(changes: PlannedChange[], labelOf: (type: string) => st
     monthlyUsd,
     pricingUrl: monthlyUsd === null ? pricingUrl : null,
     dns,
+    workos,
   };
 }

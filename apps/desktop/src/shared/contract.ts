@@ -197,6 +197,14 @@ export interface PlanReview {
    * that is somewhere else. `proxyOnly`: the address is right, and only the proxy is turned on or off.
    */
   dns: { provider: DnsProviderId; domain: string; replaces: string | null; proxied: boolean; proxyOnly: boolean } | null;
+  /** Addresses of the server that WorkOS does not have yet, or that the API key may not look up. Null when there is nothing to say. */
+  workos: { add: WorkosAddress[]; byHand: WorkosAddress[] } | null;
+}
+
+/** `ai`: where AI tools connect, which WorkOS calls a resource indicator. */
+export interface WorkosAddress {
+  kind: "redirect" | "signOut" | "ai";
+  uri: string;
 }
 
 export interface Finishing {

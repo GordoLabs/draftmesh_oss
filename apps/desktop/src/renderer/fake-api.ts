@@ -233,6 +233,17 @@ export const PREVIEWS: Record<string, () => DeploymentView[]> = {
     ...settled, ...withDns, stage: "review", canDiscard: true,
     review: { ...reviewFor("digitalocean", false)!, dns: { provider: "cloudflare", domain: "docs.example.com", replaces: "198.51.100.4", proxied: true, proxyOnly: false } },
   })],
+  "review-workos": () => [fakeView({
+    ...settled, stage: "review", canDiscard: true, hasClientSecret: true,
+    settings: { ...fakeView().settings, domain: "docs.example.com", signIn: { kind: "workos", clientId: "client_example", organizationId: "org_example", joinRole: "editor", authkitDomain: "example.authkit.app", name: "WorkOS" } },
+    review: { ...reviewFor("digitalocean", false)!, workos: {
+      add: [
+        { kind: "redirect", uri: "https://docs.example.com/auth/callback" },
+        { kind: "signOut", uri: "https://docs.example.com/auth/login?signed_out=1" },
+      ],
+      byHand: [{ kind: "ai", uri: "https://docs.example.com/mcp" }],
+    } },
+  })],
   "dns-problem": () => [fakeView({
     ...created("session"), ...withDns, stage: "finishing", diskFixed: true,
     finishing: finishing({ dns: { automatic: true, host: CLOUDFLARE, problem: DNS_FAILURE, state: "waiting", found: [] } }),
@@ -282,6 +293,7 @@ function reviewFor(target: TargetId, replaces: boolean): DeploymentView["review"
     monthlyUsd: target === "digitalocean" ? 24 : null,
     pricingUrl: target === "aws" || target === "gcp" ? "https://example.com/pricing" : null,
     dns: null,
+    workos: null,
   };
 }
 

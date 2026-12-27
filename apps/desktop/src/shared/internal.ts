@@ -1,6 +1,6 @@
 // The seams between the main-process modules, so each can be built and tested against fakes.
 import type {
-  Choice, ConnectOutcome, Credentials, DeploymentSettings, DnsCredentials, DnsProviderId, DnsZone, FieldErrors, ProductId, SettingsInput, SourceInput, SourceView, TargetId, TargetOptions, UserError,
+  Choice, ConnectOutcome, Credentials, DeploymentSettings, DnsCredentials, DnsProviderId, DnsZone, FieldErrors, ProductId, SettingsInput, SourceInput, SourceView, TargetId, TargetOptions, UserError, WorkosAddress,
 } from "./contract";
 
 /** Thrown by any module for a failure the user can act on; the manager turns it into a UserError. */
@@ -63,6 +63,16 @@ export interface ManagedDns {
   proxied: boolean;
   /** The provider confirmed it. Without that, a record at the address may also be one the user added. */
   written: boolean;
+}
+
+// --- WorkOS ----------------------------------------------------------------
+
+/** Adds to the user's WorkOS environment what a server needs there. Every method throws DeployError. */
+export interface WorkosSetup {
+  /** Changes nothing. `add`: not there yet. `byHand`: the key may not look, so the user has to. */
+  check(apiKey: string, addresses: WorkosAddress[]): Promise<{ add: WorkosAddress[]; byHand: WorkosAddress[] }>;
+  /** Safe to repeat. */
+  add(apiKey: string, addresses: WorkosAddress[]): Promise<void>;
 }
 
 // --- What is on disk -------------------------------------------------------
@@ -394,4 +404,4 @@ export interface Finisher {
   settledBehindProxy(domain: string, signal: AbortSignal): Promise<void>;
 }
 
-export type { Choice };
+export type { Choice, WorkosAddress };
