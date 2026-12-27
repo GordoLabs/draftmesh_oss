@@ -159,6 +159,34 @@ describe("restampIntroducedMarkers", () => {
     expect(only(run(incoming, [stored]).files["doc.md"]!).payload).toEqual({ ...payload, seat: "reviewer" });
   });
 
+  it("restores a stored approval's timestamp and status", () => {
+    const payload = { decision: "approved" as const, contentHash: "sha256:0" };
+    const stored = marker({ id: "a1", type: "approval", ...ALICE, payload });
+    const before = only(stored);
+    const incoming = marker({ id: "a1", type: "approval", ...ALICE, payload, timestamp: "2020-01-01T00:00:00Z", status: "resolved" });
+    const out = only(run(incoming, [stored]).files["doc.md"]!);
+    expect(out.timestamp).toBe(before.timestamp);
+    expect(out.status).toBe(before.status);
+  });
+
+  it("a comment wearing an approval's id does not free the approval for the writer", () => {
+    const payload = { decision: "changes_requested" as const, contentHash: "sha256:0" };
+    const stored = marker({ id: "a1", type: "approval", ...ALICE, payload });
+    const decoy = marker({ id: "a1", ...ALICE });
+    const forged = marker({ id: "a1", type: "approval", ...ALICE, payload: { decision: "approved", contentHash: "sha256:1" } });
+    const out = parseMarkers(run(`${decoy}\n${forged}`, [stored]).files["doc.md"]!).annotations;
+    expect(out.find((a) => a.type === "approval")).toMatchObject({ principalId: ALICE.principalId, payload });
+  });
+
+  it("restores a stored approval's decision, note and content pin a writer rewrote", () => {
+    const payload = { decision: "changes_requested" as const, contentHash: "sha256:0", note: "fix the fee" };
+    const stored = marker({ id: "a1", type: "approval", ...ALICE, payload });
+    const incoming = marker({ id: "a1", type: "approval", ...ALICE, payload: { decision: "approved", contentHash: "sha256:1" } });
+    const out = only(run(incoming, [stored]).files["doc.md"]!);
+    expect(out).toMatchObject({ author: ALICE.author, principalId: ALICE.principalId });
+    expect(out.payload).toEqual(payload);
+  });
+
   it("stamps a legacy-form marker by its bytes, and keeps an unchanged one", () => {
     const legacy = '<!-- @comment{"author":"Dana CFO","text":"Approved"} -->';
     const out = run(`x ${legacy}`).files["doc.md"]!;

@@ -91,11 +91,12 @@ describe("oauth caller posture", () => {
     const m = member("commenter");
     const caller: OssCaller = { kind: "member", via: "oauth", member: m, grant };
     expect(callerId(caller)).toBe(m.id);
-    expect(policyPrincipalFor(caller)).toEqual({ kind: "member", id: m.id, role: "commenter" });
+    // The member's role, but not the member in person.
+    expect(policyPrincipalFor(caller)).toEqual({ kind: "member", id: m.id, role: "commenter", viaToken: true });
   });
 });
 
-describe("local / session / pat outputs are unchanged", () => {
+describe("local / session / pat outputs", () => {
   const owner = member("owner", { externalSubject: null, passwordHash: "h" });
   const pat: TokenRecord = {
     id: "01JTOKEN000000000000000PAT", kind: "pat", tokenHash: "f".repeat(64), prefix: "dm_pat_abcde",

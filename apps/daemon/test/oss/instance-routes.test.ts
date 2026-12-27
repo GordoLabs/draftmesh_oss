@@ -16,17 +16,17 @@ import { hashSessionToken, mintSessionToken } from "@draftmesh/server/auth/sessi
 import type { AuthProviderKind } from "@draftmesh/server/auth/provider";
 
 import { createInstanceAdmin } from "../../src/oss/instance-admin.js";
-import { createInstanceRoutes, MAX_INSTANCE_BODY_BYTES } from "../../src/oss/instance-routes.js";
+import { createInstanceRoutes, MAX_INSTANCE_BODY_BYTES, SIGN_IN_TO_CHANGE_PEOPLE } from "../../src/oss/instance-routes.js";
 
 const ORIGIN = "http://127.0.0.1:4400";
 
-type CallerKey = "owner" | "owner2" | "editor" | "commenter" | "agent";
+type CallerKey = "owner" | "owner-pat" | "owner2" | "editor" | "commenter" | "agent";
 
 interface Harness {
   meta: MetaStore;
   base: string;
   server: http.Server;
-  members: Record<Exclude<CallerKey, "agent">, MemberRecord>;
+  members: Record<Exclude<CallerKey, "agent" | "owner-pat">, MemberRecord>;
   agent: AgentRecord;
   agentToken: TokenRecord;
   agentRaw: string;
@@ -50,6 +50,10 @@ async function boot(providerKind: AuthProviderKind = "builtin", withSecondOwner 
     if (key === "agent") {
       const agent = await meta.agents.get(seeded.agent.id);
       return { kind: "agent", agent: agent!, token: seeded.token };
+    }
+    if (key === "owner-pat") {
+      const { token } = await admin.mintPat({ member: owner, name: "laptop", ttlDays: null });
+      return { kind: "member", via: "pat", member: (await meta.members.get(owner.id))!, token };
     }
     const ids: Record<string, string> = { owner: owner.id, owner2: owner2.id, editor: editor.id, commenter: commenter.id };
     const member = await meta.members.get(ids[key ?? "owner"] ?? owner.id);
@@ -153,6 +157,36 @@ describe("instance routes", () => {
       await call("agent", "POST", "/v1/instance/tokens", { name: "evil" });
       expect((await h.meta.agents.list()).map((a) => a.name)).toEqual(["seed-bot"]);
       expect((await h.meta.tokens.list()).filter((t) => t.kind === "pat")).toEqual([]);
+    });
+  });
+
+  describe("an owner's personal token cannot change who the people are", () => {
+    it("refuses every member, invite and request-to-join change, and changes nothing", async () => {
+      const editorId = h.members.editor.id;
+      const invite = await call("owner", "POST", "/v1/instance/invites", { role: "editor" });
+      const inviteId = (invite.body["invite"] as { id: string }).id;
+      const people = async () => [await h.meta.members.list(), await h.meta.invites.list()];
+      const before = await people();
+      for (const [method, path, body] of [
+        ["POST", "/v1/instance/invites", { role: "editor" }],
+        ["DELETE", `/v1/instance/invites/${inviteId}`],
+        ["PATCH", `/v1/instance/members/${editorId}`, { role: "owner" }],
+        ["PATCH", `/v1/instance/members/${editorId}`, { disabled: true }],
+        ["POST", "/v1/instance/registrations/01XXXXXXXXXXXXXXXXXXXXXXXX", { role: "editor" }],
+        ["DELETE", "/v1/instance/registrations/01XXXXXXXXXXXXXXXXXXXXXXXX"],
+      ] as const) {
+        const r = await call("owner-pat", method, path, body);
+        expect(r.status, `${method} ${path}`).toBe(403);
+        expect(r.body).toMatchObject({ code: "forbidden", reason: "api_token_not_permitted", detail: SIGN_IN_TO_CHANGE_PEOPLE });
+      }
+      expect(await people()).toEqual(before);
+    });
+
+    it("still reads them, and still manages agents and its own tokens", async () => {
+      for (const path of ["members", "invites", "registrations", "agents", "tokens"]) {
+        expect((await call("owner-pat", "GET", `/v1/instance/${path}`)).status, path).toBe(200);
+      }
+      expect((await call("owner-pat", "POST", "/v1/instance/agents", { name: "helper" })).status).toBe(201);
     });
   });
 

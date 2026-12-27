@@ -165,7 +165,7 @@ export function writeIdentityFor(caller: OssCaller): AgentIdentity {
 
 function roleNote(principal: PolicyPrincipal, caller: OssCaller): string {
   if (caller.kind === "member" && caller.via === "oauth") {
-    return `OAuth client acting for ${caller.member.displayName}, role ${principal.role} on this DraftMesh server. Writes are stamped with the client; a refused call means the role or this server's policy does not allow it.`;
+    return `OAuth client acting for ${caller.member.displayName}, role ${principal.role} on this DraftMesh server. Writes are stamped with the client; a refused call means the role or this server's policy does not allow it, and human_required means the person must do it themselves, signed in to DraftMesh.`;
   }
   return `Role ${principal.role} on this DraftMesh server. You may act when your role allows; a refusal with human_required means a person must make that decision.`;
 }

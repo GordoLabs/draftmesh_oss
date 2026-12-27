@@ -99,7 +99,7 @@ import {
 import { isWorkspaceExportPath } from "@draftmesh/engine/export/workspace-archive";
 import { importTooLargeDetail, isImportablePath, judgeImportContent } from "@draftmesh/engine/export/import-content";
 import type { ApprovalPayload, DocListItem, DocListPage, StaleReason } from "@draftmesh/contracts";
-import { parseMarkers } from "@draftmesh/contracts";
+import { parseMarkers, type Annotation } from "@draftmesh/contracts";
 import {
   isBlobLockBusy,
   isWorkspaceLockBusy,
@@ -144,7 +144,7 @@ import { warmPlacementOutline } from "@draftmesh/engine/docs/placement-outline";
 import { blockTableWorkerEnabled } from "@draftmesh/engine/docs/block-table-pool";
 import { resolveSaveContent, unsavableDocPathDetail } from "@draftmesh/engine/docs/save-content";
 import { resolveAuthorStamp, markerAuthorInput } from "@draftmesh/engine/docs/author-stamp";
-import { restampIntroducedMarkers } from "@draftmesh/engine/docs/restamp-markers";
+import { introducedApprovals, restampIntroducedMarkers } from "@draftmesh/engine/docs/restamp-markers";
 import { reanchorTableRowMarkers, type ReanchoredMarker } from "@draftmesh/engine/docs/table-row-reanchor";
 import { outdatedBySave } from "@draftmesh/engine/docs/outdated-by-save";
 import type { AuthorInput, AuthorStamp } from "@draftmesh/engine/docs/author-stamp";
@@ -516,7 +516,27 @@ export const PATH_UNAVAILABLE_DETAIL = "A document that is unavailable holds thi
  * the blob the backend already stored and its byte length, or — on a backend
  * without `stageBlob` — the content itself, as before.
  */
-type AdmittedImport = { staged: StagedBlob; byteLength: number } | { content: FileContent };
+type AdmittedImport = ({ staged: StagedBlob; byteLength: number } | { content: FileContent }) & {
+  /** The file's markers, kept only for a caller whose writes are guarded (`DocPrincipal.writeGuard`). */
+  markers?: readonly Annotation[];
+};
+
+/** The markers a document's content holds; none for bytes, a missing file or a format without markers. */
+function markersIn(path: string, content: FileContent | undefined): readonly Annotation[] {
+  return typeof content === "string" && formatDescriptorForPath(path)?.supportsMarkers === true
+    ? parseMarkers(content).annotations
+    : [];
+}
+
+/** The host's refusal of a whole-content write (`DocPrincipal.writeGuard`), or null. Call it under the lock. */
+function guardedWrite(
+  principal: DocPrincipal,
+  path: string,
+  before: FileContent | undefined,
+  after: FileContent
+): DocError | null {
+  return principal.writeGuard?.(path, markersIn(path, before), markersIn(path, after)) ?? null;
+}
 
 /**
  * Files an import reads and stages at once (#1506). Small on purpose: each
@@ -1591,7 +1611,9 @@ export function createBackendDocStore(opts: BackendDocStoreOptions): BackendDocS
      * Issue #473 (spec D9): `asset.write` for an image written through the
      * save door — passed by `save` alone, for a writable image path.
      */
-    auditOpts?: CommitAuditOptions
+    auditOpts?: CommitAuditOptions,
+    /** The host's `writeGuard` answer for these bytes. After the base check: a stale writer re-reads first. */
+    refusal: DocError | null = null
   ): Promise<DocResult<{ versionId: string }>> {
     // Size cap — checked before any further work, like the fs path. Always on
     // DECODED bytes (issue #139 D5): binary content arrives here already
@@ -1650,6 +1672,8 @@ export function createBackendDocStore(opts: BackendDocStoreOptions): BackendDocS
         }
       }
     }
+
+    if (refusal !== null) return { ok: false, error: refusal };
 
     // Idempotent no-op: identical bytes → no commit, no new version.
     if (current !== null && contentEquals(current, content)) {
@@ -2277,7 +2301,8 @@ export function createBackendDocStore(opts: BackendDocStoreOptions): BackendDocS
             "save",
             [],
             [],
-            isImage ? { action: "asset.write" } : undefined
+            isImage ? { action: "asset.write" } : undefined,
+            guardedWrite(principal, path, state.files[path], toCommit)
           );
           if (!saved.ok) return saved;
           // Issue #741 (stale-signoff spec D12): whose sign-off the committed
@@ -2344,6 +2369,10 @@ export function createBackendDocStore(opts: BackendDocStoreOptions): BackendDocS
             // Chosen version already equals current content; nothing captured.
             return { ok: true, value: { kind: "noop" } };
           }
+
+          const refused =
+            principal === undefined ? null : guardedWrite(principal, path, state.files[path], restoredContent);
+          if (refused !== null) return { ok: false, error: refused };
 
           target = restoredContent;
           const newVersionId = await commitVersion(
@@ -2587,6 +2616,22 @@ export function createBackendDocStore(opts: BackendDocStoreOptions): BackendDocS
             [content.value],
             stamp.marker
           ).files[path]!;
+          // A sign-off hidden in a replacement would now stand in the name of
+          // whoever decided the edit. A decision comes only from recordApproval.
+          const markersBefore = parseMarkers(content.value).annotations;
+          const markersAfter = parseMarkers(newContent).annotations;
+          if (introducedApprovals(markersBefore, markersAfter).length > 0) {
+            return {
+              ok: false,
+              error: {
+                code: "bad_request",
+                detail: "Deciding this suggestion would add a sign-off to the document. Remove the suggestion by editing the document instead.",
+              },
+            };
+          }
+          // Nor may the replacement swallow or settle any OTHER marker.
+          const others = markersBefore.filter((m) => m.id !== markerId || m.type !== "suggestion");
+          const refused = principal.writeGuard?.(path, others, markersAfter) ?? null;
 
           const wr = await saveLocked(
             after,
@@ -2610,7 +2655,9 @@ export function createBackendDocStore(opts: BackendDocStoreOptions): BackendDocS
                 authorPrincipalId: computed.author.principalId,
                 authorPrincipalKind: computed.author.principalKind,
               },
-            ]
+            ],
+            undefined,
+            refused
           );
           if (!wr.ok) return wr;
 
@@ -2675,6 +2722,7 @@ export function createBackendDocStore(opts: BackendDocStoreOptions): BackendDocS
               ...(aliases !== undefined ? { aliases } : {}),
               // Issue #887 D10.2: the host-resolved seat, written into the
               // payload so the standing counts it as "reviewed", not approved.
+              ...(principal.principalId.startsWith("apitoken-") ? { keepRequests: true } : {}),
               ...(approval?.seat === "reviewer" ? { seat: "reviewer" as const } : {}),
             })
           );
@@ -2910,13 +2958,15 @@ export function createBackendDocStore(opts: BackendDocStoreOptions): BackendDocS
       };
       const admit = async (path: string, content: FileContent, stopped: () => boolean, keep: boolean): Promise<Outcome> => {
         if (!keep) return { kind: "valid", path };
-        if (stage === undefined) return { kind: "admitted", path, entry: { content } };
+        const markers =
+          principal.writeGuard !== undefined ? { markers: markersIn(path, content) } : {};
+        if (stage === undefined) return { kind: "admitted", path, entry: { content, ...markers } };
         // The pass already failed: store nothing more.
         if (stopped()) throw IMPORT_PASS_STOPPED;
         // The SAME value the in-memory path commits (the decoded text, BOM
         // and all, or the bytes): what is stored, and recorded, is identical.
         const staged = await stage(content);
-        return { kind: "admitted", path, entry: { staged, byteLength: staged.bytes } };
+        return { kind: "admitted", path, entry: { staged, byteLength: staged.bytes, ...markers } };
       };
       /**
        * Step 3 for one entry that passed `pathVerdict`. `keep` false is the
@@ -3087,6 +3137,13 @@ export function createBackendDocStore(opts: BackendDocStoreOptions): BackendDocS
           }
           const created = decided.created.filter((path) => !held.has(path));
           if (toWrite.size === 0) return nothingToImport();
+          if (principal.writeGuard !== undefined) {
+            const stored = tip === null ? {} : (await readDocTipSnapshot(backend, workspaceId, tip)).files;
+            for (const [path, entry] of toWrite) {
+              const refused = principal.writeGuard(path, markersIn(path, stored[path]), entry.markers ?? []);
+              if (refused !== null) return { ok: false, error: refused };
+            }
+          }
           const files: Record<string, FileContent> = {};
           const staged: Record<string, StagedBlob> = {};
           let writtenBytes = 0;

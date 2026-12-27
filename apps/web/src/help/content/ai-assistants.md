@@ -40,7 +40,7 @@ Everything an agent writes is recorded under the agent's own name, marked as an 
 
 ## Personal tokens for the command line
 
-The `draftmesh` command-line tool and your own scripts use a **personal token**, which acts as you, with your role. Make one in **Settings** → **Agents** → **Your personal tokens**: give it a name and, if you like, a number of days after which it expires. The token is shown once.
+The `draftmesh` command-line tool and your own scripts use a **personal token**, which acts with your role. It isn't treated as you in person: when a person must make a decision, such as a sign-off, do it signed in to DraftMesh. Anything a token signs off is recorded in the token's name. Make one in **Settings** → **Agents** → **Your personal tokens**: give it a name and, if you like, a number of days after which it expires. The token is shown once.
 
 Point the tool at this server with two environment variables, `DRAFTMESH_API_ORIGIN` (this server's address) and `DRAFTMESH_API_TOKEN` (the token). Revoke a token from the same list when you no longer need it. Owners can see and revoke everyone's tokens.
 

@@ -14,6 +14,10 @@
 // requirement it is not a party to, and only after its own role default allowed
 // the action. A marker with no requirement, or an ungated action, gives exactly
 // the Phase 2 answer.
+//
+// A member's call made with a token (`viaToken`) keeps the member's role as its ceiling, but it cannot
+// prove a person acted. So a marker requirement answers `human_required`, and the rules narrow it (see
+// `tokenRuleVerdict`). Reading is never narrowed: a token reads what its member reads.
 
 import {
   AGENT_ROLES,
@@ -79,12 +83,19 @@ export function createPolicyEvaluator(doc?: PolicyDocument | null): PolicyEvalua
   const evaluator: PolicyEvaluator = {
     evaluate: (principal, action, path, marker) => explain(principal, action, path, marker).decision,
     explain,
-    pathScoped: (principal) => {
+    pathScoped: (principal, action) => {
       try {
         const checked = checkPrincipal(principal);
         // A malformed principal is answered conservatively: its callers must filter.
         if (checked === null) return true;
-        if (checked.kind === "member") return false;
+        if (checked.kind === "member") {
+          // With an action, a rule for the whole workspace counts too: an earlier path rule can allow
+          // what it holds back everywhere else.
+          return (
+            checked.viaToken &&
+            rules.some((rule) => (action !== undefined || (rule.paths?.length ?? 0) > 0) && narrowsTokens(rule, action))
+          );
+        }
         return rules.some(
           (rule) => rule.paths !== null && rule.paths.length > 0 && agentsMatch(rule, checked),
         );
@@ -142,6 +153,19 @@ function explainChecked(
   // deny stands first; an `addressee` requirement the member is not a party to then denies.
   if (checked.kind === "member") {
     const decision = ROLE_DEFAULTS[checked.role][action];
+    if (checked.viaToken && !isFloorAction(action) && action !== "read") {
+      if (path !== null && typeof path !== "string") {
+        return { decision: "deny", source: "role", role: checked.role };
+      }
+      if (decision === "allow" && requirement !== undefined) {
+        return { decision: "human_required", source: "marker", role: checked.role };
+      }
+      // A `human` rule answers even where the role denies: being asked by name can lift the role's
+      // deny (the addressee door), and must not lift the rule.
+      const ruled = tokenRuleVerdict(rules, action, path, checked.role);
+      if (ruled !== null && (decision === "allow" || ruled.decision === "human_required")) return ruled;
+      return { decision, source: "role", role: checked.role };
+    }
     if (
       decision === "allow" &&
       requirement === "addressee" &&
@@ -194,6 +218,53 @@ function gatingRequirement(
 ): "human" | "addressee" | undefined {
   if (marker === undefined || marker === null || !GATED_ACTION_SET.has(action)) return undefined;
   return normalizeMarkerRequirement((marker as { requires?: unknown }).requires);
+}
+
+function pathMatches(rule: CompiledRule, path: string | null): boolean {
+  if (rule.paths === null) return true;
+  return path !== null && rule.paths.some((glob) => globMatch(glob, path));
+}
+
+/** A rule for every agent: no `agents` filter, or one holding a glob that matches any name. */
+function namesEveryAgent(rule: CompiledRule): boolean {
+  return rule.agents === null || rule.agents.some((glob) => glob === "*" || glob === "**");
+}
+
+/** What a rule says about a token's `action`: null when the rule isn't about tokens. */
+function tokenEffect(rule: CompiledRule, action: Action): "allow" | "deny" | "human" | null {
+  const effect = rule.actions.get(action);
+  if (effect === "human") return "human";
+  if (!namesEveryAgent(rule)) return null;
+  if (effect !== undefined) return effect === "allow" ? "allow" : "deny";
+  return rule.role === null || ROLE_DEFAULTS[rule.role][action] === "allow" ? "allow" : "deny";
+}
+
+/** Whether a rule can hold back a token's `action`, or any action but reading when none is given. */
+function narrowsTokens(rule: CompiledRule, action?: Action): boolean {
+  const actions = (action === undefined ? DOC_ACTIONS : [action]).filter((a) => a !== "read");
+  return actions.some((a) => ["deny", "human"].includes(tokenEffect(rule, a) ?? "allow"));
+}
+
+/**
+ * What the rules say about a call made with a member's token, or null when they leave the member's
+ * role alone. The holder is unknown, so in document order: a `human` effect applies whichever agents
+ * the rule names, and otherwise the first rule for every agent decides. Any other rule for named
+ * agents is skipped, so an `allow` meant for one agent never admits a token. Rules only narrow.
+ */
+function tokenRuleVerdict(
+  rules: readonly CompiledRule[],
+  action: Action,
+  path: string | null,
+  memberRole: Role,
+): PolicyVerdict | null {
+  for (const [ruleIndex, rule] of rules.entries()) {
+    if (!pathMatches(rule, path)) continue;
+    const effect = tokenEffect(rule, action);
+    if (effect === null) continue;
+    if (effect === "allow") return null;
+    return { decision: effect === "human" ? "human_required" : "deny", source: "rule", ruleIndex, role: memberRole };
+  }
+  return null;
 }
 
 function firstMatchingRule(

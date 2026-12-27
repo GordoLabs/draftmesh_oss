@@ -53,7 +53,7 @@ import {
   type PolicyVerdict,
 } from "@draftmesh/engine/policy/types";
 import type { AgentRecord, MemberRecord, WorkspaceRecord } from "@draftmesh/platform/meta/meta-store";
-import { principalCommitAuthor } from "@draftmesh/engine/docs/author-stamp";
+import { apiTokenStampId, principalCommitAuthor } from "@draftmesh/engine/docs/author-stamp";
 import type { VersionBackend } from "@draftmesh/engine/version/backend";
 import { blobSha256 } from "@draftmesh/engine/store/envelope";
 import { contentBytes } from "@draftmesh/engine/version/file-content";
@@ -145,6 +145,22 @@ export function agentActingPrincipal(
       };
 }
 
+/** A member's token (or a connected app's grant) as the actor of a write, working for that member. */
+export function tokenActingPrincipal(
+  token: { id: string; name: string },
+  member: Pick<MemberRecord, "id" | "displayName">
+): DocPrincipal {
+  const principalId = apiTokenStampId(token.id);
+  return {
+    principalId,
+    // An OAuth grant's name already says so ("claude-desktop (OAuth)").
+    displayName: token.id.startsWith("oauth_") ? token.name : `${token.name} (API token)`,
+    email: `${principalId}@draftmesh.agent`,
+    principalKind: "user",
+    actor: { kind: "agent", onBehalfOf: { principalId: member.id, displayName: member.displayName } },
+  };
+}
+
 function isWorkspaceNameTaken(err: unknown): boolean {
   if (typeof err !== "object" || err === null) return false;
   const e = err as { code?: unknown; reason?: unknown };
@@ -190,7 +206,16 @@ export function createOssDocAccess(opts: OssDocAccessOptions): OssDocAccess {
     const member = await meta.members.get(id);
     if (member === null || member.id !== id || member.disabledAt !== null) return null;
     if (!(HUMAN_ROLES as readonly string[]).includes(member.role)) return null;
-    return { kind: "member", member, principal: { kind: "member", id: member.id, role: member.role } };
+    return {
+      kind: "member",
+      member,
+      principal: {
+        kind: "member",
+        id: member.id,
+        role: member.role,
+        ...(ctx.apiToken !== undefined ? { viaToken: true as const } : {}),
+      },
+    };
   };
 
   // ---- 2. resolve-time gate -------------------------------------------------
@@ -422,6 +447,7 @@ export function createOssDocAccess(opts: OssDocAccessOptions): OssDocAccess {
           callerIds: [caller.member.id],
           policy: loaded.evaluator,
           actingPrincipal: memberPrincipal(caller.member),
+          ...(ctx.apiToken !== undefined ? { tokenPrincipal: tokenActingPrincipal(ctx.apiToken, caller.member) } : {}),
         })
       );
     },

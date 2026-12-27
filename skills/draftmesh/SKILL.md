@@ -227,6 +227,9 @@ Some decisions belong to people, and the server enforces that:
   person for an action in a folder or across the whole workspace (for example,
   every approval under `contracts/`).
 
+A person's own personal token or OAuth sign-in does not count as that person:
+if you were given one, these requirements hold for you too.
+
 Then your call is refused with the code human_required. The refusal's
 `detail` names who can act: the roles that may, or the one addressee. Over
 `--json`, the envelope's `humanRequired` carries the same facts (the action,

@@ -69,7 +69,8 @@ these per agent and per path (see below).
 
 People have their own roles: an `owner` can do everything, including running the server; an
 `editor` can do everything with documents; a `commenter` reads and comments. Policy rules never apply
-to people: a person always gets their role.
+to people: a person signed in to DraftMesh always gets their role. A call made with a person's
+personal token or a connected app is different: see [Personal tokens and connected apps](#personal-tokens-and-connected-apps).
 
 ### Never allowed to an agent
 
@@ -216,8 +217,8 @@ the rule, counting from 1:
 A person must approve this: rule 1 of draftmesh.policy.yml requires a human for approve here. Owners or editors can do it. Reply in the thread with your reasoning and hand it to them.
 ```
 
-**How a person lifts it.** Any person whose role allows the action does it themselves: rules never
-apply to people. To change it for good, an owner edits the rule in **Settings** → **Policy**.
+**How a person lifts it.** Any person whose role allows the action does it themselves, signed in:
+rules never apply to people. To change it for good, an owner edits the rule in **Settings** → **Policy**.
 
 ### 2. A question or sign-off request that requires a person
 
@@ -259,6 +260,37 @@ This workspace's draftmesh.policy.yml is invalid, so agents may only read here u
 
 **How a person lifts it.** An owner fixes the file in **Settings** → **Policy**, which shows the
 error, or saves it empty to remove it. People keep working meanwhile.
+
+### Personal tokens and connected apps
+
+A personal token (`dm_pat_…`) and an app connected with OAuth act with a person's role, but whoever
+holds one may be a program. So neither counts as a person, even when it belongs to the person who
+was asked:
+
+- All three requirements above refuse it with `human_required`. The person makes the decision signed
+  in to DraftMesh in a browser.
+- When `answer` needs a human, a token may not close a question even if it is addressed to its owner.
+- A rule that requires a human applies whichever agents it names. Any other rule applies when it is
+  for every agent (no `agents`, or `"*"`). Rules can only take away from the person's role, never add
+  to it, and they never limit what a token may read.
+- Where nothing requires a person, a token may still sign off. The decision is recorded in the
+  token's name, for the person, and a request addressed to that person stays open for them.
+
+Where a rule covers only some folders, a token may not rename a document to a place with different
+rules, nor rename at all if the rule limits `edit` or `rename`. It may not export the workspace if the
+rule limits `export`.
+
+A save can't be used to get around these rules: an agent or token whose save would close a question or
+settle a suggestion that needs a person is refused too. A rule that leaves `edit` to a person also stops an agent or token from
+accepting a suggestion, rolling back, importing or renaming there. No agent or token may import a file, or roll back to a version, that would bring back a sign-off the
+document doesn't have now.
+
+An owner's token can't add or change people either: inviting someone, changing or disabling a member,
+and deciding a request to join all need the owner signed in to DraftMesh in a browser. Otherwise a
+program holding the token could join as a new person and make the decision itself.
+
+With the `none` sign-in provider, any program on the same computer can act as the local owner, so
+DraftMesh can't tell the two apart there. Use another provider where a sign-off has to be a person's.
 
 ## Attribution
 

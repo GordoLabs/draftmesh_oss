@@ -19,7 +19,7 @@ import {
 import { createBackendDocStore } from "@draftmesh/server/docs/backend-doc-store";
 import { resetTipSnapshotCache } from "@draftmesh/server/docs/tip-snapshot-cache";
 import { decorateStoreWithPolicy } from "@draftmesh/server/docs/policy-doc-store";
-import { agentActingPrincipal } from "@draftmesh/server/docs/doc-access";
+import { agentActingPrincipal, tokenActingPrincipal } from "@draftmesh/server/docs/doc-access";
 
 const OWNER = "01OWNEROWNEROWNEROWNEROWNE";
 const EDITOR = "01EDITOREDITOREDITOREDITOR";
@@ -76,6 +76,17 @@ function asAgent(
     writePrincipal: acting,
     actingPrincipal: acting,
     writeStamp: { author: name, principalKind: "agent", principalId: id },
+  });
+}
+
+/** The owner's own personal token: same id and role, not the person. */
+function asOwnerToken(inner: DocStore, policy: PolicyEvaluator = createPolicyEvaluator()): DocStore {
+  return decorateStoreWithPolicy(inner, {
+    caller: { kind: "member", id: OWNER, role: "owner", viaToken: true },
+    callerIds: [OWNER],
+    policy,
+    actingPrincipal: OWNER_DP,
+    tokenPrincipal: tokenActingPrincipal({ id: "01TOKEN", name: "laptop" }, OWNER_REC),
   });
 }
 
@@ -409,23 +420,15 @@ describe("6. agent save integrity", () => {
     expect(result).toMatchObject({ ok: false, error: { code: "human_required", humanRequired: { action: "edit" } } });
   });
 
-  it("fails closed when the integrity read fails: the error, and no write", async () => {
+  it("does not depend on a read before the write: with reads failing, a dropped requirement is still refused and nothing is written", async () => {
     const f = await fixture();
-    let saves = 0;
-    const broken: DocStore = {
-      ...f.inner,
-      read: async () => ({ ok: false, error: { code: "server_error" } }),
-      save: async (...args) => {
-        saves += 1;
-        return f.inner.save(...args);
-      },
-    };
-    const bot = asAgent(broken);
-    expect(await bot.save(DOC, { content: "# x\n", baseVersionId: await base(f.owner) }, BOT_DP)).toEqual({
+    const before = await base(f.owner);
+    const broken: DocStore = { ...f.inner, read: async () => ({ ok: false, error: { code: "server_error" } }) };
+    expect(await asAgent(broken).save(DOC, { content: "# x\n", baseVersionId: before }, BOT_DP)).toMatchObject({
       ok: false,
-      error: { code: "server_error" },
+      error: { code: "human_required" },
     });
-    expect(saves).toBe(0);
+    expect(await base(f.owner)).toBe(before);
   });
 
   it("allows a save that keeps every marker and edits prose", async () => {
@@ -859,5 +862,376 @@ describe("15. onBehalfOf is part of the stamp an agent's save cannot forge", () 
     const introduced = await byId(f.owner, "forged-1");
     expect(introduced).toMatchObject({ principalId: BOT, principalKind: "agent" });
     expect(introduced.onBehalfOf).toMatchObject({ name: "Olive", principalId: OWNER });
+  });
+});
+
+describe("16. a member's token never stands for the person", () => {
+  const HUMAN = { ok: false, error: { code: "human_required", humanRequired: { viaToken: true } } };
+
+  it("the addressee's own token may not sign off, close, reassign, lift or drop a held request; signed in they may", async () => {
+    const f = await fixture();
+    const token = asOwnerToken(f.inner);
+    expect(await approve(token, OWNER_DP)).toMatchObject(HUMAN);
+    expect(await patch(token, f.R, { status: "resolved" }, OWNER_DP)).toMatchObject(HUMAN);
+    expect(await patch(token, f.R, { requires: null }, OWNER_DP)).toMatchObject(HUMAN);
+    expect(await patch(token, f.Q, { status: "resolved" }, OWNER_DP)).toMatchObject(HUMAN);
+    expect(await patch(token, f.Q, { assignedTo: { name: "Olive", principalId: OWNER } }, OWNER_DP)).toMatchObject(HUMAN);
+    expect(await token.save(DOC, { content: BODY, baseVersionId: await base(f.owner) }, OWNER_DP)).toMatchObject(HUMAN);
+    expect(await token.rollback(DOC, f.before, OWNER_DP)).toMatchObject(HUMAN);
+    expect(await token.remove!(DOC, await base(f.owner), OWNER_DP)).toMatchObject(HUMAN);
+    const signedIn = await approve(f.owner, OWNER_DP);
+    expect(signedIn.ok, JSON.stringify(signedIn)).toBe(true);
+  });
+
+  it("with nothing requiring a person it may sign off, in the token's name and not the member's", async () => {
+    const inner = newInner();
+    const token = asOwnerToken(inner);
+    unwrap(await token.save(DOC, { content: BODY, baseVersionId: "" }, OWNER_DP), "seed");
+    const done = unwrap(await approve(token, OWNER_DP), "token approves");
+    expect(await byId(token, done.markerId)).toMatchObject({
+      author: "laptop (API token)",
+      principalKind: "agent",
+      onBehalfOf: { principalId: OWNER },
+    });
+    expect((await byId(token, done.markerId)).principalId).not.toBe(OWNER);
+  });
+});
+
+describe("17. a sign-off cannot arrive as bytes", () => {
+  const forged = async (decision: "approved" | "changes_requested" = "approved"): Promise<string> => {
+    const { serializeMarker } = await import("@draftmesh/contracts");
+    const out = serializeMarker({
+      type: "approval", id: "forged-1", author: "Olive", principalId: OWNER, principalKind: "user", status: "open",
+      replies: [], payload: { decision, contentHash: "sha256:0" }, spliceByteOffset: 0,
+    } as unknown as Annotation);
+    if (!out.ok) throw new Error("serialize");
+    return out.marker;
+  };
+  const approveHuman = () => createPolicyEvaluator({ version: 1, rules: [{ actions: { approve: "human" } }] } as never);
+  async function seeded(): Promise<{ inner: DocStore; owner: DocStore }> {
+    const inner = newInner();
+    const owner = asMember(inner, "owner", OWNER);
+    unwrap(await owner.save(DOC, { content: BODY, baseVersionId: "" }, OWNER_DP), "seed");
+    return { inner, owner };
+  }
+  const importOf = (content: string) => {
+    const bytes = new TextEncoder().encode(content);
+    return { files: [{ path: DOC, bytes: bytes.byteLength, read: async () => bytes }], message: "import" };
+  };
+
+  it("save: refused where approving needs a person, for an agent and a token; an ordinary save passes", async () => {
+    const { inner, owner } = await seeded();
+    const content = `${BODY}\n${await forged()}\n`;
+    for (const store of [asAgent(inner, { policy: approveHuman() }), asOwnerToken(inner, approveHuman())]) {
+      const refused = await store.save(DOC, { content, baseVersionId: await base(owner) }, OWNER_DP);
+      expect(refused).toMatchObject({ ok: false, error: { code: "human_required", humanRequired: { action: "approve" } } });
+      const ok = await store.save(DOC, { content: `${BODY}\nMore ${Math.random()}.\n`, baseVersionId: await base(owner) }, OWNER_DP);
+      expect(ok.ok, JSON.stringify(ok)).toBe(true);
+    }
+  });
+
+  it("save: a document already signed off stays editable", async () => {
+    const { inner, owner } = await seeded();
+    unwrap(await approve(owner, OWNER_DP), "owner approves");
+    const { content, versionId } = await readText(owner);
+    const ok = await asAgent(inner, { policy: approveHuman() }).save(DOC, { content: `${content}\nMore.\n`, baseVersionId: versionId }, BOT_DP);
+    expect(ok.ok, JSON.stringify(ok)).toBe(true);
+  });
+
+  it("import: refused for an agent and a token, since the file's own author would stand", async () => {
+    const { inner } = await seeded();
+    const input = importOf(`${BODY}\n${await forged()}\n`);
+    for (const store of [asAgent(inner), asOwnerToken(inner)]) {
+      expect(await store.importFiles!(input, OWNER_DP)).toMatchObject({ ok: false, error: { code: "forbidden" } });
+      const plain = await store.importFiles!(importOf(`${BODY}\nPlain ${Math.random()}.\n`), OWNER_DP);
+      expect(plain.ok, JSON.stringify(plain)).toBe(true);
+    }
+  });
+
+  it("rollback: may not bring back an approval the person has since changed", async () => {
+    const { inner, owner } = await seeded();
+    unwrap(await approve(owner, OWNER_DP), "approved");
+    const approvedAt = await base(owner);
+    unwrap(await owner.recordApproval(DOC, { decision: "changes_requested", baseVersionId: approvedAt }, OWNER_DP), "changed");
+    for (const store of [asAgent(inner), asOwnerToken(inner)]) {
+      expect(await store.rollback(DOC, approvedAt, OWNER_DP)).toMatchObject({ ok: false, error: { code: "forbidden" } });
+    }
+    const person = await owner.rollback(DOC, approvedAt, OWNER_DP);
+    expect(person.ok, JSON.stringify(person)).toBe(true);
+  });
+
+  it("accept: a sign-off hidden in a suggestion's replacement is refused, for a person too", async () => {
+    const { owner } = await seeded();
+    const added = unwrap(
+      await owner.addMarker(
+        DOC,
+        {
+          baseVersionId: await base(owner),
+          type: "suggestion",
+          anchor: { quote: "A second paragraph.", spliceByteOffset: 0 },
+          payload: { op: "replace", replacement: "Better." } as never,
+        },
+        OWNER_DP
+      ),
+      "suggest"
+    );
+    // The arrow is written escaped, as a hand-made envelope could carry it.
+    const { content, versionId } = await readText(owner);
+    const hidden = JSON.stringify(`Better. ${await forged()}`).slice(1, -1).replaceAll("-->", "--\\u003e");
+    unwrap(await owner.save(DOC, { content: content.replace('"replacement":"Better."', `"replacement":"${hidden}"`), baseVersionId: versionId }, OWNER_DP), "plant");
+    const stored = await byId(owner, added.marker.id);
+    expect(JSON.stringify(stored.payload)).toContain("forged-1");
+    const accepted = await owner.decideSuggestion(DOC, added.marker.id, { action: "accept", baseVersionId: await base(owner) } as never, OWNER_DP);
+    expect(accepted).toMatchObject({ ok: false, error: { code: "bad_request" } });
+    expect((await readText(owner)).markers.some((m) => m.type === "approval")).toBe(false);
+  });
+});
+
+describe("18. rules that need a person hold against indirect routes", () => {
+  const rules = (...r: unknown[]) => createPolicyEvaluator({ version: 1, rules: r } as never);
+  const HUMAN = { ok: false, error: { code: "human_required" } };
+  async function seeded(path = DOC, body = BODY): Promise<{ inner: DocStore; owner: DocStore }> {
+    const inner = newInner();
+    const owner = asMember(inner, "owner", OWNER);
+    unwrap(await owner.save(path, { content: body, baseVersionId: "" }, OWNER_DP), "seed");
+    return { inner, owner };
+  }
+  const add = async (store: DocStore, body: Record<string, unknown>) =>
+    unwrap(await store.addMarker(DOC, { baseVersionId: await base(store), anchor: { quote: "quick brown fox", spliceByteOffset: 0 }, ...body } as never, OWNER_DP), "add").marker.id;
+
+  it("a commenter's token asked by name may not sign off under approve: human", async () => {
+    const { inner, owner } = await seeded();
+    await add(owner, { type: "approval_request", payload: {}, assignedTo: { name: "Cam", principalId: COMMENTER } });
+    const token = decorateStoreWithPolicy(inner, {
+      caller: { kind: "member", id: COMMENTER, role: "commenter", viaToken: true },
+      callerIds: [COMMENTER],
+      policy: rules({ actions: { approve: "human" } }),
+    });
+    expect(await approve(token, dp(COMMENTER, "Cam"))).toMatchObject(HUMAN);
+    const person = await approve(asMember(inner, "commenter", COMMENTER, rules({ actions: { approve: "human" } })), dp(COMMENTER, "Cam"));
+    expect(person.ok, JSON.stringify(person)).toBe(true);
+  });
+
+  it("answer: human holds a token on its own member's question, by patch or by save", async () => {
+    const { inner, owner } = await seeded();
+    const id = await add(owner, { type: "question", payload: { prompt: "Ship?" }, assignedTo: { name: "Olive", principalId: OWNER } });
+    const policy = rules({ actions: { answer: "human" } });
+    const token = asOwnerToken(inner, policy);
+    expect(await patch(token, id, { status: "resolved" }, OWNER_DP)).toMatchObject(HUMAN);
+    const { content, versionId } = await readText(owner);
+    const resolved = content.replace(/<!-- @draftmesh\{.*\} -->/, (m) =>
+      m.includes('"status":"open"') ? m.replace('"status":"open"', '"status":"resolved"') : m.replace('"payload"', '"status":"resolved","payload"'));
+    expect(resolved).not.toBe(content);
+    for (const store of [token, asAgent(inner, { policy })]) {
+      expect(await store.save(DOC, { content: resolved, baseVersionId: versionId }, OWNER_DP)).toMatchObject(HUMAN);
+      expect(await store.save(DOC, { content: BODY, baseVersionId: versionId }, OWNER_DP)).toMatchObject(HUMAN);
+    }
+    const person = await patch(asMember(inner, "owner", OWNER, policy), id, { status: "resolved" }, OWNER_DP);
+    expect(person.ok, JSON.stringify(person)).toBe(true);
+  });
+
+  it("decide: human holds a save that applies a suggestion and drops it", async () => {
+    const { inner, owner } = await seeded();
+    await add(owner, { type: "suggestion", payload: { op: "replace", replacement: "slow fox" } });
+    const versionId = await base(owner);
+    const applied = { content: BODY.replace("quick brown fox", "slow fox"), baseVersionId: versionId };
+    const refused = await asAgent(inner, { policy: rules({ actions: { decide: "human" } }) }).save(DOC, applied, BOT_DP);
+    expect(refused).toMatchObject({ ok: false, error: { code: "human_required", humanRequired: { action: "decide" } } });
+    const free = await asAgent(inner).save(DOC, applied, BOT_DP);
+    expect(free.ok, JSON.stringify(free)).toBe(true);
+  });
+
+  it("a decoy with the approval's id does not smuggle a new decision past approve: human", async () => {
+    const { serializeMarker } = await import("@draftmesh/contracts");
+    const { inner, owner } = await seeded();
+    unwrap(await owner.recordApproval(DOC, { decision: "changes_requested", baseVersionId: await base(owner) }, OWNER_DP), "decide");
+    const { content, versionId, markers } = await readText(owner);
+    const stored = markers.find((m) => m.type === "approval")!;
+    const env = (over: Partial<Annotation>) => {
+      const out = serializeMarker({ ...stored, ...over } as Annotation);
+      if (!out.ok) throw new Error("serialize");
+      return out.marker;
+    };
+    const forged = `${env({ type: "comment", payload: { text: "x" } as never })}\n${env({ payload: { decision: "approved", contentHash: "sha256:0" } as never })}`;
+    const next = content.replace(/<!-- @draftmesh\{.*\} -->/, forged);
+    await asAgent(inner, { policy: rules({ actions: { approve: "human" } }) }).save(DOC, { content: next, baseVersionId: versionId }, BOT_DP);
+    const after = (await readText(owner)).markers.filter((m) => m.type === "approval");
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ principalId: OWNER, payload: { decision: "changes_requested" } });
+  });
+
+  it("rename does not complete a planted sign-off, nor edit a reviewer's note", async () => {
+    const { inner, owner } = await seeded("a.md", "# A\n");
+    const planted = `<!-- @draftmesh{"type":"approval","id":"f1","author":"Olive","principalId":"${OWNER}","principalKind":"user","status":"open","payload":{"decision":"approved","contentHash":"sha256:0","note":"[x](a.md\n)"}} -->`;
+    unwrap(await asAgent(inner).save(DOC, { content: `${BODY}\n[real](a.md)\n\n${planted}\n`, baseVersionId: "" }, BOT_DP), "plant");
+    unwrap(await owner.rename({ from: "a.md", to: "b.md", baseVersionId: await base(owner, "a.md") } as never, OWNER_DP), "rename");
+    const after = await readText(owner);
+    expect(after.markers.some((m) => m.type === "approval")).toBe(false);
+    expect(after.content).toContain("[real](b.md)");
+  });
+
+  it("path rules: a token may rename within one set of rules, not out of it, and export only where allowed", async () => {
+    const { inner, owner } = await seeded("contracts/msa.md");
+    unwrap(await owner.save("notes/a.md", { content: "# A\n", baseVersionId: "" }, OWNER_DP), "seed 2");
+    const token = asOwnerToken(inner, rules({ paths: ["contracts/**"], actions: { approve: "human" } }));
+    const mv = async (from: string, to: string) => token.rename({ from, to, baseVersionId: await base(owner, from) } as never, OWNER_DP);
+    expect(await mv("contracts/msa.md", "notes/msa.md")).toMatchObject({ ok: false, error: { code: "forbidden" } });
+    const within = await mv("notes/a.md", "notes/b.md");
+    expect(within.ok, JSON.stringify(within)).toBe(true);
+    expect((await token.exportSnapshot!(await base(owner, "contracts/msa.md"))).ok).toBe(true);
+    const held = asOwnerToken(inner, rules({ paths: ["contracts/**"], actions: { export: "human" } }));
+    expect(await held.exportSnapshot!(await base(owner, "contracts/msa.md"))).toMatchObject({ ok: false, error: { code: "forbidden" } });
+  });
+
+  it("the checks judge the bytes under the lock: a decision made in between still stands", async () => {
+    const { inner, owner } = await seeded();
+    unwrap(await approve(owner, OWNER_DP), "approved");
+    const approvedAt = await base(owner);
+    // The person changes their mind after the call begins and before the store acts.
+    const racing: DocStore = {
+      ...inner,
+      rollback: async (...args) => {
+        unwrap(await owner.recordApproval(DOC, { decision: "changes_requested", baseVersionId: await base(owner) }, OWNER_DP), "changed");
+        return inner.rollback(...args);
+      },
+    };
+    expect(await asAgent(racing).rollback(DOC, approvedAt, BOT_DP)).toMatchObject({ ok: false, error: { code: "forbidden" } });
+  });
+
+  it("accepting a suggestion may not swallow a held request", async () => {
+    const f = await fixture();
+    const { content, versionId } = await readText(f.owner);
+    const r = content.split("\n").find((l) => l.includes(`"id":"${f.R}"`))!;
+    unwrap(await f.owner.save(DOC, { content: `${content.replace(r, "").trimEnd()}\n${r}\n`, baseVersionId: versionId }, OWNER_DP), "R last");
+    const s = unwrap(await f.bot.addMarker(DOC, {
+      baseVersionId: await base(f.owner), type: "suggestion", anchor: { quote: "A second paragraph.", spliceByteOffset: 0 },
+      payload: { op: "insert", replacement: ' <!-- @draftmesh{"' },
+    } as never, BOT_DP), "suggest").marker.id;
+    const done = await f.bot.decideSuggestion(DOC, s, { action: "accept", baseVersionId: await base(f.owner) } as never, BOT_DP);
+    expect(done).toMatchObject(HUMAN);
+    expect((await byId(f.owner, f.R)).status).toBe("open");
+  });
+
+  it("a rename never edits a marker, so a crafted name cannot break a held request", async () => {
+    const { inner, owner } = await seeded("old.md", "# Old\n");
+    unwrap(await owner.save(DOC, { content: BODY, baseVersionId: "" }, OWNER_DP), "doc");
+    const id = await add(owner, { type: "question", payload: { prompt: "with [s](old.md)" }, assignedTo: { name: "Olive", principalId: OWNER }, requires: "human" });
+    await asAgent(inner).rename({ from: "old.md", to: 'b".md', baseVersionId: await base(owner, "old.md") } as never, BOT_DP);
+    expect(await byId(owner, id)).toMatchObject({ status: "open", requires: "human" });
+  });
+
+  it("'allow one folder, a person everywhere else' holds a token's import and rename", async () => {
+    const { inner, owner } = await seeded("contracts/msa.md");
+    const token = asOwnerToken(inner, rules(
+      { paths: ["drafts/**"], actions: { edit: "allow", approve: "allow" } },
+      { actions: { edit: "human", approve: "human" } },
+    ));
+    const bytes = new TextEncoder().encode("# Mine\n");
+    const input = { files: [{ path: "contracts/msa.md", bytes: bytes.byteLength, read: async () => bytes }], message: "import" };
+    expect(await token.importFiles!(input, OWNER_DP)).toMatchObject(HUMAN);
+    expect(await asAgent(inner, { policy: rules({ actions: { edit: "human" } }) }).importFiles!(input, BOT_DP)).toMatchObject(HUMAN);
+    const moved = await token.rename({ from: "contracts/msa.md", to: "drafts/msa.md", baseVersionId: await base(owner, "contracts/msa.md") } as never, OWNER_DP);
+    expect(moved).toMatchObject({ ok: false, error: { code: "forbidden" } });
+  });
+
+  it("decide: human holds a copied suggestion and a status patch; an agent may withdraw its own", async () => {
+    const { inner, owner } = await seeded();
+    const id = await add(owner, { type: "suggestion", payload: { op: "replace", replacement: "slow fox" } });
+    const bot = asAgent(inner, { policy: rules({ actions: { decide: "human" } }) });
+    expect(await patch(bot, id, { status: "resolved" }, BOT_DP)).toMatchObject(HUMAN);
+    const { content, versionId } = await readText(owner);
+    const env = /<!-- @draftmesh\{.*\} -->/.exec(content)![0];
+    // A copy of its id, beside or above it, would be what a person's Accept applies.
+    for (const next of [`${content}\n${env}\n`, `${env.replace("slow fox", "EVIL")}\n${content}`]) {
+      expect(await bot.save(DOC, { content: next, baseVersionId: versionId }, BOT_DP)).toMatchObject(HUMAN);
+    }
+    const own = unwrap(await bot.addMarker(DOC, {
+      baseVersionId: await base(owner), type: "suggestion", anchor: { quote: "lazy dog", spliceByteOffset: 0 }, payload: { op: "replace", replacement: "cat" },
+    } as never, BOT_DP), "own").marker.id;
+    const withdrawn = await patch(bot, own, { status: "resolved" }, BOT_DP);
+    expect(withdrawn.ok, JSON.stringify(withdrawn)).toBe(true);
+  });
+
+  it("a stale save is told to re-read, not to hand off; a legacy suggestion may move with the text", async () => {
+    const { inner, owner } = await seeded();
+    const bot = asAgent(inner, { policy: rules({ actions: { decide: "human" } }) });
+    const old = await readText(owner);
+    await add(owner, { type: "suggestion", payload: { op: "replace", replacement: "slow fox" } });
+    const stale = await bot.save(DOC, { content: `${old.content}\nMore.\n`, baseVersionId: old.versionId }, BOT_DP);
+    expect(stale).toMatchObject({ ok: false, error: { code: "precondition_failed" } });
+
+    const legacy = '<!-- DRAFTMESH_SUGGESTION: {"op":"replace","replacement":"x"} -->';
+    const bytes = new TextEncoder().encode(`# L\n\nText ${legacy}\n`);
+    unwrap(await owner.importFiles!({ files: [{ path: "l.md", bytes: bytes.byteLength, read: async () => bytes }], message: "m" }, OWNER_DP), "import");
+    const now = await readText(owner, "l.md");
+    const saved = await bot.save("l.md", { content: `Above.\n\n${now.content}`, baseVersionId: now.versionId }, BOT_DP);
+    expect(saved.ok, JSON.stringify(saved)).toBe(true);
+  });
+
+  it("answer: human: a save may not change who an open thread is put to", async () => {
+    const { serializeMarker } = await import("@draftmesh/contracts");
+    const policy = rules({ actions: { answer: "human" } });
+    const raj = { name: "Raj", principalId: EDITOR };
+    const cases: Array<[Record<string, unknown>, Partial<Annotation>]> = [
+      [{ mentions: [raj] }, { mentions: undefined }],
+      [{ assignedTo: { name: "Raj" } }, { assignedTo: undefined }],
+      [{ assignedTo: raj }, { mentions: [{ name: "bot", principalId: BOT }] }],
+    ];
+    for (const [address, change] of cases) {
+      const { inner, owner } = await seeded();
+      const id = await add(owner, { type: "question", payload: { prompt: "Ship?" }, ...address });
+      const { content, versionId } = await readText(owner);
+      const out = serializeMarker({ ...(await byId(owner, id)), ...change } as Annotation);
+      if (!out.ok) throw new Error("serialize");
+      const next = content.replace(/<!-- @draftmesh\{.*\} -->/, out.marker);
+      expect(next).not.toBe(content);
+      for (const store of [asAgent(inner, { policy }), asOwnerToken(inner, policy)]) {
+        expect(await store.save(DOC, { content: next, baseVersionId: versionId }, BOT_DP), JSON.stringify(address)).toMatchObject(HUMAN);
+      }
+    }
+  });
+
+  it("answer: human: a duplicate a person already resolved does not block ordinary saves", async () => {
+    const { inner, owner } = await seeded();
+    await add(owner, { type: "question", payload: { prompt: "Ship?" }, assignedTo: { name: "Raj", principalId: EDITOR } });
+    const { content, versionId } = await readText(owner);
+    const env = /<!-- @draftmesh\{.*\} -->/.exec(content)![0];
+    const done = env.includes('"status":"open"') ? env.replace('"status":"open"', '"status":"resolved"') : env.replace('"payload"', '"status":"resolved","payload"');
+    unwrap(await owner.save(DOC, { content: `${content}\n${done}\n`, baseVersionId: versionId }, OWNER_DP), "duplicate");
+    const now = await readText(owner);
+    const bot = asAgent(inner, { policy: rules({ actions: { answer: "human" } }) });
+    const saved = await bot.save(DOC, { content: `${now.content}\nMore.\n`, baseVersionId: now.versionId }, BOT_DP);
+    expect(saved.ok, JSON.stringify(saved)).toBe(true);
+  });
+
+  it("edit: human holds an agent's rename; an explicit import: allow still imports", async () => {
+    const { inner, owner } = await seeded();
+    const held = asAgent(inner, { policy: rules({ actions: { edit: "human" } }) });
+    expect(await held.rename({ from: DOC, to: "b.md", baseVersionId: await base(owner) } as never, BOT_DP)).toMatchObject(HUMAN);
+    const bytes = new TextEncoder().encode("# New\n");
+    const input = { files: [{ path: "inbox/new.md", bytes: bytes.byteLength, read: async () => bytes }], message: "import" };
+    const importer = asAgent(inner, { role: "reviewer", policy: rules({ agents: ["agent-01bot"], actions: { import: "allow" } }) });
+    const done = await importer.importFiles!(input, BOT_DP);
+    expect(done.ok, JSON.stringify(done)).toBe(true);
+  });
+
+  it("edit: human holds accepting a suggestion and rolling back, not rejecting", async () => {
+    const { inner, owner } = await seeded();
+    const first = await base(owner);
+    const id = await add(owner, { type: "suggestion", payload: { op: "replace", replacement: "slow fox" } });
+    const policy = rules({ actions: { edit: "human" } });
+    for (const store of [asAgent(inner, { policy }), asOwnerToken(inner, policy)]) {
+      expect(await store.decideSuggestion(DOC, id, { action: "accept", baseVersionId: await base(owner) } as never, BOT_DP)).toMatchObject(HUMAN);
+      expect(await store.rollback(DOC, first, BOT_DP)).toMatchObject(HUMAN);
+    }
+    const rejected = await asAgent(inner, { policy }).decideSuggestion(DOC, id, { action: "reject", baseVersionId: await base(owner) } as never, BOT_DP);
+    expect(rejected.ok, JSON.stringify(rejected)).toBe(true);
+  });
+
+  it("a token's sign-off leaves a request open even when it is addressed by the token's name", async () => {
+    const { inner, owner } = await seeded();
+    const id = await add(owner, { type: "approval_request", payload: {}, assignedTo: { name: "laptop (API token)" } });
+    unwrap(await approve(asOwnerToken(inner), OWNER_DP), "token approves");
+    expect((await byId(owner, id)).status).toBe("open");
   });
 });

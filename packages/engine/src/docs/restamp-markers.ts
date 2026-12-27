@@ -6,7 +6,8 @@
 // function before they are committed (or, for sync, in the commit right after):
 //
 //   - an envelope the stored state already holds keeps its STORED stamp (and an
-//     approval keeps its stored `seat`); payload, status and anchor changes
+//     approval keeps its whole stored record: a decision changes only through
+//     recordApproval); payload, status and anchor changes on any other type
 //     pass, because a writer already holds `edit` (#1067);
 //   - an envelope the stored state does not hold is INTRODUCED and takes the
 //     writer's stamp — never refused, never marked unverified (owner decision,
@@ -18,7 +19,7 @@
 // ---------------------------------------------------------------------------
 
 import { findMarkerRegions, parseMarkers, serializeMarker } from "@draftmesh/contracts";
-import type { Annotation, ApprovalPayload, MarkerReply, PrincipalKind, PrincipalRef } from "@draftmesh/contracts";
+import type { Annotation, MarkerReply, PrincipalKind, PrincipalRef } from "@draftmesh/contracts";
 
 /** The verified principal behind the write: never a wire field. */
 export interface RestampWriter {
@@ -136,6 +137,35 @@ export function restampIntroducedMarkers(
   return { files, restamped, markerIds };
 }
 
+/** Everything an approval records: all of it but where it sits and the replies under it. */
+function approvalRecord(m: Annotation): string {
+  return JSON.stringify([
+    m.id, stampOf(m), m.timestamp ?? null, m.status, m.payload,
+    m.assignedTo ?? null, m.mentions ?? null, m.requires ?? null,
+  ]);
+}
+
+/**
+ * The sign-offs in `after` that `before` does not hold exactly as they stand: new ones, altered
+ * ones, and copies beyond the held count. Judged on the bytes about to be committed, with the
+ * parser every reader uses.
+ */
+export function introducedApprovals(
+  before: readonly Annotation[],
+  after: readonly Annotation[]
+): Annotation[] {
+  const held = new Map<string, number>();
+  for (const m of before) {
+    if (m.type === "approval") held.set(approvalRecord(m), (held.get(approvalRecord(m)) ?? 0) + 1);
+  }
+  return after.filter((m) => {
+    if (m.type !== "approval") return false;
+    const left = held.get(approvalRecord(m)) ?? 0;
+    held.set(approvalRecord(m), left - 1);
+    return left <= 0;
+  });
+}
+
 /** Stands in for `-->` while serializing; JSON-encodes to an escaped, unforgeable run. */
 const ARROW_MASK = "\u0000dm-arrow\u0000";
 const ARROW_MASK_JSON = JSON.stringify(ARROW_MASK).slice(1, -1);
@@ -183,7 +213,14 @@ function regionsOf(content: string): Region[] {
     const annotation = parseMarkers(raw).annotations[0];
     if (annotation === undefined) continue;
     const implicitId = /^(legacy|mdredline)-0$/.test(annotation.id);
-    regions.push({ start, end, raw, annotation, key: implicitId ? `raw:${raw}` : `id:${annotation.id}` });
+    regions.push({
+      start,
+      end,
+      raw,
+      annotation,
+      // The type is part of the key, so a comment wearing an approval's id cannot claim its stored copy.
+      key: implicitId ? `raw:${raw}` : `${annotation.type}:${annotation.id}`,
+    });
   }
   return regions;
 }
@@ -201,19 +238,12 @@ function restampOne(
     changes++;
   }
 
-  // Issue #887's `seat` is the host's record of who approved; a writer may not
-  // drop it from a stored approval (spec D6).
-  if (prior !== undefined && prior.type === "approval") {
-    const priorSeat = (prior.payload as ApprovalPayload).seat;
-    const payload = annotation.payload as ApprovalPayload;
-    if (payload.seat !== priorSeat) {
-      const { seat: _dropped, ...rest } = payload;
-      annotation = {
-        ...annotation,
-        payload: priorSeat === undefined ? rest : { ...rest, seat: priorSeat },
-      };
-      changes++;
-    }
+  // An approval keeps its reviewer's byline, so everything it records (the
+  // decision, the content it covers, when, the note, #887's `seat`) stays as
+  // they recorded it: rewriting it here would sign off in their name.
+  if (prior !== undefined && prior.type === "approval" && approvalRecord(annotation) !== approvalRecord(prior)) {
+    annotation = { ...prior, replies: incoming.replies, spliceByteOffset: incoming.spliceByteOffset };
+    changes++;
   }
 
   const storedReplies = prior !== undefined ? [...prior.replies] : [];

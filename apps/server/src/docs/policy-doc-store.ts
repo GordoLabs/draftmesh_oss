@@ -22,16 +22,23 @@
 // first and answers `not_found` when it is denied, so a caller never learns a
 // path exists through a write's refusal.
 //
-// Phase 4 (p4-interfaces §9.2): a marker's `requires` holds against agents —
-// no agent closes, reassigns, lowers or lifts one, records an approval while a
-// held sign-off request is open, or drops one through save, rollback, remove
-// or import — and no doc-store operation by anyone touches the workspace
+// Phase 4 (p4-interfaces §9.2): a marker's `requires` holds against agents and
+// members' tokens (`isAutomated`) — neither closes, reassigns, lowers or lifts
+// one, records an approval while a held sign-off request is open, or drops one
+// through save, rollback, remove or import. Nor may either bring in a sign-off
+// as bytes: a save that adds one needs `approve`, and an import or rollback
+// that would is refused, since both keep the author written in it. And no
+// doc-store operation by anyone touches the workspace
 // policy file (`draftmesh.policy.yml`; the owner's door is the policy route).
 //
 // This module must not import the cloud choke-point (drizzle/pg).
 // ---------------------------------------------------------------------------
 
-import { parseMarkers, type Annotation, type PrincipalKind } from "@draftmesh/contracts";
+import {
+  quoteUntrustedName,
+  type Annotation,
+  type PrincipalKind,
+} from "@draftmesh/contracts";
 import type {
   DocError,
   DocPrincipal,
@@ -39,8 +46,10 @@ import type {
   DocStore,
   PatchMarkerBody,
 } from "@draftmesh/engine/docs/doc-store";
+import { introducedApprovals } from "@draftmesh/engine/docs/restamp-markers";
 import { isPolicyFilePath } from "@draftmesh/engine/policy/policy-file";
 import {
+  DOC_ACTIONS,
   ROLE_CAPABILITY,
   type Action,
   type DocAction,
@@ -54,10 +63,11 @@ import {
   gateMarkerPatch,
   heldRequirements,
   humanRequiredRequestError,
+  isAutomated,
   POLICY_DENIED_DETAIL,
   refusalFor,
   requirementsKept,
-  storedRequirements,
+  settledByWrite,
   type RequirementMarker,
 } from "./marker-gates.js";
 
@@ -141,6 +151,14 @@ export const POLICY_STORE_MEMBERS: Readonly<Record<keyof DocStore, PolicyMemberR
   roleAdmitted: rule("never", "none", "never"),
 };
 
+/** Why an agent's or a token's import is refused when a file carries a sign-off the document does not hold. */
+const importedSignOffDetail = (path: string): string =>
+  `${quoteUntrustedName(path)} contains sign-offs. Only a person signed in to DraftMesh can import recorded sign-offs.`;
+
+/** Why an agent's or a token's rollback is refused when it would bring back a sign-off the document no longer holds. */
+const REVIVED_SIGN_OFF_DETAIL =
+  "That version holds a sign-off this document no longer has. Only a person signed in to DraftMesh can restore it.";
+
 type Refused = { ok: false; error: DocError };
 const fail = (error: DocError): Refused => ({ ok: false, error });
 
@@ -161,7 +179,13 @@ export function decorateStoreWithPolicy(store: DocStore, opts: PolicyStoreOption
   const inner = store;
   const { caller, callerIds, policy, writePrincipal, writeStamp } = opts;
   const scoped = policy.pathScoped(caller);
-  const isAgent = caller.kind === "agent";
+  /** An agent, or a member's token: neither can make a decision a person must make. */
+  const automated = isAutomated(caller);
+  /** Path rules never narrow what a token reads, so only an agent's reads are filtered. */
+  const readScoped = scoped && caller.kind === "agent";
+  /** Whether a path rule may hold back `action` somewhere, for an act that cannot be judged path by path. */
+  const holdsBack = (action: Action): boolean =>
+    caller.kind === "agent" ? scoped : policy.pathScoped(caller, action);
 
   const denied = (action: Action, path: string | null, marker?: PolicyMarkerFacts) =>
     deniedVerdict(policy, caller, action, path, marker);
@@ -209,7 +233,38 @@ export function decorateStoreWithPolicy(store: DocStore, opts: PolicyStoreOption
   };
   /** An agent may not do `action` to a request that holds a requirement. */
   const requestRefusal = (action: string, marker: RequirementMarker): DocError =>
-    humanRequiredRequestError(action, marker);
+    humanRequiredRequestError(action, marker, caller);
+  /**
+   * Automated callers: what a whole-content write may not do to the decisions in a document. The
+   * store asks it under its write lock, about the exact bytes it would commit.
+   */
+  const guard =
+    (action: "edit" | "rollback" | "import"): NonNullable<DocPrincipal["writeGuard"]> =>
+    (path, before, after) => {
+      // Every held requirement stays: same id, type, open, no lower, same addressee — and a
+      // resolved request's no lower, for the day a person reopens it.
+      const lost = requirementsKept(before, after);
+      if (lost !== null) return requestRefusal(action, lost);
+      if (introducedApprovals(before, after).length > 0) {
+        // Rollback and import keep the author written in the bytes, so a sign-off they bring would
+        // stand in that person's name.
+        if (action === "rollback") return { code: "forbidden", detail: REVIVED_SIGN_OFF_DETAIL };
+        if (action === "import") return { code: "forbidden", detail: importedSignOffDetail(path) };
+        // A saved one takes the writer's stamp: a sign-off like any other.
+        const refusal = gate("approve", path, { type: "approval" });
+        if (refusal !== null) return refusal;
+        const held = heldRequirements(before).find((m) => m.type === "approval_request");
+        if (held !== undefined) return requestRefusal("approve", held);
+      }
+      return settledByWrite({ before, after, path, caller, callerIds, policy });
+    };
+  /** Automated callers: the refusal where a rule leaves edits to a person, for an act that changes text by another name. */
+  const editNeedsPerson = (path: string | null): DocError | null => {
+    const verdict = automated ? denied("edit", path) : null;
+    return verdict?.decision === "human_required" ? refusalFor(verdict, "edit", caller) : null;
+  };
+  const guardedBy = (action: "edit" | "rollback" | "import", principal: DocPrincipal): DocPrincipal =>
+    automated ? { ...principal, writeGuard: guard(action) } : principal;
 
   /** The principal a write is attributed to: the agent's, never the request's. */
   const writer = (principal: DocPrincipal): DocPrincipal => writePrincipal ?? principal;
@@ -252,7 +307,7 @@ export function decorateStoreWithPolicy(store: DocStore, opts: PolicyStoreOption
       const refusal = gate("read", null);
       if (refusal !== null) return fail(refusal);
       const page = await inner.list(query);
-      if (!scoped || !page.ok) return page;
+      if (!readScoped || !page.ok) return page;
       return {
         ok: true,
         value: { ...page.value, docs: page.value.docs.filter((d) => allowed("read", d.path)) },
@@ -265,7 +320,7 @@ export function decorateStoreWithPolicy(store: DocStore, opts: PolicyStoreOption
             const refusal = gate("read", null);
             if (refusal !== null) return fail(refusal);
             const rows = await listAll.call(inner);
-            if (!scoped || !rows.ok) return rows;
+            if (!readScoped || !rows.ok) return rows;
             return { ok: true, value: rows.value.filter((d) => allowed("read", d.path)) };
           },
     read: () => read,
@@ -276,7 +331,7 @@ export function decorateStoreWithPolicy(store: DocStore, opts: PolicyStoreOption
             if (allowed("read", path)) await recordRead.call(inner, path, versionId);
           },
     sweepReads: () =>
-      !scoped && seam !== undefined && seam.readsAs === inner.read && allowed("read", null)
+      !readScoped && seam !== undefined && seam.readsAs === inner.read && allowed("read", null)
         ? { readsAs: read, open: () => seam.open() }
         : undefined,
     readVersion: () => async (path, versionId) => {
@@ -309,7 +364,7 @@ export function decorateStoreWithPolicy(store: DocStore, opts: PolicyStoreOption
       const refusal = gate("read", null);
       if (refusal !== null) return fail(refusal);
       const page = await inner.queryMarkers(query, writer(principal), queryOpts);
-      if (!scoped || !page.ok) return page;
+      if (!readScoped || !page.ok) return page;
       return {
         ok: true,
         value: { ...page.value, items: page.value.items.filter((i) => allowed("read", i.docPath)) },
@@ -320,42 +375,23 @@ export function decorateStoreWithPolicy(store: DocStore, opts: PolicyStoreOption
       if (guarded !== null) return fail(guarded);
       const refusal = gatePath("edit", path);
       if (refusal !== null) return fail(refusal);
-      if (isAgent) {
-        // An agent's save keeps every held requirement byte-for-byte enough:
-        // same id, type, open, no lower, same addressee — and a resolved
-        // request's requirement no lower, for the day a person reopens it.
-        // `baseVersionId` is forwarded untouched, so the inner CAS catches a
-        // doc that moved.
+      if (automated && typeof body.content !== "string") {
         const current = await markersAt(path);
         if (!current.ok) return fail(current.error);
         const held = heldRequirements(current.value);
-        if (held[0] !== undefined && typeof body.content !== "string") {
-          return fail(requestRefusal("edit", held[0]));
-        }
-        if (typeof body.content === "string" && storedRequirements(current.value).length > 0) {
-          const lost = requirementsKept(current.value, parseMarkers(body.content).annotations);
-          if (lost !== null) return fail(requestRefusal("edit", lost));
-        }
+        if (held[0] !== undefined) return fail(requestRefusal("edit", held[0]));
       }
-      return inner.save(path, stamped(body), writer(principal));
+      return inner.save(path, stamped(body), guardedBy("edit", writer(principal)));
     },
     rollback: () => async (path, versionId, principal) => {
       const guarded = guardPolicyPath(path);
       if (guarded !== null) return fail(guarded);
-      const refusal = gatePath("rollback", path);
+      const refusal = gatePath("rollback", path) ?? editNeedsPerson(path);
       if (refusal !== null) return fail(refusal);
-      if (isAgent) {
-        const current = await markersAt(path);
-        if (!current.ok) return fail(current.error);
-        if (storedRequirements(current.value).length > 0) {
-          const target = await inner.readVersion(path, versionId);
-          if (!target.ok) return fail(target.error);
-          const after = target.value.encoding === "text" ? parseMarkers(target.value.content).annotations : [];
-          const lost = requirementsKept(current.value, after);
-          if (lost !== null) return fail(requestRefusal("rollback", lost));
-        }
-      }
-      return inner.rollback(path, versionId, acting(principal));
+      const actor = acting(principal);
+      // Without a principal there is nothing to carry the guard.
+      if (automated && actor === undefined) return fail(refusedWhenScoped);
+      return inner.rollback(path, versionId, actor === undefined ? undefined : guardedBy("rollback", actor));
     },
     addMarker: () => async (path, input, principal, scope) => {
       const guarded = guardPolicyPath(path);
@@ -366,7 +402,7 @@ export function decorateStoreWithPolicy(store: DocStore, opts: PolicyStoreOption
       // An agent may add `requires` (raising is allowed). A sign-off written as
       // a raw `approval` marker is held to recordApproval's request check, so
       // this door can never bypass it.
-      if (isAgent && input.type === "approval") {
+      if (automated && input.type === "approval") {
         const held = await heldApprovalRequest(path);
         if (held !== null) return fail(held);
       }
@@ -395,9 +431,10 @@ export function decorateStoreWithPolicy(store: DocStore, opts: PolicyStoreOption
     decideSuggestion: () => async (path, markerId, input, principal) => {
       const guarded = guardPolicyPath(path);
       if (guarded !== null) return fail(guarded);
-      const refusal = gatePath("decide", path, { type: "suggestion" });
+      const refusal =
+        gatePath("decide", path, { type: "suggestion" }) ?? (input.action === "reject" ? null : editNeedsPerson(path));
       if (refusal !== null) return fail(refusal);
-      return inner.decideSuggestion(path, markerId, stamped(input), writer(principal));
+      return inner.decideSuggestion(path, markerId, stamped(input), guardedBy("edit", writer(principal)));
     },
     recordApproval: () => async (path, input, principal) => {
       const guarded = guardPolicyPath(path);
@@ -407,11 +444,11 @@ export function decorateStoreWithPolicy(store: DocStore, opts: PolicyStoreOption
       // Both admitting doors (the rule/role allow and the addressee door) end
       // here: no agent records a sign-off while a held sign-off request is open.
       const forward = async () => {
-        if (isAgent) {
+        if (automated) {
           const held = await heldApprovalRequest(path);
           if (held !== null) return fail(held);
         }
-        return inner.recordApproval(path, input, writer(principal));
+        return inner.recordApproval(path, input, opts.tokenPrincipal ?? writer(principal));
       };
       const verdict = denied("approve", path, { type: "approval" });
       if (verdict === null) return forward();
@@ -442,7 +479,15 @@ export function decorateStoreWithPolicy(store: DocStore, opts: PolicyStoreOption
     rename: () => async (input, principal) => {
       const guarded = guardPolicyPath(input.from, input.to);
       if (guarded !== null) return fail(guarded);
-      if (scoped) return fail(refusedWhenScoped);
+      if (readScoped) return fail(refusedWhenScoped);
+      if (automated && caller.kind === "member") {
+        // A token's rename: it edits any document that links here, and it must not carry a document
+        // out from under a rule to do there what the rule holds back.
+        const moves = DOC_ACTIONS.some(
+          (a) => policy.evaluate(caller, a, input.from) !== policy.evaluate(caller, a, input.to)
+        );
+        if (moves || holdsBack("rename") || holdsBack("edit")) return fail(refusedWhenScoped);
+      }
       for (const path of [input.from, input.to]) {
         const hidden = gate("read", path);
         if (hidden !== null) return fail(hidden);
@@ -450,6 +495,11 @@ export function decorateStoreWithPolicy(store: DocStore, opts: PolicyStoreOption
       for (const path of [null, input.from, input.to]) {
         const refusal = gate("rename", path);
         if (refusal !== null) return fail(refusal);
+      }
+      if (automated) {
+        // It rewrites links in other documents.
+        const edit = editNeedsPerson(null);
+        if (edit !== null) return fail(edit);
       }
       return inner.rename(input, acting(principal));
     },
@@ -459,7 +509,7 @@ export function decorateStoreWithPolicy(store: DocStore, opts: PolicyStoreOption
       const refusal = gatePath("delete", path);
       if (refusal !== null) return fail(refusal);
       if (innerRemove === undefined) return fail({ code: "not_found" });
-      if (isAgent) {
+      if (automated) {
         const current = await markersAt(path);
         if (!current.ok) return fail(current.error);
         const held = heldRequirements(current.value);
@@ -484,7 +534,7 @@ export function decorateStoreWithPolicy(store: DocStore, opts: PolicyStoreOption
             const refusal = gate("restore", null);
             if (refusal !== null) return fail(refusal);
             const page = await listDeleted.call(inner, query);
-            if (!scoped || !page.ok) return page;
+            if (!readScoped || !page.ok) return page;
             return {
               ok: true,
               value: { ...page.value, items: page.value.items.filter((i) => allowed("read", i.path)) },
@@ -494,7 +544,7 @@ export function decorateStoreWithPolicy(store: DocStore, opts: PolicyStoreOption
       exportSnapshot === undefined
         ? undefined
         : async (versionId) => {
-            if (scoped) return fail(refusedWhenScoped);
+            if (holdsBack("export")) return fail(refusedWhenScoped);
             const refusal = gate("export", null);
             if (refusal !== null) return fail(refusal);
             return exportSnapshot.call(inner, versionId);
@@ -504,7 +554,7 @@ export function decorateStoreWithPolicy(store: DocStore, opts: PolicyStoreOption
         ? undefined
         : async (input) => {
             // Throwing refuses the export (the route's audit rule).
-            if (scoped || !allowed("export", null)) {
+            if (holdsBack("export") || !allowed("export", null)) {
               throw new Error("workspace export refused by this server's policy");
             }
             await recordWorkspaceExport.call(inner, input);
@@ -516,12 +566,22 @@ export function decorateStoreWithPolicy(store: DocStore, opts: PolicyStoreOption
             const files = Array.isArray(input?.files) ? input.files : [];
             const guarded = guardPolicyPath(...files.map((f) => f.path));
             if (guarded !== null) return fail(guarded);
-            if (scoped) return fail(refusedWhenScoped);
+            if (readScoped) return fail(refusedWhenScoped);
             const refusal = gate("import", null);
             if (refusal !== null) return fail(refusal);
+            if (automated) {
+              // An import overwrites documents, so each path answers for itself.
+              for (const file of files) {
+                const refused = gate("import", file.path);
+                if (refused !== null) return fail(refused);
+                // A rule on `edit` holds here too; a role that lacks it may still be allowed to import.
+                const edit = denied("edit", file.path);
+                if (edit !== null && edit.source !== "role") return fail(refusalFor(edit, "edit", caller));
+              }
+            }
             // After the gate, so a refused caller never learns from the answer
             // which paths hold a requirement.
-            if (isAgent) {
+            if (automated) {
               for (const file of files) {
                 const current = await markersAt(file.path);
                 if (!current.ok) return fail(current.error);
@@ -529,7 +589,7 @@ export function decorateStoreWithPolicy(store: DocStore, opts: PolicyStoreOption
                 if (held[0] !== undefined) return fail(requestRefusal("import", held[0]));
               }
             }
-            return importFiles.call(inner, input, writer(principal));
+            return importFiles.call(inner, input, guardedBy("import", opts.tokenPrincipal ?? writer(principal)));
           },
     exportRefusal: () => inner.exportRefusal,
     importRefusal: () => inner.importRefusal,
