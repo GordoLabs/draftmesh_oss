@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import type { DeployerApi } from "../shared/contract";
 import { App } from "./app";
 import { CrashScreen } from "./crash";
-import { createFakeApi, PREVIEWS } from "./fake-api";
+import { createFakeApi, createFakeServer, PREVIEWS } from "./fake-api";
 
 const root = createRoot(document.getElementById("root")!);
 const api = (window as { deployer?: DeployerApi }).deployer;
@@ -16,10 +16,12 @@ if (api) {
   // Looking at the screens in a browser: &stage=<a key of PREVIEWS>.
   const stage = query.get("stage") ?? "welcome";
   const deployments = PREVIEWS[stage]?.() ?? [];
+  const server = query.get("edition") === "server" ? createFakeServer() : undefined;
   root.render(
     <App
-      api={createFakeApi({ deployments, awsProfiles: ["default", "work"], dns: stage === "wrong-dns" ? "wrong" : "resolved" })}
-      initialRoute={stage === "where" ? { at: "new" } : stage !== "home" && deployments[0] ? { at: "open", id: deployments[0].id } : { at: "home" }}
+      server={server}
+      api={createFakeApi({ edition: server ? "server" : "app", deployments, awsProfiles: ["default", "work"], dns: stage === "wrong-dns" ? "wrong" : "resolved" })}
+      initialRoute={stage === "where" ? { at: "new", product: "draftmesh" } : stage === "source" || stage === "people" ? { at: stage } : stage !== "home" && deployments[0] ? { at: "open", id: deployments[0].id } : { at: "home" }}
     />,
   );
 } else {

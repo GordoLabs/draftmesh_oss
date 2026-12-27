@@ -5,7 +5,7 @@ import {
   type AppInfo, type DeployerApi, type DeploymentSettings, type DeploymentView, type DnsCredentials, type DnsHost, type DnsProviderId, type DnsZone, type FieldErrors, type LinkId, type UserError,
 } from "../../shared/contract";
 import { hasProxyCertificate, hostZones } from "../steps";
-import { Button, Checkbox, LinkButton, Panel, RadioCards, SelectField, TextField, useFocusInvalid, type Runner } from "../ui";
+import { Button, Checkbox, LinkButton, Panel, RadioCards, SelectField, TextField, useFocusInvalid, useSay, type Runner } from "../ui";
 import { Instruction } from "./connect";
 
 interface Base {
@@ -96,6 +96,7 @@ function useDnsForm({ api, runner, view }: Base, provider: DnsProviderId) {
 type DnsForm = ReturnType<typeof useDnsForm>;
 
 function DnsFields({ api, runner, info, form, onConnect }: Pick<Base, "api" | "runner"> & { info: AppInfo | null; form: DnsForm; onConnect: () => void }) {
+  const say = useSay();
   const { provider } = form;
   const guide = GUIDES[provider];
   const busy = runner.busy !== null;
@@ -116,7 +117,7 @@ function DnsFields({ api, runner, info, form, onConnect }: Pick<Base, "api" | "r
         </Instruction>
       </ol>
       <Checkbox
-        label="Remember on this computer" checked={form.remember} onChange={form.setRemember} disabled={!info?.canRemember}
+        label={say("Remember on this computer")} checked={form.remember} onChange={form.setRemember} disabled={!info?.canRemember}
         hint={info && !info.canRemember
           ? "This computer has no protected place to keep sign-in details, so the app asks for them each time you open it."
           : "Kept encrypted. If you leave this off, the app asks again when it has to change or delete the record later."}

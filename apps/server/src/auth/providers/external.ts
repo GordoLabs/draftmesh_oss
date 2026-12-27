@@ -45,7 +45,7 @@ import {
   PAGE_SECURITY_HEADERS,
   readForm,
   renderMessagePage,
-  sendPage,
+  pageSender,
   sendRedirect,
   tokensEqual,
 } from "./builtin-pages.js";
@@ -302,6 +302,7 @@ export function createExternalAuthProvider(
   // ---- pages -------------------------------------------------------------
 
   /** A message page. Values are passed raw: renderMessagePage escapes title, message and link. */
+  const sendPage = pageSender(ctx.product);
   const page = (
     req: Req,
     res: Res,
@@ -643,7 +644,7 @@ export function createExternalAuthProvider(
         res,
         200,
         "You're invited",
-        `You're invited to DraftMesh as ${invite.role}${forEmail}. Sign in with ${upstream.label} to accept.`,
+        `You're invited to DraftMesh as ${ctx.product?.roles[invite.role] ?? invite.role}${forEmail}. Sign in with ${upstream.label} to accept.`,
         { href: `/auth/invite?token=${encodeURIComponent(token)}&continue=1`, text: `Continue with ${upstream.label}` },
       );
       return;

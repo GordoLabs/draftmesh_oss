@@ -1,11 +1,15 @@
 // An in-memory DeployerApi for tests and for looking at the screens in a browser (?preview=1). It
 // keeps the contract's rules: stages move on their own, and calls are refused in the wrong stage.
 import type {
-  Choice, Credentials, DeployerApi, DeploymentSettings, DeploymentView, DnsHost, DnsProviderId, DnsZone, FieldErrors, Finishing, LinkId, ProgressStep,
-  Result, SettingsInput, Stage, TargetId, TargetOptions, UserError,
+  AppInfo, Choice, Credentials, DeployerApi, DeploymentSettings, DeploymentView, DnsHost, DnsProviderId, DnsZone, FieldErrors, Finishing, LinkId, ProgressStep,
+  Result, SettingsInput, SourceView, Stage, TargetId, TargetOptions, UserError,
 } from "../shared/contract";
+import type { Me } from "../shared/server-contract";
+import type { ServerSession } from "./screens/people";
 
 export interface FakeOptions {
+  edition?: AppInfo["edition"];
+  source?: Partial<SourceView>;
   /** Milliseconds between automatic transitions. */
   tick?: number;
   deployments?: DeploymentView[];
@@ -128,19 +132,24 @@ const finishing = (change: Partial<Finishing> = {}): Finishing => ({
   ...change,
 });
 
+const PUBLIC_SOURCE: SourceView = {
+  repository: "https://github.com/GordoLabs/draftmesh_oss", branch: "main", isDefault: true, token: "none", commit: COMMIT,
+  checkedAt: "2026-01-15T10:00:00.000Z", problem: null,
+};
+
 const BLANK: DeploymentSettings = {
   domain: "", name: "draftmesh", region: "", zone: "", size: "", diskGb: 20, dnsZone: "", dnsHost: null, onlyCloudflare: true,
-  signIn: { kind: "builtin" }, image: { kind: "release" },
+  signIn: { kind: "builtin" }, image: { kind: "release" }, allowedNetworks: [],
 };
 
 export function fakeView(change: Partial<DeploymentView> = {}): DeploymentView {
   return {
-    id: "d1", target: "digitalocean", stage: "draft", createdAt: "2026-01-15T10:00:00.000Z",
+    id: "d1", product: "draftmesh", target: "digitalocean", stage: "draft", createdAt: "2026-01-15T10:00:00.000Z",
     settings: BLANK, hasClientSecret: false, credentials: "missing", accountLabel: null, hasResources: false,
     dnsConnected: [], ownsDnsRecord: false, dnsLeft: [],
     url: "", progress: [], review: null, finishing: null, error: null, problem: null, removalFailed: false,
     canAbandon: false, canDiscard: false, diskFixed: false, sshOpen: false, webLimit: null, canLimitWeb: change.target !== "server",
-    releaseCommit: COMMIT, upgradeAvailable: false, ...change,
+    releaseCommit: COMMIT, repository: PUBLIC_SOURCE.repository, upgradeAvailable: false, ...change,
   };
 }
 
@@ -179,7 +188,16 @@ const finished = finishing({
 });
 
 /** The states ?stage= can open. */
+const DEPLOYER: Partial<DeploymentView> = {
+  product: "deployer", url: "https://deploy.example.com",
+  settings: { ...settled.settings!, domain: "deploy.example.com", name: "draftmesh-deployer", allowedNetworks: ["203.0.113.0/24"] },
+};
+
 export const PREVIEWS: Record<string, () => DeploymentView[]> = {
+  "deployer-address": () => [fakeView({ product: "deployer", credentials: "session", accountLabel: "Example team" })],
+  "deployer-review": () => [fakeView({ ...settled, ...DEPLOYER, stage: "review", canDiscard: true, review: reviewFor("digitalocean", true) })],
+  "deployer-finishing": () => [fakeView({ ...created("session"), ...DEPLOYER, stage: "finishing", diskFixed: true, finishing: finishing() })],
+  "deployer-ready": () => [fakeView({ ...created("session"), ...DEPLOYER, stage: "ready", diskFixed: true, finishing: finished, upgradeAvailable: true })],
   welcome: () => [],
   home: () => [
     fakeView({ ...created("missing"), stage: "ready", diskFixed: true }),
@@ -294,6 +312,7 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
   const zones = options.zones ?? [{ value: "example.com", label: "example.com" }];
   const dnsZones = options.dnsZones ?? [CLOUDFLARE.zone];
   let nextId = views.size + 1;
+  let source: SourceView = { ...PUBLIC_SOURCE, ...options.source };
   let { applyError, destroyError, dnsError, gone: missing } = options;
   /** Deployments whose site has been up: what a dropped plan goes back to. */
   const sound = new Set([...views.values()].filter((v) => v.stage === "ready").map((v) => v.id));
@@ -430,8 +449,21 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
 
   const api: DeployerApi = {
     appInfo: async () => ({
-      version: "0.1.0", platform: "darwin", releaseCommit: COMMIT, canRemember: options.canRemember ?? true,
+      edition: options.edition ?? "app", version: "0.1.0", platform: "darwin", canRemember: options.canRemember ?? true,
     }),
+    source: async () => source,
+    async saveSource({ repository, branch, token }) {
+      await pause();
+      if (repository.includes("missing")) return fail("There is no such branch, or the repository is private.", "Check both names.");
+      if (!repository.includes("/")) return fail("The repository could not be saved.", "Correct the marked fields.", { repository: "Enter owner/name." });
+      const isDefault = repository === PUBLIC_SOURCE.repository && branch === PUBLIC_SOURCE.branch;
+      source = { ...source, repository, branch, isDefault, token: token ? "saved" : token === undefined ? source.token : "none", problem: null };
+      return { ok: true, value: source };
+    },
+    async checkSource() {
+      await pause();
+      return source;
+    },
     list: async () => [...views.values()],
     onChange(listener) {
       changed.add(listener);
@@ -441,8 +473,8 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
       removed.add(listener);
       return () => void removed.delete(listener);
     },
-    async create(target) {
-      const view = fakeView({ id: `d${nextId++}`, target });
+    async create(target, product = "draftmesh") {
+      const view = fakeView({ id: `d${nextId++}`, target, product });
       views.set(view.id, view);
       return { ok: true, value: view };
     },
@@ -600,4 +632,46 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
     ]),
   ) as unknown as DeployerApi;
   return { ...recorded, calls, patch };
+}
+
+/** The people of a pretend Deployer server, for the same two uses. */
+export function createFakeServer(access: Me["access"] = "owner"): ServerSession & { calls: { method: string; args: unknown[] }[] } {
+  const calls: { method: string; args: unknown[] }[] = [];
+  const me: Me = { id: "m1", name: "Ada Example", email: "ada@example.com", access };
+  let people: Me[] = [
+    me,
+    { id: "m2", name: "Bo Example", email: "bo@example.com", access: "admin" },
+    { id: "m3", name: "Cy Example", email: "cy@example.com", access: "waiting" },
+  ];
+  let invites = [{ id: "i1", email: "di@example.com", expiresAt: "2026-02-01T10:00:00.000Z" }];
+  const note = (method: string, ...args: unknown[]): void => void calls.push({ method, args });
+  return {
+    me, calls,
+    signOut: () => note("signOut"),
+    admin: {
+      me: async () => me,
+      people: async () => ({ people, invites }),
+      async invite(email) {
+        note("invite", email);
+        if (!email.includes("@")) return fail("Nobody was invited.", "Correct the address.", { email: "That email address is not valid." });
+        invites = [...invites, { id: `i${invites.length + 1}`, email, expiresAt: "2026-02-01T10:00:00.000Z" }];
+        return { ok: true, value: { link: "https://deploy.example.com/auth/invite?token=example" } };
+      },
+      async cancelInvite(id) {
+        note("cancelInvite", id);
+        invites = invites.filter((i) => i.id !== id);
+        return done;
+      },
+      async setAccess(id, grant) {
+        note("setAccess", id, grant);
+        people = people.map((p) => (p.id === id ? { ...p, access: grant } : p));
+        return done;
+      },
+      activity: async () => [
+        { at: "2026-01-15T10:20:00.000Z", who: "bo@example.com", action: "apply", about: "docs.example.com", ok: true },
+        { at: "2026-01-15T10:05:00.000Z", who: "ada@example.com", action: "setAccess", about: "bo@example.com: admin", ok: true },
+        { at: "2026-01-15T10:00:00.000Z", who: "bo@example.com", action: "connect", about: "docs.example.com", ok: false },
+      ],
+    },
+  };
 }

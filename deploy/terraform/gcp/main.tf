@@ -99,6 +99,8 @@ module "bootstrap" {
   domain         = var.domain
   image          = var.image
   build_from_git = var.build_from_git
+  build_target   = var.build_target
+  git_token      = var.git_token
   extra_env      = var.extra_env
   data_device    = "/dev/disk/by-id/google-draftmesh-data"
 }

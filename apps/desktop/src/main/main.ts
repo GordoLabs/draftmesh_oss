@@ -1,24 +1,15 @@
 // The Electron shell: one window, our own pages only, and the manager behind a checked IPC table.
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, protocol, safeStorage, session, shell } from "electron";
 import { mkdirSync } from "node:fs";
-import { resolve4, resolveNs } from "node:dns/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
-import { createDnsProviders } from "../dns";
-import { fetchCloudflareRanges } from "../dns/cloudflare-ranges";
-import { detectDns } from "../dns/detect";
-import { createStore } from "../engine/store";
-import { createTerraform } from "../engine/terraform";
 import type { AppInfo } from "../shared/contract";
 import type { SecretBox } from "../shared/internal";
-import { RELEASE_COMMIT } from "../shared/release";
-import { createSsh } from "../ssh/client";
-import { createFinisher } from "../ssh/finisher";
-import { createOnboarding } from "../ssh/onboarding";
-import { createTargets, extraEnv, listAwsProfiles, validateSettings } from "../targets";
+import { listAwsProfiles } from "../targets";
 import { serveAsset } from "./assets";
+import { buildManager } from "./build-manager";
 import { CALL_NAMES, CHANGED, REMOVED, channelOf, dispatch, isTrustedSender } from "./ipc";
-import { createManager, type Manager } from "./manager";
+import type { Manager } from "./manager";
 import { APP_ORIGIN, APP_SCHEME } from "./origin";
 import { createPicker } from "./picker";
 
@@ -128,37 +119,22 @@ async function chooseFile(purpose: "gcp-key" | "ssh-key"): Promise<string | null
   return picked.canceled ? null : picked.filePaths[0] ?? null;
 }
 
-function buildManager(): Manager {
+function startManager(): Manager {
   const resources = app.isPackaged ? process.resourcesPath : null;
-  const data = app.getPath("userData");
-  const ssh = createSsh();
-  return createManager({
-    store: createStore({
-      root: join(data, "deployments"),
-      templatesDir: resources ? join(resources, "terraform") : join(__dirname, "../../../deploy/terraform"),
-      locksDir: resources ? join(resources, "locks") : join(__dirname, "../locks"),
-      box: secretBox,
-    }),
-    terraform: createTerraform({ toolsDir: join(data, "tools"), fetchFn: (input, init) => net.fetch(input as string, init) }),
-    targets: createTargets(),
-    dns: createDnsProviders(),
-    detectDns: (domain) => detectDns(resolveNs, domain),
-    onboarding: createOnboarding(),
-    finisher: createFinisher({ ssh }),
-    validateSettings,
-    extraEnv,
+  return buildManager({
+    edition: "app",
+    data: app.getPath("userData"),
+    templatesDir: resources ? join(resources, "terraform") : join(__dirname, "../../../deploy/terraform"),
+    locksDir: resources ? join(resources, "locks") : join(__dirname, "../locks"),
+    box: secretBox,
+    fetchFn: (input, init) => net.fetch(input as string, init),
     awsProfiles: listAwsProfiles,
     picker: createPicker(chooseFile),
-    resolve4,
-    cloudflareRanges: () => fetchCloudflareRanges(),
     version: app.getVersion(),
     platform: process.platform as AppInfo["platform"],
-    releaseCommit: RELEASE_COMMIT,
-    canRemember: secretBox.available,
     openExternal: (url) => shell.openExternal(url),
     copyText: (text) => clipboard.writeText(text),
     revealFolder: async (path) => void (await shell.openPath(path)),
-    now: () => new Date(),
     onChange: (view) => send(CHANGED, view),
     onRemoved: (id) => send(REMOVED, id),
   });
@@ -171,7 +147,7 @@ async function run(): Promise<void> {
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, answer) => answer(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
 
-  const running = (manager = buildManager());
+  const running = (manager = startManager());
   for (const name of CALL_NAMES) {
     ipcMain.handle(channelOf(name), (event, ...args: unknown[]) => {
       if (!isTrustedSender(event)) throw new Error("Refused");

@@ -1,7 +1,7 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { AppInfo, Credentials, DeployerApi, DeploymentView, FieldErrors, PickedFile } from "../../shared/contract";
 import { TARGETS } from "../steps";
-import { Button, Checkbox, FileField, LinkButton, Page, Panel, RadioCards, TextField, useFocusInvalid, type PageAction, type Runner } from "../ui";
+import { Button, Checkbox, FileField, LinkButton, Page, Panel, RadioCards, TextField, useFocusInvalid, useSay, type PageAction, type Runner } from "../ui";
 
 interface Secrets {
   token: string;
@@ -28,6 +28,7 @@ export function Connect({ api, runner, view, info, back, onDone }: {
   api: DeployerApi; runner: Runner; view: DeploymentView; info: AppInfo | null; back?: PageAction; onDone: () => void;
 }) {
   const { target } = view;
+  const say = useSay();
   const [again, setAgain] = useState(false);
   const [secrets, setSecrets] = useState(NO_SECRETS);
   const [awsKind, setAwsKind] = useState<"keys" | "profile">("keys");
@@ -233,7 +234,7 @@ export function Connect({ api, runner, view, info, back, onDone }: {
                   <p>If you are new there, create an account and add a payment method.</p>
                   <LinkButton api={api} link="aws-signup" runner={runner}>Create an account</LinkButton>
                 </Instruction>
-                <Instruction title="Create a user for this app">
+                <Instruction title="Create a user for the Deployer">
                   <p>In IAM, create a user named draftmesh and attach the policy <b>AmazonEC2FullAccess</b>. To let the app create the address record for you, attach <b>AmazonRoute53FullAccess</b> too.</p>
                   <LinkButton api={api} link="aws-keys" runner={runner}>Open the IAM users page</LinkButton>
                 </Instruction>
@@ -313,10 +314,12 @@ export function Connect({ api, runner, view, info, back, onDone }: {
 
       {target !== "server" && (
         <Checkbox
-          label="Remember on this computer" checked={remember} onChange={setRemember} disabled={!info?.canRemember}
+          label={say("Remember on this computer")} checked={remember} onChange={setRemember} disabled={!info?.canRemember}
           hint={info && !info.canRemember
             ? "This computer has no protected place to keep sign-in details, so the app asks for them each time you open it."
-            : "Kept encrypted. If you leave this off, the app asks again the next time you open it and make a change."}
+            : info?.edition === "server"
+              ? "Kept encrypted. If you leave this off, they are forgotten when the Deployer restarts. Either way, every administrator can use them here."
+              : "Kept encrypted. If you leave this off, the app asks again the next time you open it and make a change."}
         />
       )}
     </Page>

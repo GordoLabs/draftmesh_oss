@@ -4,6 +4,9 @@ An Electron app that sets up a DraftMesh server for somebody who does not use a 
 the Terraform in [`deploy/terraform`](../../deploy/terraform/README.md). What it does for its user is in
 [docs/deployment.md](../../docs/deployment.md#deploy-with-the-desktop-app); this page is for working on it.
 
+The same code also runs as a server that administrators open in a browser:
+[docs/deployment.md](../../docs/deployment.md#deploy-the-deployer-as-a-server).
+
 ## Layout
 
 | Path | What it holds |
@@ -15,7 +18,8 @@ the Terraform in [`deploy/terraform`](../../deploy/terraform/README.md). What it
 | `src/targets/` | One adapter for each place to deploy to. |
 | `src/dns/` | One client for each DNS provider, and the rules for changing somebody's address record. |
 | `src/ssh/` | SSH, the checks on an existing server, and the steps after an apply. |
-| `src/renderer/` | The window (React). `static/index.html` is its page. |
+| `src/renderer/` | The window (React), the same for both editions. `static/index.html` is its page in the app, `static/server.html` on a server. |
+| `src/web/` | The server edition: sign-in, administrators, HTTP and its settings. `src/shared/server-contract.ts` is what it adds to the contract. |
 | `locks/` | The Terraform provider lock files shipped with the app, `<target>.terraform.lock.hcl`. |
 | `build.mjs`, `scripts/` | Bundling, starting and packaging. |
 | `electron-builder.yml`, `build-resources/` | The installers and their icons. |
@@ -25,6 +29,9 @@ Rules that hold everywhere:
 - The window never gets a secret back, never names a file path and never sends a command.
 - No text in the app asks the user to run a command or install a tool.
 - A deployment's folder holds a frozen copy of the templates. Only an upgrade replaces it.
+- What differs between the editions is asked of `edition`. `src/shared/wording.ts` rewrites messages that speak of "this computer" for the server.
+- The server edition checks every call on the server: who asks, from where, and the arguments (the checks in `src/main/ipc.ts`).
+- A dialog with a form goes outside `Page`, which is a form. Browsers drop the submit of a nested one; jsdom does not.
 - Tests use fakes and temporary folders: no network, no Docker, no Terraform, no cloud account.
 
 ## Run and test
@@ -43,11 +50,23 @@ pnpm's approved build scripts, because the container image installs this whole w
 The app keeps its deployments in Electron's `userData` folder. To work beside a real installation, set
 `DRAFTMESH_DEPLOYER_USER_DATA` to the absolute path of another folder.
 
+### The server edition
+
+```sh
+node apps/desktop/build.mjs --server
+DRAFTMESH_DEPLOYER_DATA=/tmp/deployer node apps/desktop/dist-server/server.cjs
+```
+
+It listens on `http://127.0.0.1:4400` and prints the link that creates the owner account. The image is the `deployer`
+stage of the root `Dockerfile`. Keep the line `FROM … AS deployer` as it is: the app looks for it in a repository before it
+offers to deploy the Deployer from there.
+
 ### The commit new servers run
 
-New servers build DraftMesh from a commit of the public repository. The bundle carries its id: the newest
+New servers build DraftMesh from the newest commit on the chosen repository and branch (`src/engine/source.ts`), the public `main` by default.
+The bundle carries a commit of the public repository for when that has never been read: the newest
 commit your branch shares with `origin/main`, or `DRAFTMESH_RELEASE_COMMIT` (40 hex characters). The commit must
-be pushed to the public repository, or every new server fails to build. The build prints the one it used.
+be pushed to the public repository, or a server that uses it fails to build. The build prints the one it used.
 
 ## Package
 

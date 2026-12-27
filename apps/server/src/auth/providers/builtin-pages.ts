@@ -20,6 +20,7 @@ import { timingSafeEqual } from "node:crypto";
 import type * as http from "node:http";
 import type { InviteRole } from "@draftmesh/platform/meta/meta-store";
 import type {
+  AuthProduct,
   AuthProviderContext,
   BuiltinAuthCore,
   BuiltinAuthError,
@@ -232,6 +233,8 @@ export function renderInviteForm(input: {
   token: string;
   csrf: string;
   role: InviteRole;
+  /** What the role is called, when it is not one for documents. */
+  roleText?: string;
   /** The invite's bound email (prefilled, read-only), or null for an open invite. */
   boundEmail: string | null;
   email?: string;
@@ -242,8 +245,8 @@ export function renderInviteForm(input: {
   return layout(
     "Accept your invitation",
     "<h1>Join DraftMesh</h1>" +
-      `<p>You're invited to join as ${escapeHtml(roleDescription(input.role))}.</p>` +
-      `<p class="muted">Role: <strong>${escapeHtml(input.role)}</strong></p>` +
+      `<p>You're invited to join as ${escapeHtml(input.roleText ?? roleDescription(input.role))}.</p>` +
+      (input.roleText !== undefined ? "" : `<p class="muted">Role: <strong>${escapeHtml(input.role)}</strong></p>`) +
       errorBlock(input.error) +
       '<form method="post" action="/auth/invite">' +
       hidden("csrf", input.csrf) +
@@ -463,6 +466,12 @@ export function sendPage(
   else res.end(body);
 }
 
+/** sendPage for one product. Applied to the finished page, so no text can be missed. */
+export function pageSender(product: AuthProduct | undefined): typeof sendPage {
+  if (product === undefined) return sendPage;
+  return (req, res, status, html, setCookie) => sendPage(req, res, status, html.replaceAll("DraftMesh", product.name), setCookie);
+}
+
 export function sendRedirect(
   req: http.IncomingMessage,
   res: http.ServerResponse,
@@ -553,6 +562,7 @@ export function createBuiltinRoutes(
   ctx: AuthProviderContext,
   opts: { trustedProxy?: boolean; allowRegistration?: boolean } = {},
 ): BuiltinRoutes {
+  const sendPage = pageSender(ctx.product);
   const trustedProxy = opts.trustedProxy === true;
   const allowRegistration = opts.allowRegistration === true;
   const routeSet: ReadonlySet<string> = new Set([...BUILTIN_ROUTES, ...(allowRegistration ? REGISTER_ROUTES : [])]);
@@ -735,7 +745,7 @@ export function createBuiltinRoutes(
       return;
     }
     const { csrf, setCookie } = await ensureFormCsrf(core, ctx, req);
-    sendPage(req, res, 200, renderInviteForm({ token, csrf, role: info.value.role, boundEmail: info.value.email }), setCookie);
+    sendPage(req, res, 200, renderInviteForm({ token, csrf, role: info.value.role, roleText: ctx.product?.roles[info.value.role], boundEmail: info.value.email }), setCookie);
   };
 
   const postInvite = async (req: Req, res: Res): Promise<void> => {
@@ -757,7 +767,7 @@ export function createBuiltinRoutes(
         req,
         res,
         400,
-        renderInviteForm({ token, csrf: form.csrf, role: info.value.role, boundEmail: info.value.email, email, displayName, error }),
+        renderInviteForm({ token, csrf: form.csrf, role: info.value.role, roleText: ctx.product?.roles[info.value.role], boundEmail: info.value.email, email, displayName, error }),
       );
     };
 

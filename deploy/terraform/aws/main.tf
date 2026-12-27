@@ -137,6 +137,8 @@ module "bootstrap" {
   domain         = var.domain
   image          = var.image
   build_from_git = var.build_from_git
+  build_target   = var.build_target
+  git_token      = var.git_token
   extra_env      = var.extra_env
   # A Nitro instance shows an EBS volume as an NVMe disk named after the volume id.
   data_device = "/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${replace(aws_ebs_volume.data.id, "-", "")}"

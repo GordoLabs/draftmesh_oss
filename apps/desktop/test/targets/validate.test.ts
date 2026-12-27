@@ -10,6 +10,9 @@ const oidc = (over: Partial<Extract<SignInSettings, { kind: "oidc" }>> = {}): Si
   kind: "oidc", issuer: "https://id.example.com/realms/team", clientId: "draftmesh", name: "Example ID", ...over,
 });
 
+const env = (of: SettingsInput, secret: string) =>
+  extraEnv({ product: "draftmesh", repository: "https://github.com/GordoLabs/draftmesh_oss", branch: "main", settings: of }, secret);
+
 describe("validateSettings", () => {
   it.each<[string, Partial<SettingsInput>]>([
     ["defaults", {}],
@@ -109,8 +112,8 @@ describe("WorkOS sign-in", () => {
   });
 
   it("gives the server its settings", () => {
-    const env = extraEnv(settings({ signIn: workos() }), "sk_example");
-    expect(env).toEqual({
+    const given = env(settings({ signIn: workos() }), "sk_example");
+    expect(given).toEqual({
       DRAFTMESH_AUTH_PROVIDER: "workos",
       DRAFTMESH_WORKOS_CLIENT_ID: "client_example",
       DRAFTMESH_WORKOS_API_KEY: "sk_example",
@@ -119,16 +122,38 @@ describe("WorkOS sign-in", () => {
       DRAFTMESH_WORKOS_AUTHKIT_DOMAIN: "example.authkit.app",
       DRAFTMESH_WORKOS_NAME: "Acme",
     });
-    expect(Object.keys(extraEnv(settings({ signIn: workos({ organizationId: "", authkitDomain: "", name: "" }) }), "sk_example")).sort()).toEqual([
+    expect(Object.keys(env(settings({ signIn: workos({ organizationId: "", authkitDomain: "", name: "" }) }), "sk_example")).sort()).toEqual([
       "DRAFTMESH_AUTH_PROVIDER", "DRAFTMESH_WORKOS_API_KEY", "DRAFTMESH_WORKOS_CLIENT_ID",
     ]);
   });
 });
 
+describe("a Deployer", () => {
+  const networks = (...allowedNetworks: string[]) => validateSettings("server", settings({ allowedNetworks }), "deployer").allowedNetworks;
+
+  it("takes addresses and ranges, and names the one that is wrong", () => {
+    expect(networks()).toBeUndefined();
+    expect(networks("203.0.113.0/24", "198.51.100.7", "2001:db8::/32")).toBeUndefined();
+    for (const wrong of ["office", "203.0.113.0/33", "203.0.113.0/", "203.0.113.0/24/1", "203.0.113", "fe80::1%eth0"]) {
+      expect(networks("203.0.113.0/24", wrong)).toContain(`"${wrong}"`);
+    }
+  });
+
+  it("gets its networks, and the source of the Deployer that sets it up", () => {
+    const deployer = { product: "deployer", repository: "https://github.example.com/team/draftmesh", branch: "stable" } as const;
+    expect(extraEnv({ ...deployer, settings: settings({ allowedNetworks: ["203.0.113.0/24", "2001:db8::/32"] }) }, undefined)).toEqual({
+      DRAFTMESH_DEPLOYER_ALLOWED_NETWORKS: "203.0.113.0/24,2001:db8::/32",
+      DRAFTMESH_DEPLOYER_REPOSITORY: "https://github.example.com/team/draftmesh",
+      DRAFTMESH_DEPLOYER_BRANCH: "stable",
+    });
+    expect(extraEnv({ ...deployer, settings: settings() }, undefined)).not.toHaveProperty("DRAFTMESH_DEPLOYER_ALLOWED_NETWORKS");
+  });
+});
+
 describe("extraEnv", () => {
   it("is empty for builtin sign-in, and carries the oidc settings", () => {
-    expect(extraEnv(settings(), "left over")).toEqual({});
-    expect(extraEnv(settings({ signIn: oidc() }), "shh")).toEqual({
+    expect(env(settings(), "left over")).toEqual({});
+    expect(env(settings({ signIn: oidc() }), "shh")).toEqual({
       DRAFTMESH_AUTH_PROVIDER: "oidc",
       DRAFTMESH_OIDC_ISSUER: "https://id.example.com/realms/team",
       DRAFTMESH_OIDC_CLIENT_ID: "draftmesh",
@@ -138,7 +163,7 @@ describe("extraEnv", () => {
   });
 
   it("leaves out what is empty: the server refuses a blank name or secret", () => {
-    expect(Object.keys(extraEnv(settings({ signIn: oidc({ name: " " }) }), "")).sort()).toEqual([
+    expect(Object.keys(env(settings({ signIn: oidc({ name: " " }) }), "")).sort()).toEqual([
       "DRAFTMESH_AUTH_PROVIDER", "DRAFTMESH_OIDC_CLIENT_ID", "DRAFTMESH_OIDC_ISSUER",
     ]);
   });

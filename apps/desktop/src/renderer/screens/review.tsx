@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { DNS_NAMES, type DeployerApi, type DeploymentView, type PlanReview, type TargetOptions } from "../../shared/contract";
-import { isClosed, liveDomain, sizeText, TARGETS, usd, type ConfigStep } from "../steps";
-import { Button, LinkButton, Page, Panel, Progress, type PageAction, type Runner } from "../ui";
+import { isClosed, liveDomain, sizeText, TARGETS, usd, type ConfigStep, whatOf } from "../steps";
+import { Button, LinkButton, Page, Panel, Progress, useSay, type PageAction, type Runner } from "../ui";
 
 export function Review({ api, runner, view, options, back, onEdit, onPlan, onDeploy }: {
   api: DeployerApi; runner: Runner; view: DeploymentView; options: TargetOptions | null; back?: PageAction;
@@ -42,6 +42,7 @@ export function Review({ api, runner, view, options, back, onEdit, onPlan, onDep
 }
 
 function Plan({ api, runner, view, review }: { api: DeployerApi; runner: Runner; view: DeploymentView; review: PlanReview }) {
+  const say = useSay();
   const cloud = view.target !== "server";
   const list = (title: string, items: PlanReview["create"]) => items.length > 0 && (
     <section>
@@ -59,10 +60,11 @@ function Plan({ api, runner, view, review }: { api: DeployerApi; runner: Runner;
   return (
     <>
       {review.replacesMachine && (
-        <Panel tone="warn" title={cloud ? "The site will be down for a few minutes" : "DraftMesh will restart"}>
+        <Panel tone="warn" title={cloud ? "The site will be down for a few minutes" : `${whatOf(view).name} will restart`}>
           <p>{cloud
-            ? "The app replaces the server with a new one. Your documents, accounts and address move to it."
-            : "The site is unavailable for a few minutes. Your documents and accounts stay."}</p>
+            ? `The app replaces the server with a new one. ${whatOf(view).holds} move to it.`
+            : `The site is unavailable for a few minutes. ${whatOf(view).holds} stay.`}</p>
+          {view.product === "deployer" && <p>Do this only while the Deployer there is not changing a server.</p>}
         </Panel>
       )}
       <div className="plan">
@@ -86,7 +88,7 @@ function Plan({ api, runner, view, review }: { api: DeployerApi; runner: Runner;
       ))}
       {limits && (!closed || moves) && (
         <Panel tone="note" title="Only Cloudflare can connect">
-          <p>{moves && "The app first opens the firewall to everyone, so that the new address can start working. "}About five minutes after the site first opens through Cloudflare, the app closes the server's firewall to everyone else. Keep the app open until then.</p>
+          <p>{moves && "The app first opens the firewall to everyone, so that the new address can start working. "}About five minutes after the site first opens through Cloudflare, the app closes the server's firewall to everyone else.{say(" Keep the app open until then.")}</p>
         </Panel>
       )}
       {cloud && (
@@ -128,6 +130,7 @@ function Summary({ view, options, onEdit, disabled }: {
             <span className="muted">{label(options?.regions, s.region)}{s.zone && `, ${s.zone}`}, named {s.name}</span>
           </>
         ))}
+        {view.product === "deployer" && row("Opens from", "signin", s.allowedNetworks.length > 0 ? s.allowedNetworks.join(", ") : "Any network")}
         {row("Sign-in", "signin", (
           <>
             {s.signIn.kind === "oidc" ? `Single sign-on (${s.signIn.name})` : s.signIn.kind === "workos" ? (s.signIn.name === "WorkOS" ? "WorkOS" : `WorkOS (${s.signIn.name})`) : "Email and password"}

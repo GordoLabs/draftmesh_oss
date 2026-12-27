@@ -1,5 +1,7 @@
-// Bundles the app into dist/: main.cjs, preload.cjs and renderer/ (renderer.js, renderer.css,
-// index.html, fonts/). Everything is inlined, so the packaged app carries no node_modules.
+// Bundles both editions. Everything is inlined, so neither carries a node_modules:
+//   dist/         the app: main.cjs, preload.cjs and renderer/ (renderer.js, renderer.css, index.html, fonts/)
+//   dist-server/  the Deployer server: server.cjs and web/, the same pages for a browser. Only with
+//                 --server, which builds nothing else and needs no commit: the server reads its branch.
 //
 // DRAFTMESH_RELEASE_COMMIT: the commit of this repository that new servers build. It must already be
 // pushed. Without it, the newest commit this branch shares with origin/main.
@@ -39,47 +41,64 @@ const noNativeModules = {
   },
 };
 
+const VERSION = JSON.parse(await fs.readFile(path.join(APP_DIR, "package.json"), "utf8")).version;
+const common = { bundle: true, logLevel: "warning", legalComments: "none" };
+
+const nodeProgram = (entry, outfile, define) => esbuild.build({
+  ...common,
+  platform: "node",
+  format: "cjs",
+  target: "node24",
+  external: ["electron"],
+  plugins: [noNativeModules],
+  entryPoints: [entry],
+  outfile,
+  // CommonJS output has no import.meta.url.
+  define: { ...define, "import.meta.url": "__bundleUrl" },
+  banner: { js: 'const __bundleUrl = require("node:url").pathToFileURL(__filename).href;' },
+});
+
+const pages = async (entry, page, outdir, target, define = {}) => {
+  await esbuild.build({
+    ...common,
+    platform: "browser",
+    format: "iife",
+    target,
+    jsx: "automatic",
+    minify: true,
+    entryPoints: { renderer: entry },
+    outdir,
+    loader: { ".woff2": "file" },
+    assetNames: "fonts/[name]-[hash]",
+    define: { ...define, "process.env.NODE_ENV": '"production"' },
+  });
+  await fs.copyFile(page, path.join(outdir, "index.html"));
+};
+
 export async function bundle({ srcDir = path.join(APP_DIR, "src"), outDir = path.join(APP_DIR, "dist"), commit = releaseCommit() } = {}) {
-  const common = {
-    bundle: true,
-    logLevel: "warning",
-    legalComments: "none",
-    define: { __RELEASE_COMMIT__: JSON.stringify(commit) },
-  };
-  const node = { ...common, platform: "node", format: "cjs", target: "node24", external: ["electron"] };
+  const define = { __RELEASE_COMMIT__: JSON.stringify(commit) };
   await fs.rm(outDir, { recursive: true, force: true });
   await Promise.all([
-    esbuild.build({
-      ...node,
-      entryPoints: [path.join(srcDir, "main/main.ts")],
-      outfile: path.join(outDir, "main.cjs"),
-      plugins: [noNativeModules],
-      // CommonJS output has no import.meta.url.
-      define: { ...common.define, "import.meta.url": "__bundleUrl" },
-      banner: { js: 'const __bundleUrl = require("node:url").pathToFileURL(__filename).href;' },
-    }),
-    esbuild.build({ ...node, entryPoints: [path.join(srcDir, "main/preload.ts")], outfile: path.join(outDir, "preload.cjs") }),
-    esbuild.build({
-      ...common,
-      platform: "browser",
-      format: "iife",
-      target: "chrome140",
-      jsx: "automatic",
-      minify: true,
-      entryPoints: { renderer: path.join(srcDir, "renderer/index.tsx") },
-      outdir: path.join(outDir, "renderer"),
-      loader: { ".woff2": "file" },
-      assetNames: "fonts/[name]-[hash]",
-      define: { ...common.define, "process.env.NODE_ENV": '"production"' },
-    }),
+    nodeProgram(path.join(srcDir, "main/main.ts"), path.join(outDir, "main.cjs"), define),
+    nodeProgram(path.join(srcDir, "main/preload.ts"), path.join(outDir, "preload.cjs"), define),
+    pages(path.join(srcDir, "renderer/index.tsx"), path.join(srcDir, "../static/index.html"), path.join(outDir, "renderer"), "chrome140", define),
   ]);
-  await fs.copyFile(path.join(srcDir, "../static/index.html"), path.join(outDir, "renderer/index.html"));
   return { outDir, commit };
 }
 
+export async function bundleServer({ srcDir = path.join(APP_DIR, "src"), outDir = path.join(APP_DIR, "dist-server") } = {}) {
+  await fs.rm(outDir, { recursive: true, force: true });
+  await Promise.all([
+    nodeProgram(path.join(srcDir, "web/main.ts"), path.join(outDir, "server.cjs"), { __APP_VERSION__: JSON.stringify(VERSION) }),
+    pages(path.join(srcDir, "renderer/web.tsx"), path.join(srcDir, "../static/server.html"), path.join(outDir, "web"), ["chrome120", "firefox121", "safari17"]),
+  ]);
+  return { outDir };
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(await fs.realpath(process.argv[1])).href) {
-  const { outDir, commit } = await bundle();
-  console.log(`New servers build commit ${commit}`);
+  const server = process.argv.includes("--server");
+  const { outDir, commit } = server ? await bundleServer() : await bundle();
+  if (commit) console.log(`New servers build commit ${commit}`);
   for (const entry of (await fs.readdir(outDir, { recursive: true, withFileTypes: true })).filter((e) => e.isFile())) {
     const file = path.join(entry.parentPath, entry.name);
     console.log(`${String(Math.ceil((await fs.stat(file)).size / 1024)).padStart(7)} KB  ${path.relative(APP_DIR, file)}`);
