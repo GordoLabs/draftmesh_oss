@@ -86,6 +86,8 @@ export default defineConfig(() => {
         // page it opens and the token endpoint it polls. "/cli/", not "/cli":
         // the match is a prefix, and a bare "/cli" would also take /client….
         "/cli/": proxyTo(),
+        // Connecting an app to /mcp: registration, the approval page and the token endpoint.
+        "/oauth/": proxyTo(),
       },
     },
   };

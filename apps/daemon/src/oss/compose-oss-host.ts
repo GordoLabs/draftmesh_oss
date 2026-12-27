@@ -49,13 +49,14 @@ import { createDatastoreCatalog } from "./datastores.js";
 import { createOssFront } from "./front-listener.js";
 import { createInstanceAdmin } from "./instance-admin.js";
 import { createInstanceRoutes } from "./instance-routes.js";
+import { createMcpAuthorize, type McpAuthorizeHandle } from "./mcp-authorize.js";
 import { createOssMcpOAuth } from "./mcp-oauth.js";
 import { createOssMcpDoor } from "./mcp-door.js";
 import { createOssMentionables } from "./mentionables.js";
 import { createSessionSockets } from "./session-sockets.js";
 import { storeLoaders } from "./store-loaders.js";
 import { createStoreRegistry } from "./store-url.js";
-import { ConfigError, type InstanceAdmin, type OssConfig, type OssFront, type OssMcpOAuth, type OssServerHandle, type StoreRegistry } from "./types.js";
+import { ConfigError, MCP_RESOURCE_PATH, type InstanceAdmin, type OssConfig, type OssFront, type OssMcpOAuth, type OssServerHandle, type StoreRegistry } from "./types.js";
 import { isPackagedBuild, resolveWebDist } from "./web-dist.js";
 import { gateWorkspaceFacts } from "./workspace-facts-gate.js";
 
@@ -124,7 +125,7 @@ export interface SessionSweep {
 }
 
 /**
- * Delete expired sessions once now and then every `intervalMs` on an unref'd timer (it never keeps
+ * Delete expired sessions and app connections once now and then every `intervalMs` on an unref'd timer (it never keeps
  * the process alive). Every run is best effort: a failure is logged, never thrown, so neither boot
  * nor a later tick (even one racing `meta.close()`) can fail or crash the server.
  */
@@ -138,8 +139,9 @@ export function startSessionSweep(
     if (stopped) return;
     try {
       await meta.sessions.deleteExpired(now());
+      await meta.oauthGrants.deleteExpired(now());
     } catch (err) {
-      if (!stopped) opts.log(`Could not delete expired sessions: ${err instanceof Error ? err.message : String(err)}`);
+      if (!stopped) opts.log(`Could not delete expired sessions and app connections: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
   const initial = run();
@@ -180,6 +182,7 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
   let sweep: SessionSweep | undefined;
   let cliAuthorize: CliAuthorizeHandle | undefined;
   let directory: DirectorySync | undefined;
+  let mcpAuthorize: McpAuthorizeHandle | undefined;
   /** One file.changed per path, plus a paths.changed when the set of listable paths moved. */
   const broadcastCommit = (ws: string, commit: OssCommit): void => {
     const events = hub;
@@ -200,6 +203,7 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
       access !== undefined ? () => access!.close() : undefined,
       stores !== undefined ? () => stores!.close() : undefined,
       cliAuthorize !== undefined ? () => cliAuthorize!.close() : undefined,
+      mcpAuthorize !== undefined ? () => mcpAuthorize!.close() : undefined,
       provider !== undefined ? () => provider!.close() : undefined,
       meta !== undefined ? () => meta!.close() : undefined,
     ]);
@@ -375,24 +379,13 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
         sessionSockets.closeMember(memberId);
       },
     });
-    const instanceRoutes = createInstanceRoutes({
-      admin,
-      meta: metaStore,
-      providerKind,
-      allowRegistration: config.auth.allowRegistration,
-      datastores: {
-        catalog: datastores,
-        registry,
-        defaultStore: config.defaultStore,
-        manageable: config.server.manageDatastores,
-      },
-    });
     const mcp = createOssMcpDoor({ access: docAccess, installId, publicOrigin, policy });
     const internalToken = mintToken();
     // Browser-approval `draftmesh login`, under every provider (none: the local owner approves).
     const cli = createCliAuthorize({ meta: metaStore, admin, publicOrigin, log, trustedProxy: config.server.trustedProxy });
     cliAuthorize = cli;
-    // /mcp OAuth + /.well-known/*: only the external providers can describe an authorization server.
+    // /mcp OAuth + /.well-known/*: an external provider's identity provider is the authorization
+    // server when it can be one; under builtin and none this server is its own.
     let mcpOAuth: OssMcpOAuth | null = null;
     if (authProvider.kind === "oidc" || authProvider.kind === "workos") {
       mcpOAuth = createOssMcpOAuth({
@@ -401,7 +394,23 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
         publicOrigin,
         log,
       });
+    } else {
+      mcpAuthorize = createMcpAuthorize({ meta: metaStore, publicOrigin, log });
+      mcpOAuth = mcpAuthorize.oauth;
     }
+    const instanceRoutes = createInstanceRoutes({
+      admin,
+      meta: metaStore,
+      providerKind,
+      allowRegistration: config.auth.allowRegistration,
+      mcp: { url: () => `${publicOrigin()}${MCP_RESOURCE_PATH}`, oauth: mcpOAuth },
+      datastores: {
+        catalog: datastores,
+        registry,
+        defaultStore: config.defaultStore,
+        manageable: config.server.manageDatastores,
+      },
+    });
 
     // 9. composeHost, every §11 seam.
     const stateDir = path.join(config.baseDir, ".draftmesh", "state");
@@ -509,6 +518,7 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
           sessionSockets,
           cliAuthorize: cli,
           mcpOAuth,
+          ...(mcpAuthorize !== undefined ? { oauthRoutes: mcpAuthorize.routes } : {}),
         });
         return front.listener;
       },

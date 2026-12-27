@@ -238,9 +238,20 @@ describe("composeOssHost: workos with an organization", () => {
 });
 
 describe("composeOssHost: none and builtin", () => {
-  it.each(["none", "builtin"] as const)("%s: discovery off, bare /mcp challenge", async (provider) => {
+  it.each(["none", "builtin"] as const)("%s: this server is its own authorization server for /mcp", async (provider) => {
     const { handle } = await boot({ DRAFTMESH_AUTH_PROVIDER: provider });
-    await expectDiscoveryOff(handle);
+    const prm = await get(handle, "/.well-known/oauth-protected-resource/mcp");
+    expect(await prm.json()).toMatchObject({ resource: `${handle.publicOrigin}/mcp`, authorization_servers: [handle.publicOrigin] });
+    const as = await get(handle, "/.well-known/oauth-authorization-server");
+    expect(await as.json()).toMatchObject({
+      issuer: handle.publicOrigin,
+      registration_endpoint: `${handle.publicOrigin}/oauth/register`,
+      code_challenge_methods_supported: ["S256"],
+      authorization_response_iss_parameter_supported: true,
+    });
+    const mcp = await get(handle, "/mcp", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    expect(mcp.status).toBe(401);
+    expect(mcp.headers.get("www-authenticate")).toContain("resource_metadata=");
   });
 
   it("none: /cli/authorize with valid parameters → 200 approval page for the local owner", async () => {

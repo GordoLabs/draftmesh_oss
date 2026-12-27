@@ -117,6 +117,8 @@ export interface OssFrontOptions {
   cliAuthorize?: OssCliAuthorize;
   /** /mcp OAuth + /.well-known/*. Absent/null → bearer-only /mcp and 404 on every /.well-known/* path. */
   mcpOAuth?: OssMcpOAuth | null;
+  /** /oauth/* when this server is its own authorization server. Absent → those paths fall through to inner. */
+  oauthRoutes?: OssOAuthRoutes;
 }
 export interface OssFront {
   listener: http.RequestListener;
@@ -149,6 +151,14 @@ export interface CliTokenResponse {
   member: { id: string; email: string | null; displayName: string; role: MetaHumanRole };
 }
 
+export const OAUTH_AUTHORIZE_PATH = "/oauth/authorize";
+export const OAUTH_TOKEN_PATH = "/oauth/token";
+export const OAUTH_REGISTER_PATH = "/oauth/register";
+
+/** DraftMesh's own OAuth endpoints for /mcp (mcp-authorize.ts): the same contract as OssCliAuthorize,
+ *  with /oauth/token and /oauth/register ignoring `member`. */
+export type OssOAuthRoutes = OssCliAuthorize;
+
 export const MCP_RESOURCE_PATH = "/mcp";
 export type McpOAuthVerdict =
   | { ok: true; caller: Extract<OssCaller, { via: "oauth" }> }
@@ -157,12 +167,12 @@ export type McpOAuthVerdict =
 
 export interface OssMcpOAuth {
   /** The AS /mcp advertises now, or null (bearer-only). Non-null is cached; null is re-asked at most every 30 s. */
-  authorizationServer(): Promise<McpAuthorizationServer | null>;
+  authorizationServer(): Promise<Pick<McpAuthorizationServer, "issuer"> | null>;
   /** Any GET/HEAD under /.well-known/: answers and returns true for the four OAuth paths when enabled; false otherwise (front → 404 JSON). */
   serveWellKnown(req: http.IncomingMessage, res: http.ServerResponse, pathname: string): Promise<boolean>;
   /** WWW-Authenticate value for a 401 on /mcp (bare `Bearer realm="draftmesh"` when disabled). */
   challenge(error?: "invalid_token"): Promise<string>;
-  /** Verifies a non-dm_ bearer. Disabled or not JWT-shaped → {ok:false, status:401, reason:"invalid_token"}. */
+  /** Verifies an OAuth access token: the identity provider's JWT, or this server's own dm_oat_. Anything else → {ok:false, status:401, reason:"invalid_token"}. */
   verify(raw: string): Promise<McpOAuthVerdict>;
 }
 
@@ -178,6 +188,8 @@ export interface InstanceAdmin {
     revokedTokens: number;
     disabledAgentIds: string[];
     revokedAgentTokens: number;
+    /** Apps the member connected with this server's own OAuth. */
+    revokedApps: number;
   }>;
   createAgent(input: { name: string; role?: MetaAgentRole; worksFor: string | null; createdBy: string; ttlDays?: number | null }):
     Promise<{ agent: AgentRecord; token: TokenRecord; rawToken: string; mcpCommand: string }>;

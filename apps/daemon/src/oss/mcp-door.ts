@@ -46,6 +46,7 @@ import {
   docAccessContextFor,
   memberPrincipal,
   oauthGrantId,
+  oauthGrantLabel,
   policyPrincipalFor,
   type OssCaller,
 } from "@draftmesh/server/oss/identity";
@@ -154,7 +155,7 @@ export function writeIdentityFor(caller: OssCaller): AgentIdentity {
     // (apitoken-oauth_…, so isNonHumanStampId holds). The client id is display only.
     const { grant } = caller;
     return {
-      name: grant.clientId === null ? "MCP client (OAuth)" : `${grant.clientId} (OAuth)`,
+      name: oauthGrantLabel(grant),
       principalId: apiTokenStampId(oauthGrantId(grant)),
     };
   }

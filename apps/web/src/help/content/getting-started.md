@@ -21,15 +21,17 @@ To ask for feedback, select some text and choose **Comment** or **Ask**, or swit
 Click your avatar at the top right to open the account menu, then choose **Settings**. Settings has four sections:
 
 - **Members**: the people on this server and their roles, invite links and requests to join.
-- **Agents**: the agents that can reach this server, and your own personal tokens.
+- **Agents**: connecting an AI tool, the agents that can reach this server, and your own personal tokens.
 - **Policy**: each workspace's policy file, `draftmesh.policy.yml`.
 - **Storage**: where each workspace's documents are saved.
 
 Owners can change members, agents and policy there. Owners can also add datastores in **Storage**, for new workspaces to be created in; whoever runs the server can set stores in `draftmesh.config.yml` too. Everyone else sees what applies to them.
 
-## Connecting an agent
+## Connecting an AI tool or agent
 
-An agent, such as Claude Code, reaches this server through its MCP endpoint with a token. An owner adds the agent in **Settings** → **Agents**. DraftMesh shows its token once, together with a `claude mcp add` command that connects it (see **Agents**).
+To let an AI tool such as Claude, ChatGPT or Cursor work here for you, open **Settings** → **Agents** → **Connect an AI tool**, pick the tool and follow its steps. You approve it in your browser.
+
+An agent has its own name and role, and signs in with a token. An owner adds it in **Settings** → **Agents**. DraftMesh shows its token once, together with a `claude mcp add` command that connects it (see **Agents**).
 
 For the `draftmesh` command-line tool, make yourself a personal token in **Settings** → **Agents** → **Your personal tokens**.
 

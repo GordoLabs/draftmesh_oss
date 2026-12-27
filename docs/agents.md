@@ -5,10 +5,45 @@ endpoint, `/mcp`. Every agent has a name, a role and its own token. It reads, co
 edits and decides under the same rules as a person, and every change it makes is recorded as the
 agent's, for the person it works for.
 
-This page covers connecting an agent, what each role allows, the workspace policy file, how to
+This page covers connecting an AI tool to your own account, adding an agent, what each role allows, the workspace policy file, how to
 require that a person (not an agent) makes a decision, and how decisions are attributed.
 
-## Connecting an agent
+## Connecting an AI tool to your account
+
+Anyone who can sign in can connect a tool such as Claude, ChatGPT, Cursor or VS Code without a token or
+a terminal. In **Settings** → **Agents** → **Connect an AI tool**, pick the tool and follow its steps:
+you give the tool the server's address, which ends in `/mcp`, and your browser opens a DraftMesh page
+that asks you to approve it.
+
+The tool then acts for you, with your role, in every workspace you can open. It doesn't count as you
+where a person must decide: see [Personal tokens and connected apps](#personal-tokens-and-connected-apps).
+To give a tool a narrower role than yours, or a name of its own, [add an agent](#adding-an-agent) instead.
+
+**Before you approve**, check where the page says the approval goes. The name an app shows is its own
+claim; the site is not. Approve only what you just started connecting.
+
+**Disconnecting.** **Settings** → **Agents** → **Connected apps** lists your apps, and owners can see and
+disconnect everyone's. Disconnecting works at once. Disabling a member disconnects their apps too. An app
+you don't use for 90 days has to be approved again.
+
+**What the server needs.** Claude (web, desktop and phone) and ChatGPT connect from the internet, so the
+server needs a public `https` address on the standard port, set as `server.publicOrigin`. Tools that run on
+your computer, such as Cursor, VS Code and Claude Code, only need to open the address themselves, so
+`http://127.0.0.1:4400/mcp` works for them. The steps for each tool were checked against its
+documentation in December 2026; menus in those products change.
+
+**Which sign-in providers.** With `builtin` and `none`, DraftMesh approves apps itself, as above. With
+`oidc` and `workos`, the identity provider does it, when it supports registering apps (see
+[configuration.md](configuration.md)). Where it doesn't, Settings says so, and tools need an agent's token.
+
+For developers: `/mcp` follows the MCP authorization specification. An unauthenticated call gets a `401`
+that names the discovery document. Apps register at `/oauth/register` as public clients, use the
+authorization code flow with PKCE (`S256`), and get a one-hour access token and a single-use refresh
+token. Client ID Metadata Documents are not supported. Redirect addresses must be `https`, loopback
+`http`, or an app's own link scheme. A reverse proxy in front of the server must pass `/oauth/` and
+`/.well-known/` through, as well as `/mcp`.
+
+## Adding an agent
 
 Add an agent from the directory the server runs in:
 
@@ -34,8 +69,8 @@ with `draftmesh start --port <n>`, or `server.port` is `0`, pass the same port a
 `draftmesh agent add <name> --port <n>`. With `server.port: 0` and no `--port`, the command refuses
 rather than print an address nothing listens on.
 
-`/mcp` always needs a token, even when the server runs with no sign-in (`auth.provider: none`). A
-request without a valid `Authorization: Bearer` token gets `401 unauthorized`.
+`/mcp` always needs a credential, an app's approval or a token, even when the server runs with no sign-in (`auth.provider: none`). A
+request without a valid one gets `401 unauthorized`.
 
 Owners can also add agents in **Settings** → **Agents**. That screen shows the token and the
 `claude mcp add` line once, lists every agent, changes an agent's role, and disables an agent.

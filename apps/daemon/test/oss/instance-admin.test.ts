@@ -113,7 +113,7 @@ describe("revokeMemberCredentials", () => {
     const unowned = await a.createAgent({ name: "unowned", worksFor: null, createdBy: member.id });
 
     const out = await a.revokeMemberCredentials(member.id, NOW + 1);
-    expect(out).toEqual({ revokedSessions: 1, revokedTokens: 1, disabledAgentIds: [mine.agent.id], revokedAgentTokens: 1 });
+    expect(out).toEqual({ revokedSessions: 1, revokedTokens: 1, disabledAgentIds: [mine.agent.id], revokedAgentTokens: 1, revokedApps: 0 });
     expect(closed).toEqual([member.id]);
 
     expect((await meta.sessions.getByTokenHash(hashSessionToken("s1")))?.revokedAt).toBe(NOW + 1);

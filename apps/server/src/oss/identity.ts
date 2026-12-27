@@ -33,6 +33,10 @@ export interface OAuthGrant {
   issuer: string;
   /** `azp`, else `client_id` claim, else null. Attribution/display only — never an authority input. */
   clientId: string | null;
+  /** The app's registered name, when clientId is not one to show (this server's own OAuth). Display only. */
+  clientName?: string;
+  /** Set when many people share one clientId (this server's own OAuth), so each gets their own stamp. */
+  memberId?: string;
   /** exp * 1000. */
   expiresAt: number;
 }
@@ -45,9 +49,15 @@ export type OssCaller =
   | { kind: "member"; via: "oauth"; member: MemberRecord; grant: OAuthGrant }     // /mcp OAuth access token
   | { kind: "agent"; agent: AgentRecord; token: TokenRecord };                    // dm_agt_
 
-/** Stable id of an OAuth grant's posture and write stamp: "oauth_" + first 24 hex of sha256(issuer + "\n" + (clientId ?? "")). */
+/** Stable id of an OAuth grant's posture and write stamp: "oauth_" + first 24 hex of sha256(issuer + "\n" + (clientId ?? "")),
+ *  with "\n" + memberId appended when the grant has one. */
 export function oauthGrantId(grant: OAuthGrant): string {
-  return "oauth_" + createHash("sha256").update(grant.issuer + "\n" + (grant.clientId ?? "")).digest("hex").slice(0, 24);
+  return "oauth_" + createHash("sha256").update(grant.issuer + "\n" + (grant.clientId ?? "") + (grant.memberId !== undefined ? "\n" + grant.memberId : "")).digest("hex").slice(0, 24);
+}
+
+/** What an OAuth app's posture and writes are called. */
+export function oauthGrantLabel(grant: OAuthGrant): string {
+  return `${grant.clientName ?? grant.clientId ?? "MCP client"} (OAuth)`;
 }
 
 /** Every inbound header the front deletes before anything else (cloud parity:
@@ -85,8 +95,7 @@ function apiTokenPosture(member: MemberRecord, token: TokenRecord): ApiTokenPost
 }
 
 function oauthPosture(member: MemberRecord, grant: OAuthGrant): ApiTokenPosture {
-  const name = grant.clientId === null ? "MCP client (OAuth)" : `${grant.clientId} (OAuth)`;
-  return memberTokenPosture(member, oauthGrantId(grant), name, grant.expiresAt);
+  return memberTokenPosture(member, oauthGrantId(grant), oauthGrantLabel(grant), grant.expiresAt);
 }
 
 /** The token posture of a member caller, or null for local/session callers. */

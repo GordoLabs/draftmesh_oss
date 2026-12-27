@@ -263,6 +263,11 @@ registration for MCP and add `<publicOrigin>/mcp` as a resource indicator.
 WorkOS has verified the same email address they have in DraftMesh, so check the owner's address before
 you switch. To go back, set the provider to `builtin` again: the passwords are still there.
 
+AI tools people connected by approving them in DraftMesh stop working at the switch, and each person
+connects theirs again through WorkOS, which needs `authkitDomain`. Without it, tools need an agent's
+token. Agent and personal tokens keep working. Apps connected through WorkOS are not listed under
+**Connected apps**; end their access in WorkOS, or disable the member in DraftMesh.
+
 ### Requests to join
 
 By default the only way in is an invite from an owner. Set `auth.allowRegistration: true` to also let
@@ -303,8 +308,9 @@ auth:
   host of `server.publicOrigin`; anything else gets `421 Misdirected Request`. This blocks DNS
   rebinding: reach the server by one of those names, not by another name or address for the machine.
 - **`/mcp` always needs a token.** The MCP endpoint ignores cookies, under every provider. Agents send
-  an agent or personal DraftMesh token as a bearer token (with `oidc` and `auth.oidc.mcpOAuth`, or
-  `workos` and `auth.workos.authkitDomain`, an access token from the identity provider also works).
+  an agent or personal DraftMesh token as a bearer token. An app a person connected sends an OAuth
+  access token: DraftMesh's own with `builtin` and `none`, the identity provider's with `workos` and
+  `auth.workos.authkitDomain`, or `oidc` and `auth.oidc.mcpOAuth`. [agents.md](agents.md) describes both.
 
 ## Running in a container
 
