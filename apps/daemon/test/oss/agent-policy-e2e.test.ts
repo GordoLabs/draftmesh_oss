@@ -412,6 +412,59 @@ describe("Phase 4 done-when: agents decide as peers until a person is required",
     });
   });
 
+  describe("4b. the owner's own personal token is not the owner in person", () => {
+    let pat: string;
+    let patClient: Client;
+
+    const approveOver = async (bearer: string, p: string): Promise<Reply> =>
+      request(port, "POST", `${docUrl(p)}/approvals`, {
+        token: bearer,
+        body: { decision: "approved", baseVersionId: await headOf(p) },
+      });
+
+    beforeAll(async () => {
+      const minted = await request(port, "POST", "/v1/instance/tokens", { token, body: { name: "owner laptop" } });
+      expect(minted.status).toBe(201);
+      pat = minted.json<{ rawToken: string }>().rawToken;
+      patClient = await connectMcp(port, pat, "owner-laptop");
+    });
+
+    it("under a human rule it is refused on /v1 and /mcp, and whoami says so; the owner still may", async () => {
+      const put = await putPolicy('version: 1\nrules:\n  - paths: ["contracts/**"]\n    actions: { approve: human }\n', null);
+      expect(put.status, put.body).toBe(200);
+
+      const v1 = await approveOver(pat, "contracts/msa.md");
+      expect(v1.status, v1.body).toBe(403);
+      expect(v1.body).toContain("human_required");
+      expect(v1.body).toContain("signed in to DraftMesh in a browser");
+
+      const mcp = await agentApproveRefused(patClient, "contracts/msa.md");
+      expect(mcp.code).toBe("human_required");
+      expect(mcp.humanRequired).toMatchObject({ source: "rule", ruleIndex: 0, viaToken: true });
+
+      const me = await tool(patClient, "whoami", { workspaceId: ws, path: "contracts/msa.md" });
+      expect((me.may as { actions: Record<string, string> }).actions.approve).toBe("human_required");
+
+      const person = await approveOver(token, "contracts/msa.md");
+      expect(person.status, person.body).toBe(200);
+      const removed = await putPolicy("", put.json<{ contentHash: string }>().contentHash);
+      expect(removed.status, removed.body).toBe(200);
+    });
+
+    it("with no rule it may sign off, recorded as the token acting for the owner on both doors", async () => {
+      const v1 = await approveOver(pat, "contracts/msa.md");
+      expect(v1.status, v1.body).toBe(200);
+      const over = await agentApprove(patClient, "contracts/msa.md");
+      expect(over.byline).toBe(`Approved by owner laptop (API token) (agent, for ${ownerName})`);
+      const found = await tool(patClient, "query_markers", { workspaceId: ws, type: "approval" });
+      const mine = (found.items as Array<{ docPath: string; marker: Record<string, unknown> }>).filter(
+        (i) => i.docPath === "contracts/msa.md" && String(i.marker.principalId).startsWith("apitoken-"),
+      );
+      expect(mine).toHaveLength(1);
+      expect(mine[0]!.marker.principalKind).toBe("agent");
+    });
+  });
+
   describe("5. a stale policy write", () => {
     it("a wrong baseContentHash while the file exists is 412 and leaves the file", async () => {
       const put = await putPolicy("version: 1\nrules: []\n", null);

@@ -35,6 +35,8 @@ export interface HumanRequiredFacts {
   policyPath?: string;
   /** source "policy_invalid": the parse error, truncated to 300 chars. */
   policyError?: string;
+  /** The refused call used a person's token or a connected app's grant, not their own sign-in. */
+  viaToken?: true;
 }
 
 const ROLE_ORDER: readonly HumanMemberRole[] = ["owner", "editor", "commenter"];
@@ -88,6 +90,7 @@ export function humanRequiredFactsOf(value: unknown): HumanRequiredFacts | undef
   if (typeof policyPath === "string" && policyPath !== "") facts.policyPath = cap(policyPath, MAX_NAME_CHARS);
   const policyError = rec["policyError"];
   if (typeof policyError === "string") facts.policyError = cap(policyError, MAX_POLICY_ERROR_CHARS);
+  if (rec["viaToken"] === true) facts.viaToken = true;
 
   return facts;
 }
@@ -146,6 +149,8 @@ function requestLabel(facts: HumanRequiredFacts, context?: HumanRequiredDetailCo
 }
 
 const HAND_OFF = "Reply in the thread with your reasoning and hand it to them.";
+const TOKEN_NOTE =
+  "A personal token or connected app doesn't count as a person, even its owner's: they do this signed in to DraftMesh in a browser.";
 
 /**
  * The `detail` sentence. It names who can act and ends with the hand-off advice. Untrusted names go
@@ -157,8 +162,14 @@ const HAND_OFF = "Reply in the thread with your reasoning and hand it to them.";
  *
  * Claims nothing about what survived (the honesty invariant in error-policy.ts): it says only who
  * may act and how to hand the decision over.
+ * A call made with a person's token (`viaToken`) also learns why their role was not enough.
  */
 export function humanRequiredDetail(facts: HumanRequiredFacts, context?: HumanRequiredDetailContext): string {
+  const detail = refusalDetail(facts, context);
+  return facts.viaToken === true ? `${detail} ${TOKEN_NOTE}` : detail;
+}
+
+function refusalDetail(facts: HumanRequiredFacts, context?: HumanRequiredDetailContext): string {
   const policyPath = bareOrQuoted(facts.policyPath ?? DEFAULT_POLICY_PATH);
   switch (facts.source) {
     case "policy_invalid": {

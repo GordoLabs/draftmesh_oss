@@ -48,7 +48,9 @@ export type Decision = "allow" | "deny" | "human_required";
 
 /** Who is asking. Built from MetaStore rows (see apps/server/src/oss/identity.ts policyPrincipalFor). */
 export type PolicyPrincipal =
-  | { kind: "member"; id: string; role: HumanRole }
+  /** `viaToken`: the call carries a member's personal token or a connected app's grant, not their own
+   *  sign-in. A program may hold it, so it keeps the member's role but never counts as a person. */
+  | { kind: "member"; id: string; role: HumanRole; viaToken?: true }
   | { kind: "agent"; id: string; name: string; role: AgentRole };
 
 /** Facts about the marker an action targets, when it targets one. */
@@ -62,7 +64,8 @@ export interface PolicyMarkerFacts {
 
 export type RuleEffect = "allow" | "deny" | "human";
 
-/** One rule. Rules apply to AGENTS only in Phase 2; members always get role defaults. */
+/** One rule. Rules apply to agents, and to calls made with a member's token (see evaluate.ts); a
+ *  signed-in member always gets role defaults. */
 export interface PolicyRule {
   /** Globs over the agent's id OR name; absent = every agent. */
   agents?: readonly string[];
@@ -112,9 +115,10 @@ export interface PolicyEvaluator {
   explain(principal: PolicyPrincipal, action: Action, path: string | null, marker?: PolicyMarkerFacts): PolicyVerdict;
   /**
    * True when any rule with a `paths` filter can match this principal. A caller that cannot filter
-   * per path (sweep search, zip export) must then refuse or filter conservatively.
+   * per path (sweep search, zip export) must then refuse or filter conservatively. For a member's
+   * token, `action` asks instead whether any rule can hold back that action somewhere.
    */
-  pathScoped(principal: PolicyPrincipal): boolean;
+  pathScoped(principal: PolicyPrincipal, action?: Action): boolean;
 }
 
 /** Phase 4 hook: where `draftmesh.policy.yml` will be loaded from. Phase 2 never constructs one. */

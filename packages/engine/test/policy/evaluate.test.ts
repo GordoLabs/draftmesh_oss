@@ -475,3 +475,78 @@ describe("fail closed", () => {
     expect(Object.isFrozen(evaluator)).toBe(true);
   });
 });
+
+describe("a member's token (viaToken)", () => {
+  const token = (role: HumanRole = "owner"): PolicyPrincipal => ({ kind: "member", id: `m-${role}`, role, viaToken: true });
+
+  it("with no document or requirement it has exactly the member's role", () => {
+    const evaluator = createPolicyEvaluator();
+    for (const role of HUMAN_ROLES) {
+      for (const action of ALL_ACTIONS) {
+        for (const path of [null, "a.md"]) {
+          expect(evaluator.explain(token(role), action, path)).toEqual(evaluator.explain(member(role), action, path));
+        }
+      }
+    }
+  });
+
+  it("a human rule holds it, while the member signed in passes; elsewhere it keeps the role", () => {
+    const evaluator = createPolicyEvaluator(doc({ paths: ["contracts/**"], actions: { approve: "human" } }));
+    expect(evaluator.explain(token(), "approve", "contracts/msa.md")).toEqual({
+      decision: "human_required", source: "rule", ruleIndex: 0, role: "owner",
+    });
+    expect(evaluator.evaluate(member("owner"), "approve", "contracts/msa.md")).toBe("allow");
+    expect(evaluator.evaluate(token(), "approve", "notes.md")).toBe("allow");
+    expect(evaluator.evaluate(token(), "read", "contracts/msa.md")).toBe("allow");
+  });
+
+  it("a human rule for a named agent holds it too: the token's holder is unknown", () => {
+    const evaluator = createPolicyEvaluator(doc({ agents: ["release-*"], actions: { approve: "human" } }));
+    expect(evaluator.evaluate(token(), "approve", "a.md")).toBe("human_required");
+  });
+
+  it("an allow for a named agent is never the token's, so the human rule behind it holds", () => {
+    const evaluator = createPolicyEvaluator(
+      doc({ agents: ["release-bot"], actions: { approve: "allow" } }, { actions: { approve: "human" } }),
+    );
+    expect(evaluator.evaluate(agent("collaborator", "release-bot"), "approve", "a.md")).toBe("allow");
+    expect(evaluator.explain(token(), "approve", "a.md")).toMatchObject({ decision: "human_required", ruleIndex: 1 });
+  });
+
+  it("rules for every agent narrow it and never widen it; a role deny stands", () => {
+    const evaluator = createPolicyEvaluator(doc({ agents: ["*"], actions: { delete: "deny", approve: "allow" } }));
+    expect(evaluator.explain(token(), "delete", "a.md")).toMatchObject({ decision: "deny", source: "rule", ruleIndex: 0 });
+    expect(evaluator.evaluate(token("commenter"), "approve", "a.md")).toBe("deny");
+    expect(createPolicyEvaluator(doc({ role: "reader" })).evaluate(token(), "edit", "a.md")).toBe("deny");
+    expect(createPolicyEvaluator(doc({ agents: ["bot"], actions: { edit: "deny" } })).evaluate(token(), "edit", "a.md")).toBe("allow");
+  });
+
+  it("a human rule answers even where the role denies, so being asked cannot lift it", () => {
+    const evaluator = createPolicyEvaluator(doc({ actions: { approve: "human", edit: "deny" } }));
+    expect(evaluator.evaluate(token("commenter"), "approve", "a.md")).toBe("human_required");
+    expect(evaluator.explain(token("commenter"), "edit", "a.md")).toMatchObject({ decision: "deny", source: "role" });
+    expect(evaluator.evaluate(member("commenter"), "approve", "a.md")).toBe("deny");
+  });
+
+  it("pathScoped names the actions a path rule can hold back, never reading", () => {
+    const evaluator = createPolicyEvaluator(doc({ paths: ["contracts/**"], actions: { approve: "human", read: "deny" } }));
+    expect(evaluator.pathScoped(token())).toBe(true);
+    expect(evaluator.pathScoped(token(), "approve")).toBe(true);
+    for (const action of ["read", "edit", "export", "rename"] as const) expect(evaluator.pathScoped(token(), action)).toBe(false);
+    expect(createPolicyEvaluator(doc({ agents: ["bot"], paths: ["x/**"], actions: { edit: "deny" } })).pathScoped(token())).toBe(false);
+  });
+
+  it("a marker requirement holds it even when its member is the addressee", () => {
+    for (const requires of ["human", "addressee"] as const) {
+      const facts: PolicyMarkerFacts = { type: "approval_request", requires, callerIsParty: true };
+      expect(createPolicyEvaluator().explain(token(), "approve", "a.md", facts)).toEqual({
+        decision: "human_required", source: "marker", role: "owner",
+      });
+    }
+  });
+
+  it("a malformed flag counts as a token, never as a person", () => {
+    const odd = { kind: "member", id: "m", role: "owner", viaToken: "no" } as unknown as PolicyPrincipal;
+    expect(createPolicyEvaluator(doc({ actions: { approve: "human" } })).evaluate(odd, "approve", "a.md")).toBe("human_required");
+  });
+});

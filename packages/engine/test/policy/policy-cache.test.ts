@@ -270,6 +270,16 @@ describe("createInvalidPolicyEvaluator", () => {
     ).toEqual({ decision: "deny", source: "marker", role: "editor" });
   });
 
+  it("a member's token only reads until the file is fixed", () => {
+    const token = (role: HumanRole): PolicyPrincipal => ({ kind: "member", id: `m-${role}`, role, viaToken: true });
+    for (const role of HUMAN_ROLES) {
+      for (const action of DOC_ACTIONS) {
+        const expected = action === "read" ? ROLE_DEFAULTS[role].read : "human_required";
+        expect(evaluator.evaluate(token(role), action, "a.md"), `${role} ${action}`).toBe(expected);
+      }
+    }
+  });
+
   it("never throws; garbage denies", () => {
     const hostile = new Proxy({}, { get: () => { throw new Error("trap"); } }) as unknown as PolicyPrincipal;
     expect(evaluator.evaluate(hostile, "read", null)).toBe("deny");

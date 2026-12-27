@@ -7,7 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import * as path from "node:path";
-import { findCommentRegions } from "@draftmesh/contracts";
+import { findCommentRegions, findMarkerRegions } from "@draftmesh/contracts";
 
 const MARKDOWN_EXTS = new Set([".md", ".markdown"]);
 
@@ -39,6 +39,9 @@ export function processReferrerContent(
 ): { newContent: string; updated: boolean; skippedReasons: string[] } {
   const commentRegions = findCommentRegions(content);
   const fromBasename = path.posix.basename(fromRel);
+  // A marker's bytes are never edited: a new name can break its JSON (dropping a request that needs a
+  // person) or complete a broken one, and a sign-off's note is the reviewer's record.
+  const markerRegions = findMarkerRegions(content);
 
   const skippedReasonsSet = new Set<string>();
   let resultContent = content;
@@ -85,6 +88,7 @@ export function processReferrerContent(
   }> = [];
 
   for (const match of matches) {
+    if (markerRegions.some((r) => match.matchStart < r.end && match.matchEnd > r.start)) continue;
     const rawTarget = match.rawTarget;
     const trimmed = rawTarget.trim();
 
@@ -178,6 +182,17 @@ export function processReferrerContent(
     }
 
     bareIdx = foundEnd;
+  }
+
+  // Nor may a rewritten link outside them open, close or swallow one: such a file is left as it was.
+  if (anyUpdated) {
+    const markersOf = (text: string): string =>
+      JSON.stringify(findMarkerRegions(text).map(({ start, end }) => text.slice(start, end)));
+    if (markersOf(resultContent) !== markersOf(content)) {
+      skippedReasonsSet.add("ambiguous-link");
+      resultContent = content;
+      anyUpdated = false;
+    }
   }
 
   return {

@@ -30,6 +30,16 @@ describe("humanRequiredFactsOf", () => {
     expect(facts?.addressee).not.toBe(FULL.addressee);
   });
 
+  it("viaToken: only `true` is kept, and the detail says why the role was not enough", () => {
+    expect(humanRequiredFactsOf({ ...FULL, viaToken: true })?.viaToken).toBe(true);
+    expect(humanRequiredFactsOf({ ...FULL, viaToken: "yes" })?.viaToken).toBeUndefined();
+    const facts: HumanRequiredFacts = { source: "rule", action: "approve", roles: ["owner"], ruleIndex: 0 };
+    const plain = humanRequiredDetail(facts);
+    expect(humanRequiredDetail({ ...facts, viaToken: true })).toBe(
+      `${plain} A personal token or connected app doesn't count as a person, even its owner's: they do this signed in to DraftMesh in a browser.`,
+    );
+  });
+
   it("keeps only source, action and roles when nothing else is given", () => {
     expect(humanRequiredFactsOf({ source: "rule", action: "edit", roles: [] })).toEqual({ source: "rule", action: "edit", roles: [] });
   });

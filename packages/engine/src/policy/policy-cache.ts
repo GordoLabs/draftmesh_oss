@@ -61,7 +61,8 @@ const UNPARSEABLE = "the policy file is invalid";
 const DOC_ACTION_SET: ReadonlySet<string> = new Set<string>(DOC_ACTIONS);
 
 /**
- * Members: role defaults (and the marker step). Agents: floor deny; `read` → role default; every
+ * Members: role defaults (and the marker step). A member's token: as an
+ * agent, since the rules it should be held to cannot be read. Agents: floor deny; `read` → role default; every
  * other DocAction → human_required, source "invalid_policy". Every agent verdict carries
  * `policyError`. pathScoped → false for a member (role defaults), true otherwise. Frozen, never throws.
  */
@@ -79,7 +80,7 @@ export function createInvalidPolicyEvaluator(error: string): PolicyEvaluator {
       const verdict = base.explain(principal, action, path, marker);
       const checked = checkPrincipal(principal);
       if (checked === null) return { decision: "deny", source: "role", role: FALLBACK_ROLE };
-      if (checked.kind === "member") return verdict;
+      if (checked.kind === "member" && !checked.viaToken) return verdict;
       // Agents. Garbage (unknown action, bad path) and the floor stay denied; `read` keeps its
       // role default. Everything else, marker-gated or not, waits for a human (§4.4).
       if (
@@ -91,7 +92,7 @@ export function createInvalidPolicyEvaluator(error: string): PolicyEvaluator {
       if (path !== null && typeof path !== "string") {
         return { decision: "deny", source: "role", role: checked.role, policyError };
       }
-      if (action === "read") return { ...verdict, policyError };
+      if (action === "read" || isFloorAction(action)) return { ...verdict, policyError };
       return { decision: "human_required", source: "invalid_policy", role: checked.role, policyError };
     } catch {
       return { decision: "deny", source: "role", role: FALLBACK_ROLE, policyError };
@@ -106,7 +107,8 @@ export function createInvalidPolicyEvaluator(error: string): PolicyEvaluator {
     // filter conservatively.
     pathScoped: (principal) => {
       try {
-        return checkPrincipal(principal)?.kind === "member" ? base.pathScoped(principal) : true;
+        const checked = checkPrincipal(principal);
+        return checked?.kind === "member" && !checked.viaToken ? base.pathScoped(principal) : true;
       } catch {
         return true;
       }

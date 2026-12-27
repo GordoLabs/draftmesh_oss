@@ -2573,6 +2573,8 @@ export function computeApproval(
      * author's (D10.3, point in time).
      */
     seat?: "reviewer";
+    /** The approver is a member's token: no request is addressed to it, whatever its name, so none closes. */
+    keepRequests?: boolean;
   }
 ): ApprovalCompute {
   if (!supportsMarkers(docFormatForPath(relPath))) {
@@ -2625,7 +2627,7 @@ export function computeApproval(
   const resolvedRequestIds: string[] = [];
   for (const request of parsed.annotations) {
     if (request.type !== "approval_request" || request.status !== "open") continue;
-    if (request.assignedTo === undefined) continue;
+    if (request.assignedTo === undefined || opts?.keepRequests === true) continue;
     const addressesApprover = refMatchesStamp(request.assignedTo, {
       ...(stamp.marker.principalId !== undefined ? { principalId: stamp.marker.principalId } : {}),
       displayName: stamp.marker.author,

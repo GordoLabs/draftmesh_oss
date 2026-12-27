@@ -11,7 +11,7 @@ const AGENT_ROLE_SET: ReadonlySet<string> = new Set<string>(AGENT_ROLES);
 export const FALLBACK_ROLE: Role = "reader";
 
 export type CheckedPrincipal =
-  | { kind: "member"; id: string; role: HumanRole }
+  | { kind: "member"; id: string; role: HumanRole; viaToken: boolean }
   | { kind: "agent"; id: string; name: string; role: AgentRole };
 
 /** Read a (possibly cast) principal once into a checked copy, or null when it is malformed. */
@@ -23,7 +23,10 @@ export function checkPrincipal(principal: unknown): CheckedPrincipal | null {
   const role = raw.role;
   if (typeof id !== "string" || typeof role !== "string") return null;
   if (kind === "member") {
-    return HUMAN_ROLE_SET.has(role) ? { kind: "member", id, role: role as HumanRole } : null;
+    if (!HUMAN_ROLE_SET.has(role)) return null;
+    // Fail closed: anything present but `false` marks a token call.
+    const viaToken = raw.viaToken !== undefined && raw.viaToken !== false;
+    return { kind: "member", id, role: role as HumanRole, viaToken };
   }
   if (kind === "agent") {
     const name = raw.name;

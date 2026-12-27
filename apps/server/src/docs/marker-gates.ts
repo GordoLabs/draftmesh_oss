@@ -70,6 +70,11 @@ export interface RequirementMarker {
   type: MarkerType;
 }
 
+/** A caller that cannot stand for a person: an agent, or a member's token (its holder may be a program). */
+export function isAutomated(caller: PolicyPrincipal): boolean {
+  return caller.kind === "agent" || caller.viaToken !== undefined;
+}
+
 /** The requirement a stored marker HOLDS: open, of a requirement-taking type, `requires` set (fail closed). */
 function heldRequirementOf(marker: Annotation): MarkerRequirement | undefined {
   if (marker.status !== "open" || !markerTypeTakesRequirement(marker.type)) return undefined;
@@ -151,6 +156,61 @@ export function requirementsKept(
   return null;
 }
 
+/** What tells one marker from another across a write; an id read from the offset moves with the text. */
+const settleKey = (m: Annotation): string =>
+  /^(legacy|mdredline)-\d+$/.test(m.id) ? `raw:${JSON.stringify([m.type, m.payload])}` : `id:${m.id}`;
+
+/** Who a thread is put to: what decides whose it is to close. */
+const addressing = (m: Annotation): string => JSON.stringify([m.assignedTo ?? null, m.mentions ?? null]);
+
+/**
+ * The refusal when a whole-content write by an agent or a token would settle, without the act itself,
+ * what a rule leaves to a person: closing, reassigning or dropping an addressed thread (`answer`), or
+ * closing or dropping someone's open suggestion (`decide`). `null` = nothing of the kind.
+ */
+export function settledByWrite(args: {
+  before: readonly Annotation[];
+  after: readonly Annotation[];
+  path: string;
+  caller: PolicyPrincipal;
+  callerIds: readonly string[];
+  policy: PolicyEvaluator;
+}): DocError | null {
+  const { before, after, path, caller, callerIds, policy } = args;
+  const party = { principalId: "", aliases: callerIds };
+  for (const marker of before) {
+    if (marker.status !== "open") continue;
+    const suggestion = marker.type === "suggestion";
+    if (!suggestion && !isAddressedThread(marker)) continue;
+    // Kept = still open under its author's name and to the same people, as often as it was, with no
+    // new copy of its id in any other state. A copy the writer added carries the writer's stamp, and a
+    // changed address could make the thread nobody's, or the writer's, to close.
+    const same = (m: Annotation): boolean => settleKey(m) === settleKey(marker);
+    const unchanged = (m: Annotation): boolean =>
+      same(m) &&
+      m.type === marker.type &&
+      m.status === "open" &&
+      m.principalId === marker.principalId &&
+      (suggestion || addressing(m) === addressing(marker));
+    const other = (m: Annotation): boolean => same(m) && !unchanged(m);
+    const kept =
+      after.filter(unchanged).length >= before.filter(unchanged).length &&
+      after.filter(other).length <= before.filter(other).length;
+    if (kept) continue;
+    // An agent may withdraw its own suggestion and close a thread it is a party to.
+    if (
+      caller.kind === "agent" &&
+      (suggestion ? refNamesCaller(marker, party) : closeRightAdmitsCaller(marker, party))
+    ) {
+      continue;
+    }
+    const action = suggestion ? "decide" : "answer";
+    const verdict = deniedVerdict(policy, caller, action, path, { type: marker.type });
+    if (verdict?.decision === "human_required") return refusalFor(verdict, action, caller, { readHides: false });
+  }
+  return null;
+}
+
 const MAX_POLICY_ERROR_CHARS = 300;
 
 /** Member roles whose defaults allow `action` (owner first); "edit" for lift_requirement or an unknown action. */
@@ -165,8 +225,9 @@ export function humanRequiredFactsFor(args: {
   action: string;
   verdict?: PolicyVerdict;
   marker?: RequirementMarker;
+  caller?: PolicyPrincipal;
 }): HumanRequiredFacts {
-  const { source, action, verdict, marker } = args;
+  const { source, action, verdict, marker, caller } = args;
   const facts: HumanRequiredFacts = { source, action, roles: rolesFor(action) };
   if (marker !== undefined) {
     facts.markerId = marker.id;
@@ -186,6 +247,7 @@ export function humanRequiredFactsFor(args: {
       facts.policyError = verdict.policyError.slice(0, MAX_POLICY_ERROR_CHARS);
     }
   }
+  if (caller?.kind === "member" && isAutomated(caller)) facts.viaToken = true;
   return facts;
 }
 
@@ -203,8 +265,12 @@ export function humanRequiredError(facts: HumanRequiredFacts, markerType?: Marke
 }
 
 /** The `human_required` error of a request's own requirement (source "request"). */
-export function humanRequiredRequestError(action: string, marker: RequirementMarker): DocError {
-  return humanRequiredError(humanRequiredFactsFor({ source: "request", action, marker }), marker.type);
+export function humanRequiredRequestError(
+  action: string,
+  marker: RequirementMarker,
+  caller: PolicyPrincipal
+): DocError {
+  return humanRequiredError(humanRequiredFactsFor({ source: "request", action, marker, caller }), marker.type);
 }
 
 /** The `human_required` facts source a verdict maps to. */
@@ -244,7 +310,7 @@ function notAddressee(name: string | undefined): DocError {
 export function refusalFor(
   verdict: PolicyVerdict,
   action: Action,
-  _caller: PolicyPrincipal,
+  caller: PolicyPrincipal,
   opts?: { readHides?: boolean; marker?: RequirementMarker }
 ): DocError {
   const hides = opts?.readHides ?? action === "read";
@@ -255,6 +321,7 @@ export function refusalFor(
         source: factsSource(verdict),
         action,
         verdict,
+        caller,
         ...(opts?.marker !== undefined ? { marker: opts.marker } : {}),
       }),
       opts?.marker?.type
@@ -407,6 +474,16 @@ export function gateMarkerPatch(args: {
     }
   }
 
+  // 2b. Closing a suggestion settles it, so a rule that leaves `decide` to a person holds. An agent
+  //     may still withdraw its own.
+  if (input.status === "resolved" && target.type === "suggestion") {
+    const deniedDecide = deniedVerdict(policy, caller, "decide", path, marker);
+    const own = caller.kind === "agent" && refNamesCaller(target, party);
+    if (deniedDecide?.decision === "human_required" && !own) {
+      return refusalFor(deniedDecide, "decide", caller, { readHides: false });
+    }
+  }
+
   // 3. Closing or re-addressing an ADDRESSED thread is its parties' act
   //    unless the caller may `answer` for anyone. Reopening and replying pass.
   if (input.status === "resolved" || input.assignedTo !== undefined) {
@@ -414,7 +491,9 @@ export function gateMarkerPatch(args: {
     if (
       deniedAnswer !== null &&
       isAddressedThread(target) &&
-      !closeRightAdmitsCaller(target, party)
+      // A thread's party may close it whatever the rules say, but a member's token is not the party.
+      (!closeRightAdmitsCaller(target, party) ||
+        (deniedAnswer.decision === "human_required" && caller.kind === "member"))
     ) {
       if (deniedAnswer.decision === "human_required") {
         return refusalFor(deniedAnswer, "answer", caller, { readHides: false });
@@ -459,7 +538,8 @@ function gateRequirement(args: {
   next: MarkerRequirement | undefined;
 }): DocError | null {
   const { target, input, path, caller, callerIds, policy, isCreator, next } = args;
-  const agent = caller.kind === "agent";
+  // A member's token is held to a requirement exactly as an agent is.
+  const agent = isAutomated(caller);
   // Lowering is judged against the STORED requirement whatever the marker's
   // status: a resolved request keeps it for the day a person reopens it (§9.2
   // "lower or lift: agent → human_required" has no open-only condition).
@@ -473,7 +553,7 @@ function gateRequirement(args: {
 
   if (stored !== undefined && requirementRank(after) < requirementRank(stored)) {
     if (agent) {
-      return humanRequiredRequestError("lift_requirement", requirementMarker(target, stored));
+      return humanRequiredRequestError("lift_requirement", requirementMarker(target, stored), caller);
     }
     const deniedEdit = deniedVerdict(policy, caller, "edit", path);
     if (deniedEdit !== null && !isCreator) {
@@ -492,7 +572,7 @@ function gateRequirement(args: {
   const judged = agent ? after : next;
   if (closing && judged !== undefined) {
     if (agent) {
-      return humanRequiredRequestError("answer", requirementMarker(target, judged));
+      return humanRequiredRequestError("answer", requirementMarker(target, judged), caller);
     }
     const addresseeId = target.assignedTo?.principalId;
     const isAddressee = addresseeId !== undefined && addresseeId !== "" && callerIds.includes(addresseeId);

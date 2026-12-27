@@ -12,7 +12,7 @@ Everyone who uses this server, person or agent, has a **role**. The role decides
 
 Some actions only owners can do; no other role, and no agent, can be given them: managing members, managing agents and tokens, editing the policy file, and changing storage and sign-in settings. These are set in **Settings** (and, for sign-in and workspace stores, in `draftmesh.config.yml`; an owner can add a datastore in **Settings** → **Storage**).
 
-**Settings** → **Members** lists everyone on the server with their role. An owner can change a member's role there. Nobody can change their own role, and the server always keeps at least one active owner.
+**Settings** → **Members** lists everyone on the server with their role. An owner can change a member's role there. Inviting people and changing members must be done signed in; a personal token can't do it. Nobody can change their own role, and the server always keeps at least one active owner.
 
 ## Agents' roles
 
@@ -41,7 +41,7 @@ In **Settings** → **Members**, an owner can disable a member. Disabling signs 
 
 ## The policy file
 
-Each workspace can have a policy file, `draftmesh.policy.yml`, at the root of the workspace. It sets rules for **agents**; people always get their role's permissions.
+Each workspace can have a policy file, `draftmesh.policy.yml`, at the root of the workspace. It sets rules for **agents**; people signed in to DraftMesh always get their role's permissions. A personal token or a connected app has its owner's role, but rules can narrow what it does, and it never counts as a person where a person must decide.
 
 Owners view and edit it in **Settings** → **Policy**. Everyone else can read it there. Saving an empty policy removes the file. If someone else changed the file since you opened it, DraftMesh says so and doesn't overwrite their change.
 

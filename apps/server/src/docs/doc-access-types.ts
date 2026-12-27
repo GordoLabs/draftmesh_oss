@@ -121,6 +121,10 @@ export interface PolicyStoreOptions {
   policy: PolicyEvaluator;
   /** Agents only: substituted for the `principal` argument of every write. */
   writePrincipal?: DocPrincipal;
+  /** Member token calls only: who a sign-off or an import is recorded as. The token acting for the
+   *  member, never the member: `recordApproval` and `importFiles` stamp their principal, and a
+   *  sign-off in the member's own name must be one they made. */
+  tokenPrincipal?: DocPrincipal;
   /** Agents only: forced onto author/principalKind/principalId of SaveDocBody, AddMarkerBody,
    *  PatchMarkerBody.addReply and DecideSuggestionInput, overriding whatever the request carried. */
   writeStamp?: { author: string; principalKind: "agent"; principalId: string };

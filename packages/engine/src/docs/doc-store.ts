@@ -142,6 +142,12 @@ export interface DocPrincipal {
   principalKind: "user";
   /** Phase 4: set by the OSS host on an agent's write principal. */
   actor?: DocActor;
+  /**
+   * Set by the host's policy for callers that are not a person. A store that writes whole contents
+   * (save, rollback, import) asks it under the write lock, with the markers the document holds and
+   * the ones the write would leave, and returns the error instead of committing.
+   */
+  writeGuard?: (path: string, before: readonly Annotation[], after: readonly Annotation[]) => DocError | null;
 }
 
 // ---------------------------------------------------------------------------

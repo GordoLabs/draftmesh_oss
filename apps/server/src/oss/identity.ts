@@ -154,7 +154,12 @@ export function callerId(caller: OssCaller): string {
 export function policyPrincipalFor(caller: OssCaller): PolicyPrincipal {
   return caller.kind === "agent"
     ? { kind: "agent", id: caller.agent.id, name: caller.agent.name, role: caller.agent.role }
-    : { kind: "member", id: caller.member.id, role: caller.member.role };
+    : {
+        kind: "member",
+        id: caller.member.id,
+        role: caller.member.role,
+        ...(caller.via === "pat" || caller.via === "oauth" ? { viaToken: true as const } : {}),
+      };
 }
 
 /** What an agent's writes are stamped with (same shape as packages/mcp/src/server.ts agentWritePrincipal). */

@@ -9,6 +9,9 @@
 // Invariants:
 //  - An agent caller is refused (403 api_token_not_permitted) before ANY routing, so no agent learns
 //    which paths exist.
+//  - Changing who the people are (members, invites, requests to join) needs the owner's own sign-in, never
+//    their token: a program holding one could otherwise invite itself, join as a person and make the
+//    decisions the policy leaves to people.
 //  - Owner-only verbs are decided by the policy floor table (ROLE_DEFAULTS[role][manage_*]), never by
 //    comparing role strings.
 //  - Records are serialized field by field: no passwordHash, no externalSubject, no tokenHash, ever. A raw secret appears
@@ -55,6 +58,8 @@ import type { InstanceAdmin, OssInstanceRoutes, StoreRegistry, WorkspaceStorageF
 export const MAX_INSTANCE_BODY_BYTES = 16 * 1024;
 
 export const SELF_CHANGE_REFUSAL = "You cannot change your own role or disable yourself.";
+export const SIGN_IN_TO_CHANGE_PEOPLE =
+  "A personal token can't invite people or change members. Do it signed in to DraftMesh in a browser, in Settings → Members.";
 export const LAST_OWNER_REFUSAL =
   "That change would leave this server without an active owner: it is the last owner.";
 
@@ -745,6 +750,12 @@ export function createInstanceRoutes(opts: InstanceRoutesOptions): OssInstanceRo
     id: string | null,
     url: URL,
   ): Promise<boolean> {
+    const changesPeople =
+      method !== "GET" && (resource === "members" || resource === "invites" || resource === "registrations");
+    if (changesPeople && caller.via !== "session" && caller.via !== "local") {
+      refuse(req, res, "forbidden", { reason: "api_token_not_permitted", detail: SIGN_IN_TO_CHANGE_PEOPLE });
+      return true;
+    }
     switch (resource) {
       case "members":
         if (id === null && method === "GET") {
