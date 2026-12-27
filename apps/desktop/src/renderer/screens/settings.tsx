@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import type { AppInfo, DeployerApi, DeploymentView, FieldErrors, SettingsInput, SignInSettings, TargetOptions, UserError } from "../../shared/contract";
-import { cleanDomain, matchZone, secretIsStale, sizeText, TARGETS, usableSizes, usd } from "../steps";
+import type { AppInfo, DeployerApi, DeploymentView, FieldErrors, SettingsInput, SignInSettings, SourceView, TargetOptions, UserError } from "../../shared/contract";
+import { cleanDomain, matchZone, secretIsStale, sizeText, TARGETS, usableSizes, usd, whatOf } from "../steps";
 import { Checkbox, LinkButton, Page, Panel, RadioCards, SelectField, TextField, type PageAction, type Runner } from "../ui";
 import { DnsChoice, useDnsChoice } from "./dns";
+import { shortRepository } from "./source";
 import { SsoPanel, useSso } from "./sso";
 
 export interface OptionsState {
@@ -62,16 +63,18 @@ export function Address({ api, runner, view, info, form, edit, options, errors, 
   const choice = <DnsChoice api={api} runner={runner} view={view} info={info} domain={domain} choice={dns}
     limit={{ on: form.onlyCloudflare, onChange: (onlyCloudflare) => edit({ onlyCloudflare }) }} />;
   const provider = TARGETS[view.target].name;
+  const deployer = view.product === "deployer";
+  const example = deployer ? "deploy.example.com" : "docs.example.com";
   return (
     <Page
       title="Choose the web address" back={back} error={runner.error ?? options.error}
       errorAction={!runner.error && options.error ? { label: "Try again", onClick: options.retry } : undefined}
-      lead="People open DraftMesh at this address. Use a domain you own, or a name in front of it."
+      lead={`${deployer ? "Administrators open the Deployer" : "People open DraftMesh"} at this address. Use a domain you own, or a name in front of it.`}
       primary={{ label: saveLabel, onClick: () => void save(), disabled: runner.busy !== null || options.loading || (dnsZone === "" && dns.loading) }}
     >
       <TextField
-        label="Domain" placeholder="docs.example.com" value={form.domain} error={errors.domain}
-        hint="For example docs.example.com. Leave out https:// and anything after the name."
+        label="Domain" placeholder={example} value={form.domain} error={errors.domain}
+        hint={`For example ${example}. Leave out https:// and anything after the name.`}
         onChange={(value) => edit({ domain: value })} onBlur={() => { if (domain !== form.domain) edit({ domain }); }}
       />
       {errors.dnsZone && <p className="field-error" role="alert">{errors.dnsZone}</p>}
@@ -137,7 +140,7 @@ export function Server({ runner, view, form, edit, options, errors, saveLabel, b
           {loading ? <p className="muted" role="status">Loading the sizes for this region…</p> : (
             <RadioCards
               legend="Size" dense value={form.size} error={errors.size} onChange={(size) => edit({ size })}
-              hint={form.image.kind === "release" ? "DraftMesh needs 4 GB of memory to install, so smaller sizes are not listed." : undefined}
+              hint={form.image.kind === "release" ? "The installation needs 4 GB of memory, so smaller sizes are not listed." : undefined}
               choices={sizes.map((s) => ({
                 value: s.value, title: s.label, text: s.detail,
                 aside: s.monthlyUsd === undefined ? undefined : `${usd(s.monthlyUsd)} a month`,
@@ -145,10 +148,10 @@ export function Server({ runner, view, form, edit, options, errors, saveLabel, b
             />
           )}
           <TextField
-            label="Disk for documents" type="number" min={10} suffix="GB"
+            label={view.product === "deployer" ? "Disk for its records" : "Disk for documents"} type="number" min={10} suffix="GB"
             value={Number.isNaN(form.diskGb) ? "" : String(form.diskGb)} error={errors.diskGb} disabled={view.diskFixed}
             hint={view.diskFixed
-              ? "The disk can't be changed any more, because it holds your documents."
+              ? `The disk can't be changed any more, because it holds ${view.product === "deployer" ? "its records" : "your documents"}.`
               : "20 GB is a good start. Leave room to grow: you can't change it after the deployment."}
             onChange={(text) => edit({ diskGb: text === "" ? Number.NaN : Number(text) })}
           />
@@ -174,6 +177,7 @@ function WorkosPanel({ api, runner, view, form, edit, errors, stale, value, chan
   value: WorkosSettings;
   change: (part: Partial<WorkosSettings>) => void;
 }) {
+  const deployer = view.product === "deployer";
   return (
     <Panel title="Your WorkOS account">
       <p>In the WorkOS dashboard, copy the client ID and an API key from the same environment. When you deploy, the app uses the key to add the addresses of {form.domain || "your site"} to WorkOS.</p>
@@ -195,16 +199,22 @@ function WorkosPanel({ api, runner, view, form, edit, errors, stale, value, chan
       {value.organizationId.trim() !== "" && (
         <SelectField
           label="New people can" value={value.joinRole} error={undefined}
-          hint="You can change each person's role later, in DraftMesh."
-          choices={[{ value: "commenter", label: "Read and comment" }, { value: "editor", label: "Read, comment and edit" }]}
+          hint={deployer
+            ? "Whoever may deploy can use every cloud account that is connected there. An owner can let each person in, or take access away, later."
+            : "You can change each person's role later, in DraftMesh."}
+          choices={deployer
+            ? [{ value: "commenter", label: "Wait until an owner lets them in" }, { value: "editor", label: "Deploy right away" }]
+            : [{ value: "commenter", label: "Read and comment" }, { value: "editor", label: "Read, comment and edit" }]}
           onChange={(role) => change({ joinRole: role === "editor" ? "editor" : "commenter" })}
         />
       )}
-      <TextField
-        label="AuthKit domain (optional)" placeholder="example.authkit.app" value={value.authkitDomain} error={errors.authkitDomain}
-        hint={`Lets AI tools sign in through WorkOS. In WorkOS, also turn on client registration for MCP, under Connect and then Configuration. The app adds the address for AI tools.`}
-        onChange={(authkitDomain) => change({ authkitDomain })}
-      />
+      {!deployer && (
+        <TextField
+          label="AuthKit domain (optional)" placeholder="example.authkit.app" value={value.authkitDomain} error={errors.authkitDomain}
+          hint="Lets AI tools sign in through WorkOS. In WorkOS, also turn on client registration for MCP, under Connect and then Configuration. The app adds the address for AI tools."
+          onChange={(authkitDomain) => change({ authkitDomain })}
+        />
+      )}
       <TextField
         label="Button name" placeholder="WorkOS" value={value.name} error={errors.oidcName}
         hint="Shown on the sign-in page, such as the name of your organization." onChange={(name) => change({ name })}
@@ -218,7 +228,9 @@ function WorkosPanel({ api, runner, view, form, edit, errors, stale, value, chan
   );
 }
 
-export function SignIn({ api, runner, view, form, edit, errors, saveLabel, back, onSave }: SettingsProps) {
+export function SignIn({ api, runner, view, form, edit, errors, saveLabel, back, onSave, source }: SettingsProps & { source: SourceView | null }) {
+  const deployer = view.product === "deployer";
+  const [networks, setNetworks] = useState(form.allowedNetworks.join(", "));
   const saved = view.settings.signIn;
   const [oidc, setOidc] = useState(
     form.signIn.kind === "oidc" ? form.signIn : saved.kind === "oidc" ? saved : { kind: "oidc" as const, issuer: "", clientId: "", name: "" },
@@ -251,19 +263,27 @@ export function SignIn({ api, runner, view, form, edit, errors, saveLabel, back,
             authkitDomain: cleanDomain(workos.authkitDomain), name: workos.name.trim() || "WorkOS",
           }
         : { kind: "builtin" };
-    onSave({ signIn, image: form.image.kind === "custom" ? { kind: "custom", image: image.trim() } : form.image });
+    onSave({ signIn, allowedNetworks: deployer ? networks.split(/[\s,]+/).filter(Boolean) : [], image: form.image.kind === "custom" ? { kind: "custom", image: image.trim() } : form.image });
   };
   return (
     <Page
-      title="Choose how people sign in" error={runner.error} back={back}
+      title={deployer ? "Choose who can use the Deployer" : "Choose how people sign in"} error={runner.error} back={back}
+      lead={deployer ? "Whoever gets in can change every server it manages. You create the owner account at the end, and invite the other administrators from there." : undefined}
       primary={{ label: saveLabel, onClick: save, disabled: runner.busy !== null }}
     >
+      {deployer && (
+        <TextField
+          label="Only open from these networks (optional)" placeholder="203.0.113.0/24, 198.51.100.7" value={networks} error={errors.allowedNetworks}
+          hint="Your organization's internet addresses, or ranges of them, with commas in between. Include the network you are on now, or you can't open it yourself. Leave this empty to let people sign in from anywhere."
+          onChange={(text) => { setNetworks(text); edit({ allowedNetworks: text.split(/[\s,]+/).filter(Boolean) }); }}
+        />
+      )}
       <RadioCards
-        legend="Sign-in" hideLegend value={form.signIn.kind} error={errors.signIn}
+        legend="Sign-in" hideLegend={!deployer} value={form.signIn.kind} error={errors.signIn}
         // A secret typed for one provider is never sent to another.
         onChange={(kind) => edit({ signIn: kind === "oidc" ? oidc : kind === "workos" ? workos : { kind: "builtin" }, clientSecret: undefined })}
         choices={[
-          { value: "builtin", title: "Email and password", badge: "Recommended", text: "People get an account on your server. Nothing else to set up." },
+          { value: "builtin", title: "Email and password", badge: "Recommended", text: `${deployer ? "Administrators" : "People"} get an account on your server. Nothing else to set up.` },
           { value: "oidc", title: "Single sign-on", text: "People use the accounts your organization already has: Microsoft Entra ID, Okta, Google Workspace, Keycloak or another provider." },
           { value: "workos", title: "WorkOS", text: "For larger organizations: SAML sign-in, and access that follows your company directory (SCIM). Needs a WorkOS account." },
         ]}
@@ -283,10 +303,10 @@ export function SignIn({ api, runner, view, form, edit, errors, saveLabel, back,
       <details open={errors.image !== undefined || undefined}>
         <summary>Advanced</summary>
         <RadioCards
-          legend="DraftMesh version" dense value={form.image.kind}
+          legend={deployer ? "Deployer version" : "DraftMesh version"} dense value={form.image.kind}
           onChange={(kind) => edit({ image: kind === "custom" ? { kind, image } : { kind } })}
           choices={[
-            { value: "release", title: "Standard release", text: "The version that comes with this app." },
+            { value: "release", title: "Standard release", text: source ? `The newest version in ${shortRepository(source.repository)}, branch ${source.branch}.` : "The newest version." },
             { value: "custom", title: "Custom image", text: "A container image your organization publishes." },
           ]}
         />

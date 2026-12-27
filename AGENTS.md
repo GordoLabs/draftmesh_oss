@@ -16,7 +16,7 @@ runs from source; the published npm package is one esbuild bundle of the CLI plu
 | `apps/daemon` | The `draftmesh` CLI, the server it starts (`apps/daemon/src/oss/`), the HTTP routes, and the package build (`apps/daemon/build.mjs`). |
 | `apps/server` | Library code the host consumes: auth providers, doc access, the version-backed doc store. Not a second deployable. |
 | `apps/web` | The web app (Vite + React SPA). A separate TypeScript island with its own tsconfig. |
-| `apps/desktop` | The DraftMesh Deployer: an Electron app that walks a user through setting up a server, by driving `deploy/terraform`. Its developer guide is `apps/desktop/README.md`. |
+| `apps/desktop` | The DraftMesh Deployer: an Electron app that walks a user through setting up a server, by driving `deploy/terraform`. The same code also runs as a server for administrators. Its developer guide is `apps/desktop/README.md`. |
 | `packages/contracts` | Wire shapes shared by every surface: markers, error codes, paths. |
 | `packages/engine` | The surface-agnostic document core: doc stores, markers, policy, export, the versioning interface. No HTTP, no auth. |
 | `packages/mcp` | The MCP tool surface (and the CLI's tool verbs). |
@@ -319,8 +319,10 @@ Each of these has caused a real bug at least once. Read the group for what you a
   newer app cannot change a server by surprise. Only an upgrade replaces the copy.
 - A change under `deploy/terraform` therefore reaches people twice: in the repository, and in the next
   build of the app. Keep the variables and outputs the app uses, or change both together.
-- New servers build a pinned commit of the public repository. The bundle carries it, so it must be
-  pushed before anyone packages the app.
+- New servers build the newest commit on the repository and branch the user chose (the public `main` by
+  default). The bundle carries a commit to fall back on, so it must be pushed before anyone packages the app.
+- The same code runs as a server for administrators (`apps/desktop/src/web/`, the Dockerfile's `deployer` stage).
+  Every call is checked there: keep new ones behind `apps/desktop/src/main/ipc.ts`.
 - Don't add `electron` to pnpm's approved build scripts: the container image installs this whole
   workspace, on small servers too. The start script fetches the binary when it is missing.
 - No text in the app may ask the user to run a command or install a tool.

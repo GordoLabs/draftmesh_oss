@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Credentials, Result } from "../../src/shared/contract";
 import { DeployError, NothingFoundError, type DeploymentRecord } from "../../src/shared/internal";
 import {
-  change, COMMIT, DOMAIN, gate, input, NEWER, PRIVATE_KEY, record, SETUP_URL, setup, TOKEN, update,
+  change, COMMIT, DOMAIN, gate, input, NEWER, PRIVATE_KEY, record, REPOSITORY, SETUP_URL, setup, TOKEN, update,
 } from "./fakes";
 
 const cloud = (token = TOKEN): Credentials => ({ target: "digitalocean", token });
@@ -466,6 +466,118 @@ describe("upgrade", () => {
     expect(s.saved.get("one")).toMatchObject({ releaseCommit: NEWER, ready: true, hostKey: "SHA256:new" });
     expect((await s.view()).upgradeAvailable).toBe(false);
   });
+});
+
+describe("the source", () => {
+  const FORK = "https://github.example.com/team/draftmesh";
+  const FORK_TOKEN = "fake-repository-token";
+  const token = (s: ReturnType<typeof setup>, run: number) => s.runs[run]!.env.TF_VAR_git_token;
+
+  it("shows a new commit as an update, on every server", async () => {
+    const s = setup([record(), record({ id: "two" })]);
+    await s.manager.list();
+    s.state.source.found = NEWER;
+    expect(await s.manager.checkSource()).toMatchObject({ commit: NEWER });
+    expect(s.views.slice(-2).map((v) => [v.id, v.releaseCommit, v.upgradeAvailable])).toEqual([["one", COMMIT, true], ["two", COMMIT, true]]);
+  });
+
+  it("moves a server to another repository with its next update, and no sooner", async () => {
+    const s = setup([record()]);
+    s.state.source.found = NEWER;
+    expect(await s.manager.saveSource({ repository: FORK, branch: "stable", token: FORK_TOKEN })).toMatchObject({ ok: true, value: { token: "saved" } });
+    expect(JSON.stringify([await s.manager.source(), s.views])).not.toContain(FORK_TOKEN);
+    expect(await s.view()).toMatchObject({ repository: REPOSITORY, releaseCommit: COMMIT, upgradeAvailable: true });
+
+    // A change of the firewall leaves everything else as the server was set up.
+    s.state.plan = [change("digitalocean_firewall", "update")];
+    expect((await s.manager.setSsh("one", false)).ok).toBe(true);
+    expect(token(s, 0)).toBeUndefined();
+
+    s.state.plan = [change("digitalocean_droplet", "replace")];
+    await s.manager.upgrade("one");
+    await s.manager.idle("one");
+    expect(token(s, 1)).toBe(FORK_TOKEN);
+    expect(s.runs[1]!.redact).toContain(FORK_TOKEN);
+    expect(JSON.stringify(s.runs[1]!.vars)).not.toContain(FORK_TOKEN);
+    expect(s.saved.get("one")).toMatchObject({ repository: REPOSITORY, privateRepository: false });
+    await s.manager.apply("one");
+    await s.manager.idle("one");
+    expect(s.saved.get("one")).toMatchObject({ repository: FORK, branch: "stable", releaseCommit: NEWER, privateRepository: true });
+    expect(JSON.stringify(s.saved.get("one"))).not.toContain(FORK_TOKEN);
+    expect(s.secrets.get("one")!.gitToken).toBe(FORK_TOKEN);
+  });
+
+  it("keeps a server's token through a change of the firewall, and takes the newer one for a deployment", async () => {
+    const s = setup([record({ repository: FORK, privateRepository: true })]);
+    Object.assign(s.secrets.get("one")!, { gitToken: "fake-old-token" });
+    Object.assign(s.state.source, { repository: FORK, token: FORK_TOKEN });
+    s.state.plan = [change("digitalocean_firewall", "update")];
+    await s.manager.setSsh("one", false);
+    expect(token(s, 0)).toBe("fake-old-token");
+    s.state.plan = [change("digitalocean_droplet", "replace")];
+    await s.manager.plan("one");
+    await s.manager.idle("one");
+    expect(token(s, 1)).toBe(FORK_TOKEN);
+    expect(s.secrets.get("one")!.gitToken).toBe("fake-old-token");
+  });
+
+  it("plans nothing without the token a server needs", async () => {
+    const s = setup([record({ repository: FORK, privateRepository: true })]);
+    expect(problem(await s.manager.plan("one"))).toContain("access token");
+    Object.assign(s.state.source, { repository: FORK, lost: true });
+    expect(problem(await s.manager.plan("one"))).toContain("No token");
+    expect(s.log).toEqual([]);
+    expect((await s.view()).stage).toBe("ready");
+  });
+
+  it("deploys a draft with the newest commit, and says so when there is none", async () => {
+    const s = setup();
+    const id = await draft(s);
+    Object.assign(s.state.source, { commit: null });
+    expect(problem(await s.manager.plan(id))).toContain("No commit");
+    Object.assign(s.state.source, { commit: NEWER, repository: FORK });
+    await deploy(s, id);
+    expect(s.saved.get(id)).toMatchObject({ releaseCommit: NEWER, repository: FORK, ready: true });
+  });
+
+  it("does not read it for a custom image", async () => {
+    const s = setup([record({ settings: input({ image: { kind: "custom", image: "registry.example.com/d:1" } }) })]);
+    Object.assign(s.state.source, { commit: null, lost: true });
+    expect((await s.manager.plan("one")).ok).toBe(true);
+    await s.manager.idle("one");
+  });
+});
+
+describe("a Deployer as a deployment", () => {
+  it("has a name of its own, and goes the same way", async () => {
+    const s = setup();
+    const created = await s.manager.create("aws", "deployer");
+    expect(created.ok && created.value).toMatchObject({ product: "deployer", settings: { name: "draftmesh-deployer", allowedNetworks: [] } });
+  });
+
+  it("is not paid for when the repository can't build one", async () => {
+    const s = setup([record({ ...NOTHING, product: "deployer" })]);
+    s.state.hasDeployer = false;
+    await s.manager.plan("one");
+    await s.manager.idle("one");
+    expect(await s.view()).toMatchObject({ stage: "failed", hasResources: false, error: { title: expect.stringContaining("does not contain the Deployer") } });
+    expect(s.runs).toEqual([]);
+    // GitHub could not say, which is no reason to stop.
+    s.state.hasDeployer = null;
+    await s.manager.plan("one");
+    await s.manager.idle("one");
+    expect((await s.view()).stage).toBe("review");
+  });
+});
+
+it("a Deployer server never speaks of the reader's computer", async () => {
+  const s = setup([record()], { edition: "server" });
+  s.deps.finisher.setupLink = async () => { throw boom("This computer cannot sign in."); };
+  s.state.ip = "203.0.113.99";
+  const text = problem(await s.manager.renewSetupLink("one"));
+  expect(text).toContain("The Deployer's server cannot sign in.");
+  expect(text).toContain("Allow the Deployer");
+  expect(text).not.toMatch(/this computer/i);
 });
 
 describe("destroy", () => {

@@ -17,7 +17,9 @@ const SERVER = { target: "server", host: "a.example.com", port: 22, user: "root"
 describe("arguments", () => {
   it.each<[CallName, unknown[]]>([
     ["appInfo", []],
-    ["create", ["gcp"]],
+    ["create", ["gcp", "deployer"]],
+    ["saveSource", [{ repository: "team/draftmesh", branch: "main", token: "" }]],
+    ["saveSettings", [ID, input({ allowedNetworks: ["203.0.113.0/24"] })]],
     ["pickFile", ["ssh-key"]],
     ["connect", [ID, { target: "digitalocean", token: "t" }, true]],
     ["connect", [ID, { target: "aws", kind: "keys", accessKeyId: "a", secretAccessKey: "b" }, false]],
@@ -49,10 +51,14 @@ describe("arguments", () => {
     expect(parseArguments("options", [ID])).toEqual([ID, undefined]);
     expect(parseArguments("options", [ID, undefined])).toEqual([ID, undefined]);
     expect(parseArguments("forget", [ID])).toEqual([ID, undefined]);
+    expect(parseArguments("create", ["aws"])).toEqual(["aws", undefined]);
   });
 
   it.each<[string, CallName, unknown[]]>([
     ["an unknown target", "create", ["azure"]],
+    ["an unknown product", "create", ["aws", "wiki"]],
+    ["a network that is not text", "saveSettings", [ID, { ...input(), allowedNetworks: [1] }]],
+    ["one network as text", "saveSettings", [ID, { ...input(), allowedNetworks: "203.0.113.0/24" }]],
     ["an extra argument", "plan", [ID, 1]],
     ["a missing argument", "plan", []],
     ["a path as an id", "revealFolder", ["../../etc"]],

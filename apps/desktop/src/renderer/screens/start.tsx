@@ -1,15 +1,24 @@
 import { useState } from "react";
-import type { DeployerApi, DeploymentView, TargetId } from "../../shared/contract";
-import { TARGETS } from "../steps";
+import type { DeployerApi, DeploymentView, ProductId, TargetId } from "../../shared/contract";
+import { TARGETS, whatOf } from "../steps";
 import { Button, LinkButton, Page, Panel, RadioCards, type PageAction, type Runner } from "../ui";
 
-export function Welcome({ api, runner, notice, onStart }: {
-  api: DeployerApi; runner: Runner; notice: string | null; onStart: () => void;
+/** The way to a Deployer that is not on one person's computer. */
+const DeployerOffer = ({ onStart }: { onStart: () => void }) => (
+  <Panel title="Working with other administrators?">
+    <p>Put this Deployer on a server of its own. Administrators then sign in to it with a browser, cloud keys stay in one place, and you can limit it to your organization's network.</p>
+    <Button onClick={onStart}>Set up a Deployer server</Button>
+  </Panel>
+);
+
+/** `onDeployer`: missing on a Deployer server, which is one already. */
+export function Welcome({ api, runner, notice, onStart, onDeployer }: {
+  api: DeployerApi; runner: Runner; notice: string | null; onStart: () => void; onDeployer?: () => void;
 }) {
   return (
     <Page
       title="Put DraftMesh on a server of your own"
-      lead="This app sets up everything for you. You answer a few questions, check the plan, and it does the rest."
+      lead="The Deployer sets up everything for you. You answer a few questions, check the plan, and it does the rest."
       error={runner.error}
       primary={{ label: "Get started", onClick: onStart }}
     >
@@ -34,6 +43,7 @@ export function Welcome({ api, runner, notice, onStart }: {
       </div>
       <p className="muted">Nothing is created and nothing costs money until you choose Deploy.</p>
       <LinkButton api={api} link="deployment-guide" runner={runner}>Read the deployment guide</LinkButton>
+      {onDeployer && <DeployerOffer onStart={onDeployer} />}
     </Page>
   );
 }
@@ -51,9 +61,9 @@ export function statusOf(view: DeploymentView): { text: string; tone: "good" | "
   }
 }
 
-export function Home({ api, runner, views, notice, onOpen, onNew }: {
+export function Home({ api, runner, views, notice, onOpen, onNew, onDeployer }: {
   api: DeployerApi; runner: Runner; views: DeploymentView[]; notice: string | null;
-  onOpen: (id: string) => void; onNew: () => void;
+  onOpen: (id: string) => void; onNew: () => void; onDeployer?: () => void;
 }) {
   return (
     <Page
@@ -69,7 +79,7 @@ export function Home({ api, runner, views, notice, onOpen, onNew }: {
             <li key={view.id} className="panel">
               <div>
                 <h2>{name}</h2>
-                <p className="muted">{TARGETS[view.target].name}</p>
+                <p className="muted">{view.product === "deployer" && "Deployer server, "}{TARGETS[view.target].name}</p>
                 <p className={`status ${status.tone}`}>{status.text}</p>
                 {view.problem && <p className="deployment-problem"><b>{view.problem.title}</b> {view.problem.hint}</p>}
               </div>
@@ -88,22 +98,26 @@ export function Home({ api, runner, views, notice, onOpen, onNew }: {
           );
         })}
       </ul>
+      {onDeployer && !views.some((view) => view.product === "deployer") && <DeployerOffer onStart={onDeployer} />}
     </Page>
   );
 }
 
-export function Where({ runner, initial, back, onChoose }: {
-  runner: Runner; initial: TargetId; back?: PageAction; onChoose: (target: TargetId) => void;
+export function Where({ runner, product, initial, back, onChoose }: {
+  runner: Runner; product: ProductId; initial: TargetId; back?: PageAction; onChoose: (target: TargetId) => void;
 }) {
   const [target, setTarget] = useState<TargetId>(initial);
   return (
     <Page
-      title="Where should DraftMesh run?" lead="You can't move a deployment later, but you can set up another one."
+      title={`Where should ${whatOf({ product }).name} run?`}
+      lead={product === "deployer"
+        ? "It gets a server of its own, with its own address. It can then deploy to any of these places."
+        : "You can't move a deployment later, but you can set up another one."}
       error={runner.error} back={back}
       primary={{ label: "Continue", onClick: () => onChoose(target), disabled: runner.busy !== null }}
     >
       <RadioCards
-        legend="Where DraftMesh runs" hideLegend value={target} onChange={setTarget}
+        legend={`Where ${whatOf({ product }).name} runs`} hideLegend value={target} onChange={setTarget}
         choices={(Object.keys(TARGETS) as TargetId[]).map((id) => ({
           value: id,
           title: TARGETS[id].name,

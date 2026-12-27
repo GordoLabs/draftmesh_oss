@@ -1,12 +1,14 @@
 import type { DeploymentView, DnsHost, DnsProviderId, FieldErrors, SettingsInput, TargetId } from "../../src/shared/contract";
 import type {
   AddressRecord, DeploymentRecord, DeploymentSecrets, DeploymentStore, DnsProvider, Finisher, FinishUpdate, PlannedChange, ProxyLead, ServerOnboarding, TargetAdapter,
-  Terraform, TerraformRun,
+  Source, Terraform, TerraformRun,
 } from "../../src/shared/internal";
 import { createManager, type ManagerDeps } from "../../src/main/manager";
+import { DeployError } from "../../src/shared/internal";
 
 export const COMMIT = "a".repeat(40);
 export const NEWER = "b".repeat(40);
+export const REPOSITORY = "https://github.com/GordoLabs/draftmesh_oss";
 export const DOMAIN = "docs.example.com";
 export const SETUP_URL = `https://${DOMAIN}/auth/setup?token=one-time-value`;
 export const PRIVATE_KEY = "fake-private-key-for-tests";
@@ -20,13 +22,13 @@ export const NEW_MACHINE = [change("digitalocean_volume"), change("digitalocean_
 
 export const input = (over: Partial<SettingsInput> = {}): SettingsInput => ({
   domain: DOMAIN, name: "draftmesh", region: "nyc3", zone: "", size: "s-2vcpu-4gb", diskGb: 20, dnsZone: "", dnsHost: null, onlyCloudflare: false,
-  signIn: { kind: "builtin" }, image: { kind: "release" }, ...over,
+  signIn: { kind: "builtin" }, image: { kind: "release" }, allowedNetworks: [], ...over,
 });
 
 export function record(over: Partial<DeploymentRecord> = {}): DeploymentRecord {
   return {
-    version: 1, id: "one", target: "digitalocean", createdAt: "2026-01-02T03:04:05.000Z", settings: input(), accountLabel: "Acme", accountId: "id-acme",
-    releaseCommit: COMMIT, hasResources: true, applied: true, everApplied: true, deployedDns: { domain: DOMAIN, dnsZone: "" }, attemptedDns: null,
+    version: 1, id: "one", product: "draftmesh", target: "digitalocean", createdAt: "2026-01-02T03:04:05.000Z", settings: input(), accountLabel: "Acme", accountId: "id-acme",
+    releaseCommit: COMMIT, repository: REPOSITORY, branch: "main", privateRepository: false, hasResources: true, applied: true, everApplied: true, deployedDns: { domain: DOMAIN, dnsZone: "" }, attemptedDns: null,
     dnsRecords: [], dnsReplaces: null, dnsProxyAgreed: false, removing: false, installFailed: false, ready: true, sshCidr: "203.0.113.7/32", webLimit: [], webSelf: "", webCheck: false, server: null, hostKey: "SHA256:old",
     outputs: { publicIp: "203.0.113.50", url: `https://${DOMAIN}` }, ...over,
   };
@@ -43,7 +45,7 @@ export function gate(): { wait: Promise<void>; open(): void } {
   return { wait: new Promise((done) => (open = done)), open: () => open() };
 }
 
-export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDeps> = {}) {
+export function setup(records: DeploymentRecord[] = [], { releaseCommit = COMMIT, ...over }: Partial<ManagerDeps> & { releaseCommit?: string } = {}) {
   /** Everything with a side effect, in order. */
   const log: string[] = [];
   const saved = new Map(records.map((r) => [r.id, structuredClone(r)]));
@@ -65,6 +67,10 @@ export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDep
     limitable: true,
     ranges: ["104.16.0.0/13", "172.64.0.0/13"] as string[] | null,
     lead: "proxy" as ProxyLead,
+    /** The newest commit of the source, and what a look at it finds. */
+    source: { repository: REPOSITORY, branch: "main", commit: releaseCommit as string | null, token: undefined as string | undefined, lost: false, found: releaseCommit },
+    /** The source's Dockerfile can build a Deployer. */
+    hasDeployer: true as boolean | null,
     /** The answers of opensThroughProxy, in order; then true. */
     opens: [] as boolean[],
     /** What WorkOS does not have yet, and what the key may not look up, by kind. */
@@ -90,11 +96,27 @@ export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDep
       log.push("set client secret");
       secrets.set(id, { ...secrets.get(id), oidcClientSecret: secret || undefined });
     },
+    setGitToken: async (id, token) => void secrets.set(id, { ...secrets.get(id), gitToken: token || undefined }),
     setDnsCredentials: async (id, credentials) => {
       const now = secrets.get(id);
       secrets.set(id, { ...now, dns: { ...now?.dns, [credentials.provider]: credentials } });
     },
     keyPair: async () => ({ privateKey: PRIVATE_KEY, publicKey: "ssh-ed25519 AAAA test", privateKeyPath: "/key" }),
+  };
+  const source: Source = {
+    view: () => {
+      const { repository, branch, commit, token, lost } = state.source;
+      return { repository, branch, commit, token: lost ? "missing" : token ? "saved" : "none", isDefault: repository === REPOSITORY, checkedAt: null, problem: null };
+    },
+    latest: () => state.source,
+    release: () => {
+      const { repository, branch, commit, token, lost } = state.source;
+      if (lost || !commit) throw new DeployError({ title: lost ? "No token." : "No commit.", hint: "Look again." });
+      return { repository, branch, commit, ...(token ? { token } : {}) };
+    },
+    save: async ({ repository, branch, token }) => void Object.assign(state.source, { repository, branch, token, lost: false, commit: state.source.found }),
+    check: async () => void (state.source.commit = state.source.found),
+    hasDeployer: async () => state.hasDeployer,
   };
   /** Every provider shows the same records. */
   const guarded = <T>(value: () => T): Promise<T> => (state.dnsError ? Promise.reject(state.dnsError) : Promise.resolve(value()));
@@ -164,7 +186,7 @@ export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDep
   };
   const released: string[] = [];
   const deps: ManagerDeps = {
-    store, terraform, finisher, onboarding,
+    store, source, terraform, finisher, onboarding,
     targets: { digitalocean: adapter("digitalocean"), aws: adapter("aws"), gcp: adapter("gcp"), server: adapter("server") },
     dns: providers,
     workos: {
@@ -176,14 +198,14 @@ export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDep
     },
     detectDns: async () => null,
     validateSettings: () => state.fields,
-    extraEnv: (s, secret): Record<string, string> => (s.signIn.kind === "oidc" ? { SECRET: secret ?? "none" } : {}),
+    extraEnv: ({ settings: s }, secret): Record<string, string> => (s.signIn.kind === "oidc" ? { SECRET: secret ?? "none" } : {}),
     awsProfiles: async () => ["default"],
     picker: { pick: async () => ({ ref: "r", name: "key.json" }), read: async () => "{}", release: (ref) => void released.push(ref) },
     resolve4: async () => ["203.0.113.60"],
     cloudflareRanges: async () => state.ranges,
+    edition: "app",
     version: "0.1.0",
     platform: "darwin",
-    releaseCommit: COMMIT,
     canRemember: () => true,
     openExternal: async (url) => void opened.push(url),
     copyText: () => undefined,

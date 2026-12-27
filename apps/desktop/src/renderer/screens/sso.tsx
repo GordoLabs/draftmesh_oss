@@ -168,7 +168,10 @@ export function SsoPanel({ api, runner, view, form, edit, errors, stale, sso, va
           hint="Shown on the sign-in page, such as the name of your organization." onChange={(name) => change({ name })}
         />
       )}
-      {(sso.provider === "entra" || sso.provider === "okta" || sso.provider === "other") && (
+      {guide && view.product === "deployer" && (
+        <p>When somebody leaves your organization, also take their access away in the Deployer, under <b>Administrators</b>. That signs them out at once.</p>
+      )}
+      {view.product !== "deployer" && (sso.provider === "entra" || sso.provider === "okta" || sso.provider === "other") && (
         <p>To remove people from DraftMesh when they leave your organization, turn on <b>Directory sync</b> in DraftMesh after you deploy. It is under <b>Settings</b>, then <b>Members</b>.</p>
       )}
       {view.hasResources && view.settings.signIn.kind === "builtin" && (

@@ -1,7 +1,7 @@
 // What the renderer is shown, computed from what main knows.
 import { isDeepStrictEqual } from "node:util";
 import type { DeploymentSettings, DeploymentView, DnsProviderId, Finishing, PlanReview, ProgressStep, Stage, TargetOptions, UserError, WebLimitState } from "../shared/contract";
-import type { DeploymentRecord, PlannedChange, TargetAdapter, TerraformRun } from "../shared/internal";
+import type { DeploymentRecord, PlannedChange, Release, Source, TargetAdapter, TerraformRun } from "../shared/internal";
 import { OTHER_LABEL } from "./progress";
 
 const MACHINES: ReadonlySet<string> = new Set(["aws_instance", "google_compute_instance", "digitalocean_droplet"]);
@@ -15,7 +15,8 @@ export interface Pending {
   settings?: DeploymentSettings;
   /** As SettingsInput: "" clears it. */
   clientSecret?: string;
-  releaseCommit?: string;
+  /** Another release to install. */
+  release?: Release;
   /** With these edits, the user has said what the client secret is (Entry.secretKnown). */
   secretKnown?: boolean;
 }
@@ -25,7 +26,7 @@ export interface Planned {
   run: TerraformRun;
   changes: PlannedChange[];
   settings: DeploymentSettings;
-  releaseCommit: string;
+  release: Release;
   sshCidr: string;
   webLimit: string[];
   webSelf: string;
@@ -79,7 +80,7 @@ function hasEdits({ record, pending, hasClientSecret }: Runtime): boolean {
   if (!pending) return false;
   return (pending.settings !== undefined && !isDeepStrictEqual(pending.settings, record.settings)) ||
     (pending.clientSecret !== undefined && (pending.clientSecret !== "" || hasClientSecret)) ||
-    (pending.releaseCommit !== undefined && pending.releaseCommit !== record.releaseCommit);
+    (pending.release !== undefined && pending.release.commit !== record.releaseCommit);
 }
 
 /** The server is deleted, but not the address records the app made for it. */
@@ -106,10 +107,13 @@ export function canAbandon({ record, stage, givenUp }: Runtime): boolean {
   return givenUp || (record.target === "server" && record.removing);
 }
 
-export function toView(rt: Runtime, appCommit: string): DeploymentView {
+/** `newest`: what a first deployment or an update would install. */
+export function toView(rt: Runtime, newest: ReturnType<Source["latest"]>): DeploymentView {
   const { record, pending } = rt;
+  const isDraft = !record.hasResources && newest.commit !== null;
   return structuredClone({
     id: record.id,
+    product: record.product,
     target: record.target,
     stage: rt.stage,
     createdAt: record.createdAt,
@@ -133,19 +137,20 @@ export function toView(rt: Runtime, appCommit: string): DeploymentView {
     diskFixed: record.target !== "server" && record.everApplied,
     sshOpen: record.target !== "server" && record.hasResources && record.sshCidr !== "",
     webLimit: webLimitState(rt),
-    canLimitWeb: record.target !== "server" && (rt.limitable || pending?.releaseCommit !== undefined),
-    releaseCommit: record.releaseCommit,
-    upgradeAvailable: canUpgrade(record, appCommit),
+    canLimitWeb: record.target !== "server" && (rt.limitable || pending?.release !== undefined),
+    releaseCommit: isDraft ? newest.commit! : record.releaseCommit,
+    repository: isDraft ? newest.repository : record.repository,
+    upgradeAvailable: canUpgrade(record, newest.commit),
   });
 }
 
-/** An app run from source without its bundler carries no release (all zeros). */
-export const canUpgrade = (record: DeploymentRecord, appCommit: string): boolean =>
-  record.applied && record.settings.image.kind === "release" && record.releaseCommit !== appCommit && !/^0*$/.test(appCommit);
+/** The commit alone decides: it names the same files in whatever repository it is. */
+export const canUpgrade = (record: DeploymentRecord, newest: string | null): boolean =>
+  record.applied && record.settings.image.kind === "release" && newest !== null && record.releaseCommit !== newest;
 
 export const labeller = (record: DeploymentRecord, adapter: TargetAdapter) => (type: string): string =>
   record.target === "server" && type === "terraform_data"
-    ? `Install DraftMesh on ${record.server?.host ?? "your server"}`
+    ? `Install ${record.product === "deployer" ? "the Deployer" : "DraftMesh"} on ${record.server?.host ?? "your server"}`
     : adapter.resourceLabels[type] ?? OTHER_LABEL;
 
 export function toReview(changes: PlannedChange[], labelOf: (type: string) => string, monthlyUsd: number | null, pricingUrl: string | null, dns: PlanReview["dns"], workos: PlanReview["workos"]): PlanReview {

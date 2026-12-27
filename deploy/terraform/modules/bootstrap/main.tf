@@ -17,6 +17,7 @@ locals {
     "DRAFTMESH_DATA_DIR='${var.data_dir}'",
     "DM_DATA_DEVICE='${var.data_device}'",
     "DM_BUILD_FROM_GIT='${var.build_from_git}'",
+    "DM_BUILD_TARGET='${var.build_target}'",
     "",
   ])
 
@@ -29,6 +30,8 @@ locals {
     { name = "bootstrap.sh", mode = "0700", content = file("${path.module}/files/bootstrap.sh") },
     { name = ".env", mode = "0600", content = local.dotenv },
     { name = "draftmesh.env", mode = "0600", content = local.extra_env },
+    # Beside .env and not in it, so that no container gets it.
+    { name = "git-token", mode = "0600", content = var.git_token },
   ]
 
   script = join("\n", concat(

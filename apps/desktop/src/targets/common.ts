@@ -1,7 +1,6 @@
 // What the adapters share: errors, one JSON request, and the variables every configuration takes.
 import type { TargetId } from "../shared/contract";
 import { DeployError, type DeploymentRecord, type StoredCredentials } from "../shared/internal";
-import { RELEASE_REPOSITORY } from "../shared/release";
 
 /** Building the image on the server needs this much. */
 export const MIN_MEMORY_MB = 4096;
@@ -61,7 +60,12 @@ export function cloudVars(record: DeploymentRecord): Record<string, unknown> {
 
 export function imageVars(record: DeploymentRecord): Record<string, string> {
   const { image } = record.settings;
-  return image.kind === "custom" ? { image: image.image } : { build_from_git: `${RELEASE_REPOSITORY}#${record.releaseCommit}` };
+  if (image.kind === "custom") return { image: image.image };
+  return {
+    build_from_git: `${record.repository}.git#${record.releaseCommit}`,
+    // Left out otherwise: an older copy of the configuration does not know the variable. `image` only names the result.
+    ...(record.product === "deployer" ? { build_target: "deployer", image: "draftmesh-deployer:release" } : {}),
+  };
 }
 
 /** Nothing of this deployment exists yet, so anything carrying its names is someone else's. */

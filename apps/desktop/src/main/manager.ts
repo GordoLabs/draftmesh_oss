@@ -18,19 +18,21 @@
 import { randomUUID } from "node:crypto";
 import { isIPv4 } from "node:net";
 import type {
-  AppInfo, ConnectOutcome, Credentials, DeploymentSettings, DeploymentView, DnsHost, DnsProviderId, FieldErrors, Finishing, PlanReview, Result,
-  SettingsInput, TargetId, UserError,
+  AppInfo, ConnectOutcome, Credentials, DeploymentSettings, DeploymentView, DnsHost, DnsProviderId, FieldErrors, Finishing, PlanReview, ProductId,
+  Result, SettingsInput, SourceView, TargetId, UserError,
 } from "../shared/contract";
 import { DNS_NAMES } from "../shared/contract";
 import { CLOUDFLARE_IPV4 } from "../dns/cloudflare-ranges";
 import { secretsOf as dnsSecretsOf } from "../dns/common";
 import { isPublicIpv4 } from "../dns/public-ip";
 import { nextStep, removeOwn, sameName } from "../dns/record";
+import { InvalidSource } from "../engine/source";
 import {
   DeployError, NothingFoundError,
-  type DeploymentRecord, type DeploymentStore, type DnsProvider, type Finisher, type ManagedDns, type PlannedChange, type ServerOnboarding, type Site,
-  type SshTarget, type StoredCredentials, type TargetAdapter, type Terraform, type TerraformRun, type WorkosSetup,
+  type DeploymentRecord, type DeploymentSecrets, type DeploymentStore, type DnsProvider, type Finisher, type ManagedDns, type PlannedChange, type ServerOnboarding, type Site,
+  type Release, type Source, type SshTarget, type StoredCredentials, type TargetAdapter, type Terraform, type TerraformRun, type WorkosSetup,
 } from "../shared/internal";
+import { wordingFor } from "../shared/wording";
 import { workosAddresses } from "../signin/workos";
 import type { Calls } from "./ipc";
 import { LINKS } from "./links";
@@ -44,6 +46,7 @@ import {
 
 export interface ManagerDeps {
   store: DeploymentStore;
+  source: Source;
   terraform: Terraform;
   targets: Record<TargetId, TargetAdapter>;
   dns: Record<DnsProviderId, DnsProvider>;
@@ -51,16 +54,17 @@ export interface ManagerDeps {
   detectDns(domain: string): Promise<DnsProviderId | "other" | null>;
   onboarding: ServerOnboarding;
   finisher: Finisher;
-  validateSettings(target: TargetId, input: SettingsInput): FieldErrors;
-  extraEnv(settings: DeploymentSettings, clientSecret: string | undefined): Record<string, string>;
+  validateSettings(target: TargetId, input: SettingsInput, product: ProductId): FieldErrors;
+  /** The server's own settings, beside the ones Terraform sets. */
+  extraEnv(record: DeploymentRecord, clientSecret: string | undefined): Record<string, string>;
   awsProfiles(): Promise<string[]>;
   picker: Picker;
   resolve4(host: string): Promise<string[]>;
   /** The IPv4 ranges Cloudflare connects from, as it publishes them now; null when they can't be had. */
   cloudflareRanges(): Promise<string[] | null>;
+  edition: AppInfo["edition"];
   version: string;
   platform: AppInfo["platform"];
-  releaseCommit: string;
   canRemember(): boolean;
   openExternal(url: string): Promise<void>;
   copyText(text: string): void;
@@ -129,19 +133,24 @@ function isRecordedAccount({ accountId, accountLabel }: DeploymentRecord, accoun
   return accountLabel === account.accountLabel || /^Account (\d+)\b/.exec(accountLabel ?? "")?.[1] === account.accountId;
 }
 
+/** What the record keeps of the release a server is built from. The token goes with the other secrets. */
+const pinned = ({ repository, branch, commit, token }: Release) => ({ releaseCommit: commit, repository, branch, privateRepository: token !== undefined });
+
 const sameHost = (a: DeploymentRecord["server"], b: { host: string }): boolean => a?.host.toLowerCase() === b.host.toLowerCase();
 
 export function createManager(deps: ManagerDeps): Manager {
-  const { store, terraform, finisher } = deps;
+  const { store, source, terraform, finisher } = deps;
+  const wording = wordingFor(deps.edition);
   const entries = new Map<string, Entry>();
   let closing = false;
 
   // --- State -----------------------------------------------------------------
 
   const adapterOf = (rt: Entry): TargetAdapter => deps.targets[rt.record.target];
+  const viewOf = (rt: Entry): DeploymentView => toView(rt, source.latest());
   const isCloud = (rt: Entry): boolean => rt.record.target !== "server";
   const emit = (rt: Entry): void => {
-    if (entries.get(rt.record.id) === rt) deps.onChange(toView(rt, deps.releaseCommit));
+    if (entries.get(rt.record.id) === rt) deps.onChange(viewOf(rt));
   };
 
   /** Saves one after another, so that a late host key cannot undo a newer change. */
@@ -256,8 +265,10 @@ export function createManager(deps: ManagerDeps): Manager {
     if (rt) {
       if (rt.setupUrl) secrets.push(rt.setupUrl);
       if (rt.pending?.clientSecret) secrets.push(rt.pending.clientSecret);
+      if (rt.pending?.release?.token) secrets.push(rt.pending.release.token);
       try {
-        const { credentials, oidcClientSecret, dns } = await store.secrets(rt.record.id);
+        const { credentials, oidcClientSecret, gitToken, dns } = await store.secrets(rt.record.id);
+        if (gitToken) secrets.push(gitToken);
         for (const details of Object.values(dns ?? {})) secrets.push(...dnsSecretsOf(details));
         if (oidcClientSecret) secrets.push(oidcClientSecret);
         secrets.push((await store.keyPair(rt.record.id)).privateKey);
@@ -266,16 +277,17 @@ export function createManager(deps: ManagerDeps): Manager {
         // Redact with what we have.
       }
     }
-    const redact = createRedactor(secrets);
+    const redactor = createRedactor(secrets);
+    const redact = (text: string): string => wording(redactor(text));
     if (!(error instanceof DeployError)) {
       return {
         title: "Something unexpected went wrong.",
         hint: "Try again. If it keeps happening, restart the app.",
-        ...(error instanceof Error && error.message ? { detail: redact(error.message).slice(0, 2000) } : {}),
+        ...(error instanceof Error && error.message ? { detail: redactor(error.message).slice(0, 2000) } : {}),
       };
     }
     const { title, hint, detail } = error.user;
-    return { title: redact(title), hint: redact(hint), ...(detail ? { detail: redact(detail) } : {}) };
+    return { title: redact(title), hint: redact(hint), ...(detail ? { detail: redactor(detail) } : {}) };
   }
 
   /** Explains a failure over SSH that the firewall causes: it is closed, or open to an address we no longer have. */
@@ -325,7 +337,7 @@ export function createManager(deps: ManagerDeps): Manager {
   const failed = async (rt: Entry | null, error: unknown, submitted?: string[]): Promise<Result<never>> => ({
     ok: false,
     error: await toUserError(rt, error, submitted),
-    ...(error instanceof InvalidSettings ? { fields: error.fields } : {}),
+    ...(error instanceof InvalidSettings || error instanceof InvalidSource ? { fields: error.fields } : {}),
   });
 
   /**
@@ -469,7 +481,7 @@ export function createManager(deps: ManagerDeps): Manager {
             rt.finishing = {
               publicIp: u.publicIp,
               dns: { automatic: isAutomatic(rt), host: rt.record.settings.dnsHost, problem: dnsProblem, state: u.dnsState, found: u.dnsFound },
-              install: { state: u.installState, lines: u.installLines.map(redact) },
+              install: { state: u.installState, lines: u.installLines.map((line) => wording(redact(line))) },
               site: { state: u.siteState },
               setupLinkReady: takeSetupUrl(rt, u.setupUrl),
             };
@@ -513,7 +525,7 @@ export function createManager(deps: ManagerDeps): Manager {
     await restTemplates(rt);
     // Terraform would only warn, and the record would then claim a limit that is not there.
     if (patch.webLimit && patch.webLimit.length > 0 && !rt.limitable) throw needsUpdate();
-    const tfRun = await buildRun(rt, { ...rt.record, ...patch }, await clientSecretOf(rt), false, signal);
+    const tfRun = await buildRun(rt, { ...rt.record, ...patch }, await store.secrets(rt.record.id), false, signal);
     const changes = await terraform.plan(tfRun, () => undefined);
     if (!changes.every(isFirewallOnly)) {
       await terraform.discard(tfRun.folder);
@@ -771,7 +783,10 @@ export function createManager(deps: ManagerDeps): Manager {
   // --- Terraform -------------------------------------------------------------
 
   /** What a plan or destroy runs with, for the recorded account only. `prepare`: also make the provider ready for a plan. */
-  async function buildRun(rt: Entry, record: DeploymentRecord, clientSecret: string | undefined, prepare: boolean, signal?: AbortSignal): Promise<TerraformRun> {
+  async function buildRun(
+    rt: Entry, record: DeploymentRecord, { oidcClientSecret: clientSecret, gitToken }: Pick<DeploymentSecrets, "oidcClientSecret" | "gitToken">,
+    prepare: boolean, signal?: AbortSignal,
+  ): Promise<TerraformRun> {
     const adapter = adapterOf(rt);
     const credentials = await needCredentials(rt);
     await verifyAccount(rt);
@@ -782,13 +797,49 @@ export function createManager(deps: ManagerDeps): Manager {
       root: record.target,
       folder: store.folder(record.id),
       vars,
-      env: { ...adapter.env(credentials), TF_VAR_extra_env: JSON.stringify(deps.extraEnv(record.settings, clientSecret)) },
-      redact: [...adapter.secretsOf(credentials), ...(clientSecret ? [clientSecret] : []), keyPair.privateKey],
+      env: {
+        ...adapter.env(credentials),
+        TF_VAR_extra_env: JSON.stringify(deps.extraEnv(record, clientSecret)),
+        ...(record.privateRepository && gitToken ? { TF_VAR_git_token: gitToken } : {}),
+      },
+      redact: [...adapter.secretsOf(credentials), ...(clientSecret ? [clientSecret] : []), ...(gitToken ? [gitToken] : []), keyPair.privateKey],
       ...(signal ? { signal } : {}),
     };
   }
 
   const clientSecretOf = async (rt: Entry): Promise<string | undefined> => (await store.secrets(rt.record.id)).oidcClientSecret;
+
+  /** What the next deployment builds, with the token to read it. Throws when something is missing for that. */
+  async function releaseFor(rt: Entry): Promise<Release> {
+    const { hasResources, repository, branch, releaseCommit: commit, privateRepository } = rt.record;
+    const recorded = { repository, branch, commit };
+    const isRelease = (rt.pending?.settings ?? rt.record.settings).image.kind === "release";
+    if (!isRelease) return recorded;
+    if (rt.pending?.release) return rt.pending.release;
+    // Nothing runs yet, so a draft gets the newest.
+    if (!hasResources) return source.release();
+    if (source.latest().repository === repository) {
+      // The old token may have expired, and a new machine has to download again.
+      const { token } = source.release();
+      return { ...recorded, ...(token ? { token } : {}) };
+    }
+    if (!privateRepository) return recorded;
+    const { gitToken: token } = await store.secrets(rt.record.id);
+    if (!token) {
+      throw refuse("The access token for this server's repository is not on this computer any more.", `Install the update, which comes from the repository you use now. Or choose ${repository} in the DraftMesh source settings again.`);
+    }
+    return { ...recorded, token };
+  }
+
+  /** Better now than after the server has been paid for. */
+  async function checkRelease(rt: Entry): Promise<void> {
+    const release = await releaseFor(rt);
+    const { image } = rt.pending?.settings ?? rt.record.settings;
+    if (rt.record.product !== "deployer" || image.kind !== "release" || (rt.record.applied && release.commit === rt.record.releaseCommit)) return;
+    if (await source.hasDeployer(release) === false) {
+      throw refuse("This version of DraftMesh does not contain the Deployer.", `Bring ${release.repository} up to date with the public DraftMesh repository, check for a new version in the DraftMesh source settings, and try again.`);
+    }
+  }
 
   function setSteps(rt: Entry, steps: [id: string, label: string][], active: string, note?: string): void {
     const at = steps.findIndex(([id]) => id === active);
@@ -869,7 +920,7 @@ export function createManager(deps: ManagerDeps): Manager {
   async function workosNeeds(rt: Entry, { signIn, clientSecret }: SettingsInput): Promise<FieldErrors> {
     if (signIn.kind !== "workos") return {};
     // The image of an earlier release may lack the WorkOS package.
-    if (rt.record.settings.signIn.kind !== "workos" && rt.pending?.releaseCommit === undefined && canUpgrade(rt.record, deps.releaseCommit)) {
+    if (rt.record.settings.signIn.kind !== "workos" && rt.pending?.release === undefined && canUpgrade(rt.record, source.latest().commit)) {
       return { signIn: "This server runs an earlier version. Update it first, then choose WorkOS." };
     }
     return clientSecret ?? rt.pending?.clientSecret ?? (await clientSecretOf(rt)) ? {} : { clientSecret: "Enter the API key." };
@@ -880,11 +931,12 @@ export function createManager(deps: ManagerDeps): Manager {
     notTaken(rt, rt.record.server);
     await needCredentials(rt);
     const settings = rt.pending?.settings ?? rt.record.settings;
-    const fields = deps.validateSettings(rt.record.target, settings);
+    const fields = deps.validateSettings(rt.record.target, settings, rt.record.product);
     if (Object.keys(fields).length > 0) {
       throw new InvalidSettings({ title: "Some settings still need your attention.", hint: "Go back to the settings and correct them." }, fields);
     }
     await needClientSecret(rt, settings);
+    await releaseFor(rt);
     const { dnsHost, domain } = settings;
     if (dnsHost && !isWritten(rt, dnsHost, domain) && !(await dnsCredentials(rt, dnsHost.provider))) {
       throw new InvalidSettings(notConnected(dnsHost.provider).user, { dnsHost: `Connect to ${DNS_NAMES[dnsHost.provider]} again.` });
@@ -924,7 +976,7 @@ export function createManager(deps: ManagerDeps): Manager {
     Object.assign(rt, { stage: "planning", error: null, review: null, planned: null, finishing: null });
     setSteps(rt, steps, "tools");
     await restTemplates(rt);
-    if (rt.pending?.releaseCommit !== undefined) {
+    if (rt.pending?.release !== undefined) {
       await store.refreshTemplates(rt.record.id);
       rt.limitable = await store.canLimitWeb(rt.record.id);
     }
@@ -932,7 +984,8 @@ export function createManager(deps: ManagerDeps): Manager {
 
     setSteps(rt, steps, "check");
     const settings = rt.pending?.settings ?? rt.record.settings;
-    const releaseCommit = rt.pending?.releaseCommit ?? rt.record.releaseCommit;
+    await checkRelease(rt);
+    const release = await releaseFor(rt);
     // SSH is needed until the first deployment has finished; afterwards it stays as the user left it.
     const wantsSsh = isCloud(rt) && (!rt.record.outputs || rt.record.sshCidr !== "");
     const sshCidr = wantsSsh ? `${await finisher.publicIpv4()}/32` : rt.record.sshCidr;
@@ -940,23 +993,25 @@ export function createManager(deps: ManagerDeps): Manager {
     const staysLimited = isLimited(rt.record) && wantsLimit(rt.record, settings) && settings.domain === rt.record.settings.domain;
     const webLimit = staysLimited ? await deps.cloudflareRanges() ?? rt.record.webLimit : [];
     const webSelf = staysLimited && sshCidr === "" ? `${await finisher.publicIpv4()}/32` : "";
-    const candidate = { settings, releaseCommit, sshCidr, webLimit, webSelf };
-    const tfRun = await buildRun(rt, { ...rt.record, ...candidate }, rt.pending?.clientSecret ?? (await clientSecretOf(rt)), true, signal);
+    const candidate = { settings, ...pinned(release), sshCidr, webLimit, webSelf };
+    const secrets = { oidcClientSecret: rt.pending?.clientSecret ?? (await clientSecretOf(rt)), gitToken: release.token };
+    const tfRun = await buildRun(rt, { ...rt.record, ...candidate }, secrets, true, signal);
     const dns = await planDns(rt, settings, signal);
     const workos = await planWorkos(rt, settings);
 
     setSteps(rt, steps, "plan");
     const changes = await terraform.plan(tfRun, () => undefined);
-    if (changes.length === 0 && dns === null && workos === null && rt.record.hasResources) return adopt(rt, tfRun, candidate);
+    if (changes.length === 0 && dns === null && workos === null && rt.record.hasResources) return adopt(rt, tfRun, release, candidate);
 
     const monthlyUsd = await monthlyPrice(rt, settings);
-    rt.planned = { run: tfRun, changes, dns, workos, ...candidate };
+    rt.planned = { run: tfRun, changes, dns, workos, settings, release, sshCidr, webLimit, webSelf };
     rt.review = toReview(changes, labeller(rt.record, adapterOf(rt)), monthlyUsd, adapterOf(rt).pricingUrl, dns, workos);
     rt.progress = [];
     rt.stage = "review";
   }
 
-  async function commitPending(rt: Entry, patch: Partial<DeploymentRecord>): Promise<void> {
+  async function commitPending(rt: Entry, release: Release, patch: Partial<DeploymentRecord>): Promise<void> {
+    if ((release.token ?? "") !== ((await store.secrets(rt.record.id)).gitToken ?? "")) await store.setGitToken(rt.record.id, release.token ?? "");
     if (rt.pending?.clientSecret !== undefined) {
       await store.setClientSecret(rt.record.id, rt.pending.clientSecret);
       await refreshSecretKinds(rt);
@@ -975,8 +1030,8 @@ export function createManager(deps: ManagerDeps): Manager {
     ({ applied: true, everApplied: true, deployedDns: { domain, dnsZone }, attemptedDns: null });
 
   /** The plan is empty: what exists already is what was asked for. */
-  async function adopt(rt: Entry, tfRun: TerraformRun, candidate: Partial<DeploymentRecord>): Promise<void> {
-    await commitPending(rt, candidate);
+  async function adopt(rt: Entry, tfRun: TerraformRun, release: Release, candidate: Partial<DeploymentRecord>): Promise<void> {
+    await commitPending(rt, release, candidate);
     if (rt.record.applied) {
       await terraform.discard(tfRun.folder);
       await save(rt, deployed(rt.record));
@@ -990,7 +1045,7 @@ export function createManager(deps: ManagerDeps): Manager {
   }
 
   async function applyJob(rt: Entry, signal: AbortSignal): Promise<void> {
-    const { run: planRun, changes, settings, releaseCommit, sshCidr, webLimit, webSelf, dns, workos } = rt.planned!;
+    const { run: planRun, changes, settings, release, sshCidr, webLimit, webSelf, dns, workos } = rt.planned!;
     const newMachine = changes.some((c) => isMachine(c) && (c.action === "create" || c.action === "replace"));
     rt.planned = null;
     rt.review = null;
@@ -1000,8 +1055,8 @@ export function createManager(deps: ManagerDeps): Manager {
     emit(rt);
     // First, and before anything is recorded: a server that starts without them lets nobody sign in.
     if (workos && workos.add.length > 0) await deps.workos.add(rt.pending?.clientSecret ?? (await clientSecretOf(rt)) ?? "", workos.add);
-    await commitPending(rt, {
-      settings, releaseCommit, sshCidr, webLimit, webSelf, webCheck: webLimit.length > 0, hasResources: true, applied: false, ready: false, ...attempting(rt.record, settings),
+    await commitPending(rt, release, {
+      settings, ...pinned(release), sshCidr, webLimit, webSelf, webCheck: webLimit.length > 0, hasResources: true, applied: false, ready: false, ...attempting(rt.record, settings),
       dnsReplaces: dns?.replaces ?? null,
       dnsProxyAgreed: dns?.proxyOnly ?? false,
       ...(newMachine ? { hostKey: null, installFailed: false } : {}),
@@ -1119,13 +1174,8 @@ export function createManager(deps: ManagerDeps): Manager {
       }
       const rt = entryFor(record);
       try {
-        if (!record.hasResources && record.releaseCommit !== deps.releaseCommit) {
-          // Nothing runs the older release yet, so a draft simply follows the app.
-          await store.refreshTemplates(record.id);
-          record = { ...record, releaseCommit: deps.releaseCommit };
-          await store.save(record);
-          rt.record = record;
-        }
+        // Nothing runs an older configuration yet, so a draft simply follows the app.
+        if (!record.hasResources) await store.refreshTemplates(record.id);
         // An update that was planned, but not carried out.
         else if (record.hasResources) await store.settleTemplates(record.id);
         await refreshSecretKinds(rt);
@@ -1148,32 +1198,57 @@ export function createManager(deps: ManagerDeps): Manager {
 
   return {
     async appInfo() {
-      return { version: deps.version, platform: deps.platform, releaseCommit: deps.releaseCommit, canRemember: deps.canRemember() };
+      return { edition: deps.edition, version: deps.version, platform: deps.platform, canRemember: deps.canRemember() };
+    },
+
+    source: async () => sourceView(),
+
+    async saveSource(input) {
+      try {
+        await source.save(input);
+        for (const rt of entries.values()) emit(rt);
+        return { ok: true, value: sourceView() };
+      } catch (error) {
+        return failed(null, error, input.token ? [input.token] : []);
+      }
+    },
+
+    async checkSource() {
+      const before = source.latest().commit;
+      await source.check();
+      if (source.latest().commit !== before) for (const rt of entries.values()) emit(rt);
+      return sourceView();
     },
 
     async list() {
       await loaded;
-      return [...entries.values()].map((rt) => toView(rt, deps.releaseCommit));
+      return [...entries.values()].map((rt) => viewOf(rt));
     },
 
-    async create(target) {
+    async create(target, product = "draftmesh") {
       try {
         await loaded;
-        const taken = new Set([...entries.values()].filter((e) => e.record.target === target).map((e) => toView(e, "").settings.name));
-        let name = "draftmesh";
-        for (let n = 2; taken.has(name); n += 1) name = `draftmesh-${n}`;
+        const taken = new Set([...entries.values()].filter((e) => e.record.target === target).map((e) => viewOf(e).settings.name));
+        const first = product === "deployer" ? "draftmesh-deployer" : "draftmesh";
+        let name = first;
+        for (let n = 2; taken.has(name); n += 1) name = `${first}-${n}`;
         const record: DeploymentRecord = {
           version: 1,
           id: randomUUID(),
+          product,
           target,
           createdAt: deps.now().toISOString(),
           settings: {
             domain: "", name, region: "", zone: "", size: "", diskGb: 20, dnsZone: "", dnsHost: null, onlyCloudflare: true,
-            signIn: { kind: "builtin" }, image: { kind: "release" },
+            signIn: { kind: "builtin" }, image: { kind: "release" }, allowedNetworks: [],
           },
           accountLabel: null,
           accountId: null,
-          releaseCommit: deps.releaseCommit,
+          // Until its first plan, what the view shows.
+          releaseCommit: source.latest().commit ?? "",
+          repository: source.latest().repository,
+          branch: source.latest().branch,
+          privateRepository: false,
           hasResources: false,
           applied: false,
           everApplied: false,
@@ -1203,7 +1278,7 @@ export function createManager(deps: ManagerDeps): Manager {
           throw error;
         }
         emit(rt);
-        return { ok: true, value: toView(rt, deps.releaseCommit) };
+        return { ok: true, value: viewOf(rt) };
       } catch (error) {
         return failed(null, error);
       }
@@ -1214,6 +1289,9 @@ export function createManager(deps: ManagerDeps): Manager {
 
     connect: (id, credentials, remember) => run(id, async (rt, submitted) => {
       if (credentials.target !== rt.record.target) throw refuse("These details are for another kind of deployment.", "Go back and connect again.");
+      if (deps.edition === "server" && credentials.target === "aws" && credentials.kind === "profile") {
+        throw refuse("Profiles only work in the app.", "Enter an access key instead.");
+      }
       const outcome = credentials.target === "server"
         ? await connectServer(rt, credentials, submitted)
         : await connectCloud(rt, credentials, remember, submitted);
@@ -1248,7 +1326,7 @@ export function createManager(deps: ManagerDeps): Manager {
       notRemoving(rt);
       const { clientSecret, ...settings } = input;
       if (clientSecret) submitted.push(clientSecret);
-      const fields = { ...deps.validateSettings(rt.record.target, input), ...fixedSettings(rt, settings), ...(await workosNeeds(rt, input)) };
+      const fields = { ...deps.validateSettings(rt.record.target, input, rt.record.product), ...fixedSettings(rt, settings), ...(await workosNeeds(rt, input)) };
       if (Object.keys(fields).length > 0) {
         throw new InvalidSettings({ title: "Some settings need your attention.", hint: "Correct the marked fields, then save again." }, fields);
       }
@@ -1266,7 +1344,7 @@ export function createManager(deps: ManagerDeps): Manager {
         await refreshSecretKinds(rt);
       }
       await afterEdit(rt);
-      return toView(rt, deps.releaseCommit);
+      return viewOf(rt);
     }),
 
     detectDns: (domain) => deps.detectDns(domain),
@@ -1388,7 +1466,7 @@ export function createManager(deps: ManagerDeps): Manager {
     setSsh: (id, open) => run(id, async (rt) => {
       firewallAtRest(rt);
       if (!open && !rt.record.ready) throw refuse("Remote access is still needed to finish setting up the server.", "Turn it off once the site is up.");
-      await atFirewall(rt, open ? "Allowing remote access from this computer" : "Turning off remote access", async (signal, changing) => {
+      await atFirewall(rt, open ? wording("Allowing remote access from this computer") : "Turning off remote access", async (signal, changing) => {
         const sshCidr = open ? `${await finisher.publicIpv4()}/32` : "";
         await changeFirewall(rt, { sshCidr, webSelf: "" }, signal, async () => {
           changing();
@@ -1441,16 +1519,18 @@ export function createManager(deps: ManagerDeps): Manager {
 
     upgrade: (id) => start(id, async (rt) => {
       notRemoving(rt);
-      if (!canUpgrade(rt.record, deps.releaseCommit)) throw refuse("There is no newer release to install.", "This deployment already runs the release this app carries.");
-      await checkPlan(rt);
-    }, (rt, signal) => {
-      rt.pending = { ...rt.pending, releaseCommit: deps.releaseCommit };
-      return planJob(rt, signal);
-    }),
+      if (!canUpgrade(rt.record, source.latest().commit)) throw refuse("There is no newer release to install.", "This deployment already runs the newest one the app knows.");
+      const before = rt.pending;
+      rt.pending = { ...before, release: source.release() };
+      await checkPlan(rt).catch((error: unknown) => {
+        rt.pending = before;
+        throw error;
+      });
+    }, planJob),
 
     destroy: (id, confirmDomain) => start(id, async (rt) => {
       if (!rt.record.hasResources) throw refuse("There is nothing to delete.", "Remove the deployment from the list instead.");
-      if (confirmDomain !== toView(rt, "").settings.domain) throw refuse("The web address does not match.", "Type the deployment's web address exactly as shown.");
+      if (confirmDomain !== viewOf(rt).settings.domain) throw refuse("The web address does not match.", "Type the deployment's web address exactly as shown.");
       await needCredentials(rt);
       await verifyAccount(rt);
     }, async (rt, signal) => {
@@ -1468,7 +1548,7 @@ export function createManager(deps: ManagerDeps): Manager {
       try {
         if (cloud) {
           await ensureTools(() => undefined);
-          const tfRun = await buildRun(rt, rt.record, await clientSecretOf(rt), false, signal);
+          const tfRun = await buildRun(rt, rt.record, await store.secrets(id), false, signal);
           await withResourceSteps(rt, [], (onEvent) => terraform.destroy(tfRun, onEvent, markRemoving));
         } else {
           setSteps(rt, [["stop", "Stopping DraftMesh on the server"]], "stop");
@@ -1544,6 +1624,11 @@ export function createManager(deps: ManagerDeps): Manager {
       }
     },
   };
+
+  function sourceView(): SourceView {
+    const view = source.view();
+    return { ...view, problem: view.problem && { title: wording(view.problem.title), hint: wording(view.problem.hint) } };
+  }
 
   function firewallAtRest(rt: Entry): void {
     notRemoving(rt);

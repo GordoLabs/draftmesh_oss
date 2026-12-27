@@ -1,9 +1,14 @@
-// The one contract between the window (renderer) and the app (main process). The renderer never sees
-// a secret again after it has sent it, never names a file path, and never sends a command: it picks
-// from the methods of DeployerApi, and main validates every argument.
+// The one contract between the window (renderer) and the app (main process), and between the pages of a
+// Deployer server and the server. The renderer never sees a secret again after it has sent it, never
+// names a file path, and never sends a command: it picks from the methods of DeployerApi, and main
+// validates every argument.
 
 export const TARGET_IDS = ["digitalocean", "aws", "gcp", "server"] as const;
 export type TargetId = (typeof TARGET_IDS)[number];
+
+/** What a deployment runs: DraftMesh itself, or this Deployer as a server that admins open in a browser. */
+export const PRODUCT_IDS = ["draftmesh", "deployer"] as const;
+export type ProductId = (typeof PRODUCT_IDS)[number];
 
 /** A file the user picked in a dialog main opened. Main keeps the path; the renderer gets a handle. */
 export interface PickedFile {
@@ -119,6 +124,8 @@ export interface DeploymentSettings {
   onlyCloudflare: boolean;
   signIn: SignInSettings;
   image: ImageSettings;
+  /** A Deployer only: the address ranges its pages open from. Empty lets any address try to sign in. */
+  allowedNetworks: string[];
 }
 
 /** `clientSecret`: undefined keeps the stored one, "" clears it. For WorkOS it is the API key. */
@@ -246,6 +253,7 @@ export type WebLimitState =
 
 export interface DeploymentView {
   id: string;
+  product: ProductId;
   target: TargetId;
   stage: Stage;
   createdAt: string;
@@ -291,14 +299,42 @@ export interface DeploymentView {
   canLimitWeb: boolean;
   /** The commit the server runs or will run, for `image.kind === "release"`. */
   releaseCommit: string;
-  /** This app carries a newer release than the deployment runs. */
+  /** The repository that commit is from, such as "https://github.com/GordoLabs/draftmesh_oss". */
+  repository: string;
+  /** The source (SourceView) has another commit than the deployment runs. */
   upgradeAvailable: boolean;
 }
 
+/** Where new servers and updates get DraftMesh from: the newest commit of one branch. */
+export interface SourceView {
+  /** Without ".git" at the end. */
+  repository: string;
+  branch: string;
+  /** The public DraftMesh repository and its main branch. */
+  isDefault: boolean;
+  /** For a private repository. "missing": it was not kept, and has to be entered again. */
+  token: "none" | "saved" | "missing";
+  /** The newest commit seen on the branch; null when there is none yet. */
+  commit: string | null;
+  /** When the branch was last read. null: never, so `commit` is the one that came with the Deployer. */
+  checkedAt: string | null;
+  /** Why the last look failed. `commit` is then from an earlier one. */
+  problem: UserError | null;
+}
+
+export interface SourceInput {
+  /** "owner/name" on github.com, or the address of a repository on github.com or a GitHub Enterprise server. */
+  repository: string;
+  branch: string;
+  /** undefined keeps the saved one while the repository stays the same, "" removes it. */
+  token?: string;
+}
+
 export interface AppInfo {
+  /** "server": the pages are open in a browser, and everything happens on the Deployer's server. */
+  edition: "app" | "server";
   version: string;
   platform: "darwin" | "win32" | "linux";
-  releaseCommit: string;
   /** The OS can encrypt remembered credentials. When false, `remember` is refused. */
   canRemember: boolean;
 }
@@ -319,7 +355,14 @@ export interface DeployerApi {
   /** Called with the id after a deployment is removed from the list. */
   onRemoved(listener: (id: string) => void): () => void;
 
-  create(target: TargetId): Promise<Result<DeploymentView>>;
+  /** Where new servers and updates come from. One setting for all deployments. */
+  source(): Promise<SourceView>;
+  /** Changes it, once the branch could be read there. Running servers follow with their next update. */
+  saveSource(input: SourceInput): Promise<Result<SourceView>>;
+  /** Looks for a newer commit now. */
+  checkSource(): Promise<SourceView>;
+
+  create(target: TargetId, product?: ProductId): Promise<Result<DeploymentView>>;
   pickFile(purpose: "gcp-key" | "ssh-key"): Promise<PickedFile | null>;
   awsProfiles(): Promise<string[]>;
   connect(id: string, credentials: Credentials, remember: boolean): Promise<Result<ConnectOutcome>>;
@@ -356,7 +399,7 @@ export interface DeployerApi {
    * the list of addresses up to date. Off: lets everyone connect.
    */
   setWebLimit(id: string, on: boolean): Promise<Result<null>>;
-  /** Pins the deployment to this app's release, then plans. */
+  /** Pins the deployment to the newest commit of the source, then plans. */
   upgrade(id: string): Promise<Result<null>>;
   /** Deletes everything, documents included. `confirmDomain` must equal the domain. */
   destroy(id: string, confirmDomain: string): Promise<Result<null>>;

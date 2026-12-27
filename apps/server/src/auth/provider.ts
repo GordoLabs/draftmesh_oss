@@ -7,8 +7,18 @@ import type {
 
 export type AuthProviderKind = "none" | "builtin" | "oidc" | "workos";
 
+/** What the sign-in pages are for, when that is not DraftMesh itself. */
+export interface AuthProduct {
+  /** Said wherever a page would say "DraftMesh". */
+  name: string;
+  /** What an invitation makes someone, such as "an administrator". */
+  roles: Record<InviteRole, string>;
+}
+
 export interface AuthProviderContext {
   meta: MetaStore;
+  /** Default: DraftMesh and its document roles. */
+  product?: AuthProduct;
   /** The public origin, e.g. "http://127.0.0.1:4400" (no trailing slash). A getter because port 0 is resolved after listen. */
   publicOrigin(): string;
   installId: string;
