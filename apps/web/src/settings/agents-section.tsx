@@ -4,6 +4,8 @@
 // server-built `claude mcp add …` command are shown ONCE), changes their role,
 // and disables or enables them. Every member manages their own personal tokens
 // here as well.
+// ConnectApp (connect-app.tsx) covers the tools a person connects to their own
+// account by approving them in the browser, without a token.
 //
 // Raw token values live only in the one-time result panels' state: "Done"
 // clears them, and nothing here logs, stores, or puts them in a URL. The
@@ -25,6 +27,8 @@ import {
   type AgentRole,
   type TokenJson,
 } from "./agents-api";
+import { BUTTON, CopyButton, ERROR, FIELD, LABEL, PRIMARY, dateText } from "./agents-ui";
+import { ConnectApp } from "./connect-app";
 
 export interface AgentsSectionProps {
   request: DaemonRequest;
@@ -39,26 +43,12 @@ const AGENT_ROLES: readonly { value: AgentRole; label: string }[] = [
   { value: "collaborator", label: "Collaborator" },
 ];
 
-const BUTTON =
-  "rounded border border-zinc-200 bg-white px-2.5 py-1 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 disabled:opacity-40";
-const PRIMARY =
-  "rounded bg-zinc-900 px-2.5 py-1 text-[12px] font-medium text-white hover:bg-zinc-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-500 disabled:opacity-40";
-const FIELD =
-  "rounded border border-zinc-300 bg-white px-2 py-1 text-[12px] focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-500";
-const LABEL = "block text-[11px] font-medium text-zinc-600";
-const ERROR = "text-[12px] text-red-700";
-
 function roleLabel(role: string): string {
   return AGENT_ROLES.find((r) => r.value === role)?.label ?? role;
 }
 
 function isAgentRole(v: string): v is AgentRole {
   return AGENT_ROLES.some((r) => r.value === v);
-}
-
-function dateText(ms: number | null): string {
-  if (ms === null) return "Never";
-  return new Date(ms).toLocaleDateString();
 }
 
 /** Member id → display name, best effort: a failed load leaves the map empty. */
@@ -84,27 +74,6 @@ function parseTtl(text: string): number | null | "invalid" {
   if (!/^\d+$/.test(t)) return "invalid";
   const n = Number(t);
   return Number.isSafeInteger(n) && n > 0 ? n : "invalid";
-}
-
-function CopyButton({ text, label }: { text: string; label: string }): JSX.Element {
-  const [state, setState] = useState<"idle" | "copied" | "failed">("idle");
-  async function copy(): Promise<void> {
-    try {
-      await navigator.clipboard.writeText(text);
-      setState("copied");
-    } catch {
-      setState("failed");
-    }
-  }
-  return (
-    <span className="inline-flex items-center gap-2">
-      <button type="button" className={BUTTON} aria-label={label} onClick={() => void copy()}>
-        Copy
-      </button>
-      {state === "copied" ? <span className="text-[11px] text-zinc-600">Copied</span> : null}
-      {state === "failed" ? <span className="text-[11px] text-red-700">Copy failed. Select it and copy it yourself.</span> : null}
-    </span>
-  );
 }
 
 function OnceWarning(): JSX.Element {
@@ -265,19 +234,8 @@ export function AgentsSection({ request, caller }: AgentsSectionProps): JSX.Elem
     <div>
       <h2 className="text-[15px] font-semibold text-zinc-900">Agents</h2>
       <p className="mt-1 text-[12px] text-zinc-600">
-        Agents reach this server's documents through its MCP endpoint (<code>/mcp</code>) with a token. Each agent has a role.
+        Let AI tools read and work on this server's documents: connect one to your own account, or add an agent with its own name and role.
       </p>
-      <ul className="mt-2 text-[12px] text-zinc-600" data-dm-agent-role-legend="true">
-        <li>
-          <span className="font-medium text-zinc-800">Reader</span>: reads.
-        </li>
-        <li>
-          <span className="font-medium text-zinc-800">Reviewer</span>: reads, comments and suggests.
-        </li>
-        <li>
-          <span className="font-medium text-zinc-800">Collaborator</span>: reads and edits like an editor.
-        </li>
-      </ul>
     </div>
   );
 
@@ -296,6 +254,26 @@ export function AgentsSection({ request, caller }: AgentsSectionProps): JSX.Elem
   return (
     <section className="flex flex-col gap-6" data-dm-settings-agents="true">
       {header}
+
+      {ready ? <ConnectApp request={request} caller={caller} memberNames={memberNames} /> : null}
+
+      <div>
+        <h3 className="text-[13px] font-semibold text-zinc-900">Agents with their own role</h3>
+        <p className="mt-1 text-[12px] text-zinc-600">
+          An agent signs in with a token instead of your account, for tools and scripts that run on their own. An owner adds it.
+        </p>
+      <ul className="mt-2 text-[12px] text-zinc-600" data-dm-agent-role-legend="true">
+        <li>
+          <span className="font-medium text-zinc-800">Reader</span>: reads.
+        </li>
+        <li>
+          <span className="font-medium text-zinc-800">Reviewer</span>: reads, comments and suggests.
+        </li>
+        <li>
+          <span className="font-medium text-zinc-800">Collaborator</span>: reads and edits like an editor.
+        </li>
+      </ul>
+      </div>
 
       {owner ? (
         <div className="flex flex-col gap-2">

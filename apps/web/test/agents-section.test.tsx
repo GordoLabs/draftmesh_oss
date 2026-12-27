@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import type { DaemonRequest } from "../src/connection/connection-store";
 import type { InstanceCaller } from "../src/settings/instance-caller";
 import { AgentsSection } from "../src/settings/agents-section";
+import { cursorInstallLink, reachableFromInternet, vscodeInstallLink } from "../src/settings/connect-app";
 
 const CMD = "claude mcp add --transport http draftmesh 'http://localhost:4000/mcp' --header 'Authorization: Bearer dm_rawAGENT'";
 
@@ -21,6 +22,18 @@ type Token = {
   lastUsedAt: number | null;
   revokedAt: number | null;
 };
+
+type Connection = { id: string; name: string; redirectHost: string; memberId: string; createdAt: number; lastUsedAt: number | null; expiresAt: number };
+const connectionRow = (over: Partial<Connection>): Connection => ({
+  id: "c1",
+  name: "Claude",
+  redirectHost: "claude.ai",
+  memberId: "m1",
+  createdAt: Date.UTC(2026, 0, 4),
+  lastUsedAt: null,
+  expiresAt: Date.UTC(2027, 0, 4),
+  ...over,
+});
 
 const agentRow = (over: Partial<Agent>): Agent => ({
   id: "a1",
@@ -57,7 +70,7 @@ function json(status: number, body: unknown): Response {
 
 type Call = { path: string; method: string; body: unknown };
 
-function server(opts: { agents?: Agent[]; tokens?: Token[]; allTokens?: Token[]; agentPost?: () => Response } = {}) {
+function server(opts: { agents?: Agent[]; tokens?: Token[]; allTokens?: Token[]; agentPost?: () => Response; mcpUrl?: string; oauth?: boolean; connections?: Connection[]; allConnections?: Connection[] } = {}) {
   let agents = [...(opts.agents ?? [agentRow({}), agentRow({ id: "a2", name: "Helper", role: "reader", worksFor: "m2" })])];
   const calls: Call[] = [];
   const request = vi.fn<DaemonRequest>(async (path, init) => {
@@ -91,6 +104,11 @@ function server(opts: { agents?: Agent[]; tokens?: Token[]; allTokens?: Token[];
       );
       return json(200, { agent: agents.find((a) => a.id === id) });
     }
+    if (path.startsWith("/v1/instance/connections") && method === "GET") {
+      const connections = path.endsWith("?all=1") ? (opts.allConnections ?? []) : (opts.connections ?? []);
+      return json(200, { mcpUrl: opts.mcpUrl ?? "https://docs.example.com/mcp", oauth: opts.oauth ?? true, connections });
+    }
+    if (/^\/v1\/instance\/connections\/[^/]+$/.test(path) && method === "DELETE") return json(200, { ok: true });
     if (path === "/v1/instance/tokens" && method === "GET") return json(200, { tokens: opts.tokens ?? [tokenRow({})] });
     if (path === "/v1/instance/tokens?all=1" && method === "GET") return json(200, { tokens: opts.allTokens ?? [] });
     if (path === "/v1/instance/tokens" && method === "POST") {
@@ -288,6 +306,7 @@ describe("AgentsSection", () => {
     });
     render(<AgentsSection request={request} caller={COMMENTER} />);
     expect(await screen.findByText("Something broke")).toBeTruthy();
+    await screen.findByLabelText("Server address");
     fail = false;
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Helper")).toBeTruthy();
@@ -299,4 +318,87 @@ describe("AgentsSection", () => {
     await screen.findByText("Helper");
     expect(screen.getByRole("button", { name: "Add agent" })).toBeTruthy();
   });
+});
+
+describe("Connect an AI tool", () => {
+  const pick = (value: string): void => void fireEvent.change(screen.getByLabelText("Your tool"), { target: { value } });
+
+  it("any member gets the server address and steps for the tool they pick", async () => {
+    const { request } = server();
+    render(<AgentsSection request={request} caller={COMMENTER} />);
+    expect(((await screen.findByLabelText("Server address")) as HTMLInputElement).value).toBe("https://docs.example.com/mcp");
+    expect(screen.getByRole("link", { name: "Connectors in Claude" })).toBeTruthy();
+    pick("chatgpt");
+    expect(screen.getByRole("link", { name: "Plugins in ChatGPT" })).toBeTruthy();
+    pick("cursor");
+    expect(screen.getByRole("link", { name: "Add DraftMesh to Cursor" }).getAttribute("href")).toBe(cursorInstallLink("https://docs.example.com/mcp"));
+    fireEvent.click(screen.getByRole("button", { name: "Copy server address" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://docs.example.com/mcp"));
+  });
+
+  it("warns that Claude and ChatGPT can't reach a local address, but not for tools on this computer", async () => {
+    const { request } = server({ mcpUrl: "http://127.0.0.1:4400/mcp" });
+    const { container } = render(<AgentsSection request={request} caller={COMMENTER} />);
+    await screen.findByLabelText("Server address");
+    const warning = () => container.querySelector("[data-dm-connect-unreachable]");
+    expect(warning()?.textContent).toContain("Claude connects from the internet");
+    pick("chatgpt");
+    expect(warning()?.textContent).toContain("ChatGPT connects from the internet");
+    pick("vscode");
+    expect(warning()).toBeNull();
+  });
+
+  it("says a token is needed where the sign-in provider can't approve apps", async () => {
+    const { request } = server({ oauth: false });
+    const { container } = render(<AgentsSection request={request} caller={COMMENTER} />);
+    await waitFor(() => expect(container.querySelector("[data-dm-connect-unavailable]")).toBeTruthy());
+    expect(screen.queryByLabelText("Your tool")).toBeNull();
+  });
+
+  it("lists connected apps and disconnects one", async () => {
+    const { request, calls } = server({ connections: [connectionRow({})] });
+    render(<AgentsSection request={request} caller={COMMENTER} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Disconnect Claude" }));
+    expect(await screen.findByText("No connected apps yet.")).toBeTruthy();
+    expect(calls).toContainEqual({ path: "/v1/instance/connections/c1", method: "DELETE", body: undefined });
+    expect(screen.queryByLabelText("Show everyone's connected apps")).toBeNull();
+  });
+
+  it("an owner can show everyone's, each with whose it is", async () => {
+    const { request } = server({ allConnections: [connectionRow({ id: "c2", name: "Cursor", memberId: "m2" })] });
+    render(<AgentsSection request={request} caller={OWNER} />);
+    fireEvent.click(await screen.findByLabelText("Show everyone's connected apps"));
+    expect(await screen.findByText("Cursor", { selector: "div" })).toBeTruthy();
+    expect(screen.getByText(/For Cy/)).toBeTruthy();
+  });
+
+  it("reloads when the person comes back from approving in another tab", async () => {
+    const connections: Connection[] = [];
+    const { request } = server({ connections });
+    render(<AgentsSection request={request} caller={COMMENTER} />);
+    await screen.findByText("No connected apps yet.");
+    connections.push(connectionRow({}));
+    fireEvent.focus(window);
+    expect(await screen.findByRole("button", { name: "Disconnect Claude" })).toBeTruthy();
+  });
+
+  it("install links carry the server for each editor", () => {
+    const url = "https://docs.example.com/mcp";
+    const cursor = new URL(cursorInstallLink(url));
+    expect(JSON.parse(atob(cursor.searchParams.get("config")!))).toEqual({ url });
+    expect(JSON.parse(decodeURIComponent(vscodeInstallLink(url).split("?")[1]!))).toEqual({ name: "draftmesh", type: "http", url });
+  });
+
+  it.each([
+    ["https://docs.example.com/mcp", true],
+    ["https://172.40.0.1/mcp", true],
+    ["https://docs.example.com:8443/mcp", false],
+    ["http://docs.example.com/mcp", false],
+    ["https://localhost/mcp", false],
+    ["https://nas.local/mcp", false],
+    ["https://192.168.1.4/mcp", false],
+    ["https://172.20.0.1/mcp", false],
+    ["https://[::1]/mcp", false],
+    ["nonsense", false],
+  ])("reachableFromInternet(%s) is %s", (url, expected) => expect(reachableFromInternet(url)).toBe(expected));
 });

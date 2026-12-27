@@ -31,9 +31,12 @@ import {
   type NewCredentialedMember,
   type NewInvite,
   type NewMember,
+  type NewOAuthTokens,
   type NewSession,
   type NewToken,
   type NewWorkspace,
+  type OAuthGrantRecord,
+  type RefreshOAuthResult,
   type RegistrationRecord,
   type RegistrationRequestResult,
   type SessionRecord,
@@ -153,6 +156,20 @@ function toToken(r: Row): TokenRecord {
   };
 }
 
+function toOAuthGrant(r: Row): OAuthGrantRecord {
+  return {
+    id: str(r.id),
+    memberId: str(r.member_id),
+    clientId: str(r.client_id),
+    clientName: str(r.client_name),
+    redirectHost: str(r.redirect_host),
+    createdAt: num(r.created_at),
+    lastUsedAt: numOrNull(r.last_used_at),
+    revokedAt: numOrNull(r.revoked_at),
+    expiresAt: num(r.expires_at),
+  };
+}
+
 function toWorkspace(r: Row): WorkspaceRecord {
   return {
     id: str(r.id),
@@ -242,6 +259,11 @@ function credentialColumns(member: NewCredentialedMember): { passwordHash: strin
     ? { passwordHash: m!.passwordHash as string, externalSubject: null }
     : { passwordHash: null, externalSubject: m!.externalSubject as string };
 }
+
+/** oauth_grant plus the expiry of its newest refresh token. */
+const OAUTH_GRANT_SELECT = `SELECT g.*, (
+  SELECT COALESCE(MAX(t.expires_at), 0) FROM oauth_token t WHERE t.grant_id = g.id AND t.kind = 'refresh'
+) AS expires_at FROM oauth_grant g`;
 
 /** Thrown inside a transaction body to roll back and return a refusal result. */
 class Refusal<T> {
@@ -413,6 +435,16 @@ class SqliteMetaStore implements MetaStore {
       input.expiresAt,
     );
     return toToken(this.one("SELECT * FROM token WHERE id = ?", id)!);
+  }
+
+  private getOAuthGrant(id: string): OAuthGrantRecord {
+    return toOAuthGrant(this.one(`${OAUTH_GRANT_SELECT} WHERE g.id = ?`, id)!);
+  }
+
+  private insertOAuthTokens(grantId: string, tokens: NewOAuthTokens): void {
+    const sql = "INSERT INTO oauth_token (token_hash, grant_id, kind, expires_at, used_at) VALUES (?, ?, ?, ?, NULL)";
+    this.run(sql, tokens.accessHash, grantId, "access", tokens.accessExpiresAt);
+    this.run(sql, tokens.refreshHash, grantId, "refresh", tokens.refreshExpiresAt);
   }
 
   private getWorkspaceByName(name: string): WorkspaceRecord | null {
@@ -659,6 +691,70 @@ class SqliteMetaStore implements MetaStore {
     touch: async (id, at) => {
       this.run("UPDATE token SET last_used_at = ? WHERE id = ?", at, id);
     },
+  };
+
+  // ---- connected apps ----
+
+  readonly oauthGrants: MetaStore["oauthGrants"] = {
+    create: async (input) =>
+      this.tx(() => {
+        const id = ulid();
+        this.run(
+          `INSERT INTO oauth_grant (id, member_id, client_id, client_name, redirect_host, created_at, last_used_at, revoked_at)
+           VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)`,
+          id,
+          input.memberId,
+          input.clientId,
+          input.clientName,
+          input.redirectHost,
+          input.now,
+        );
+        this.insertOAuthTokens(id, input.tokens);
+        return this.getOAuthGrant(id);
+      }),
+    getByAccessHash: async (accessHash, now) => {
+      const token = this.one("SELECT * FROM oauth_token WHERE token_hash = ? AND kind = 'access'", accessHash);
+      if (token === undefined || num(token.expires_at) <= now) return null;
+      const grant = this.getOAuthGrant(str(token.grant_id));
+      return grant.revokedAt === null ? { grant, accessExpiresAt: num(token.expires_at) } : null;
+    },
+    refresh: async (input) =>
+      this.tx<RefreshOAuthResult>(() => {
+        const token = this.one("SELECT * FROM oauth_token WHERE token_hash = ? AND kind = 'refresh'", input.refreshHash);
+        if (token === undefined || num(token.expires_at) <= input.now) return { ok: false, error: "invalid" };
+        const grant = this.getOAuthGrant(str(token.grant_id));
+        const member = this.getMember(grant.memberId);
+        if (grant.revokedAt !== null || grant.clientId !== input.clientId || member === null || member.disabledAt !== null) {
+          return { ok: false, error: "invalid" };
+        }
+        const usedAt = numOrNull(token.used_at);
+        if (usedAt !== null && input.now - usedAt > input.graceMs) {
+          this.run("UPDATE oauth_grant SET revoked_at = ? WHERE id = ?", input.now, grant.id);
+          return { ok: false, error: "reused", grant };
+        }
+        if (usedAt === null) this.run("UPDATE oauth_token SET used_at = ? WHERE token_hash = ?", input.now, input.refreshHash);
+        this.insertOAuthTokens(grant.id, input.tokens);
+        return { ok: true, grant: this.getOAuthGrant(grant.id) };
+      }),
+    list: async ({ now, memberId }) =>
+      (memberId === undefined
+        ? this.all(`${OAUTH_GRANT_SELECT} WHERE g.revoked_at IS NULL ORDER BY g.created_at, g.rowid`)
+        : this.all(`${OAUTH_GRANT_SELECT} WHERE g.revoked_at IS NULL AND g.member_id = ? ORDER BY g.created_at, g.rowid`, memberId)
+      )
+        .map(toOAuthGrant)
+        .filter((g) => g.expiresAt > now),
+    revoke: async (id, at) =>
+      this.run("UPDATE oauth_grant SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", at, id) > 0,
+    revokeAllForMember: async (memberId, at) =>
+      this.run("UPDATE oauth_grant SET revoked_at = ? WHERE member_id = ? AND revoked_at IS NULL", at, memberId),
+    touch: async (id, at) => {
+      this.run("UPDATE oauth_grant SET last_used_at = ? WHERE id = ?", at, id);
+    },
+    deleteExpired: async (now) =>
+      this.tx(() => {
+        this.run("DELETE FROM oauth_token WHERE expires_at <= ?", now);
+        return this.run("DELETE FROM oauth_grant WHERE id NOT IN (SELECT grant_id FROM oauth_token)");
+      }),
   };
 
   // ---- workspaces ----

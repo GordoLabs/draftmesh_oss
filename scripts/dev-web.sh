@@ -4,7 +4,7 @@
 #
 # Starts apps/web/dev/dev-host.ts (the OSS server, as `draftmesh start` runs it, on 127.0.0.1:5230),
 # waits for it to answer, then starts the Vite dev server on 127.0.0.1:5173. Vite proxies /v1 (and its
-# WebSocket), /auth, /__draftmesh, /doc-frame, /mcp and /.well-known to the server, so the browser
+# WebSocket), /auth, /__draftmesh, /doc-frame, /mcp, /oauth and /.well-known to the server, so the browser
 # talks to ONE origin and you get hot reload.
 #
 # By default the server runs in a fresh temp folder on a temporary store (temp:), with sign-in

@@ -255,8 +255,9 @@ auth:
   host of `server.publicOrigin`; anything else gets `421 Misdirected Request`. This blocks DNS
   rebinding: reach the server by one of those names, not by another name or address for the machine.
 - **`/mcp` always needs a token.** The MCP endpoint ignores cookies, under every provider. Agents send
-  an agent or personal DraftMesh token as a bearer token (with `oidc` and `auth.oidc.mcpOAuth`, an
-  access token from the identity provider also works).
+  an agent or personal DraftMesh token as a bearer token. An app a person connected sends an OAuth
+  access token: DraftMesh's own with `builtin` and `none`, the identity provider's with `workos` or with
+  `oidc` and `auth.oidc.mcpOAuth`. [agents.md](agents.md) describes both.
 
 ## Running in a container
 

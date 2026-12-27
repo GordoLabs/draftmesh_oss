@@ -48,6 +48,12 @@ describe("oauthGrantId", () => {
     expect(oauthGrantId({ ...grant, issuer: "https://id2.example.com" })).not.toBe(oauthGrantId(grant));
   });
 
+  it("differs per member when the grant names one: people share a client id on this server's own OAuth", () => {
+    const own = (memberId: string): string => oauthGrantId({ ...grant, memberId });
+    expect(own("m1")).toBe(own("m1"));
+    expect(own("m1")).not.toBe(own("m2"));
+  });
+
   it("accepts a null clientId (hashed as empty)", () => {
     const id = oauthGrantId({ ...grant, clientId: null });
     expect(id).toBe("oauth_" + createHash("sha256").update("https://id.example.com\n").digest("hex").slice(0, 24));

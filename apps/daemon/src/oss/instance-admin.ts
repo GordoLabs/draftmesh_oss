@@ -121,6 +121,8 @@ export interface RevokedMemberCredentials {
   disabledAgentIds: string[];
   /** Tokens of those agents, now revoked. */
   revokedAgentTokens: number;
+  /** Apps the member connected with this server's own OAuth. */
+  revokedApps: number;
 }
 
 export function createInstanceAdmin(opts: InstanceAdminOptions): InstanceAdmin {
@@ -131,7 +133,7 @@ export function createInstanceAdmin(opts: InstanceAdminOptions): InstanceAdmin {
   return {
     async revokeMemberCredentials(memberId, at) {
       // Disabling must cut every live credential the member holds, not only future sign-ins:
-      // browser sessions, personal API tokens, and the agents that act for them (with their tokens).
+      // browser sessions, personal API tokens, connected apps, and the agents that act for them (with their tokens).
       const revokedSessions = await meta.sessions.revokeAllForMember(memberId, at);
       try {
         opts.onMemberSessionsRevoked?.(memberId);
@@ -142,6 +144,7 @@ export function createInstanceAdmin(opts: InstanceAdminOptions): InstanceAdmin {
       for (const token of await meta.tokens.list({ memberId })) {
         if (token.kind === "pat" && token.revokedAt === null && (await meta.tokens.revoke(token.id, at))) revokedTokens++;
       }
+      const revokedApps = await meta.oauthGrants.revokeAllForMember(memberId, at);
       const disabledAgentIds: string[] = [];
       let revokedAgentTokens = 0;
       for (const agent of await meta.agents.list()) {
@@ -152,7 +155,7 @@ export function createInstanceAdmin(opts: InstanceAdminOptions): InstanceAdmin {
           if (token.revokedAt === null && (await meta.tokens.revoke(token.id, at))) revokedAgentTokens++;
         }
       }
-      return { revokedSessions, revokedTokens, disabledAgentIds, revokedAgentTokens };
+      return { revokedSessions, revokedTokens, disabledAgentIds, revokedAgentTokens, revokedApps };
     },
 
     async createAgent(input) {

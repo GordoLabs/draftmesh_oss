@@ -8,7 +8,8 @@
 // host.ts, so the front applies the Host allowlist and the strict Origin rule to them itself.
 // Phase 6 (p6-interfaces §11): `/.well-known/*` (OAuth discovery, else 404 — never inner or the
 // SPA), `/mcp` OAuth access tokens (the ONLY place an `oauth` caller is built), and the
-// browser-approval CLI login routes `/cli/authorize` + `/cli/token`.
+// browser-approval routes: the CLI login `/cli/authorize` + `/cli/token`, and `/oauth/*`, which connects
+// an app to /mcp when this server is its own authorization server.
 //
 // Mirrors the posture of the cloud front (apps/daemon/src/cloud/front-listener.ts) without
 // importing it (that module pulls WorkOS dependencies).
@@ -24,8 +25,9 @@ import {
 } from "@draftmesh/server/oss/identity";
 import { hostErrorEnvelope } from "../host/host.js";
 import { tokensMatch } from "../host/token.js";
-import { CLI_AUTHORIZE_PATH, CLI_TOKEN_PATH, type OssFront, type OssFrontOptions } from "./types.js";
+import { CLI_AUTHORIZE_PATH, CLI_TOKEN_PATH, OAUTH_AUTHORIZE_PATH, type OssFront, type OssFrontOptions } from "./types.js";
 import { bearerFrom, verifyBearer } from "./bearer-auth.js";
+import { OAUTH_ACCESS_TOKEN_PREFIX } from "./mcp-authorize.js";
 import { isJwtShaped } from "./mcp-oauth.js";
 import { hostAllowed, originAllowedForPost, wantsHtml } from "./request-gates.js";
 
@@ -139,8 +141,9 @@ export function createOssFront(opts: OssFrontOptions): OssFront {
       return;
     }
 
-    // 4b. /mcp: a verified dm_ bearer first; else (OAuth enabled) a JWT access token; never the
-    //     Origin rule (MCP clients send none). An OAuth JWT is accepted on this path ONLY.
+    // 4b. /mcp: a verified dm_ bearer first; else (OAuth enabled) an access token, the identity
+    //     provider's JWT or our own dm_oat_; never the
+    //     Origin rule (MCP clients send none). An OAuth token is accepted on this path ONLY.
     if (pathname === MCP_PATH) {
       delete req.headers.cookie;
       let caller: OssCaller | null = null;
@@ -149,7 +152,7 @@ export function createOssFront(opts: OssFrontOptions): OssFront {
         caller = raw !== null ? await verifyBearer(meta, raw, now()) : null;
       } else if (opts.mcpOAuth) {
         const raw = bearerFrom(req.headers);
-        if (raw !== null && isJwtShaped(raw)) {
+        if (raw !== null && (isJwtShaped(raw) || raw.startsWith(OAUTH_ACCESS_TOKEN_PREFIX))) {
           const verdict = await opts.mcpOAuth.verify(raw);
           if (verdict.ok) {
             caller = verdict.caller;
@@ -207,18 +210,20 @@ export function createOssFront(opts: OssFrontOptions): OssFront {
       return;
     }
 
-    // 9b. Browser-approval CLI login. Before the /v1 logic; absent → falls through (Phase 2).
-    if (opts.cliAuthorize !== undefined && (pathname === CLI_AUTHORIZE_PATH || pathname === CLI_TOKEN_PATH)) {
-      const cli = opts.cliAuthorize;
-      if (!cli.ownsRoute(method, pathname)) {
+    // 9b. Browser approvals: the CLI login and connecting an app to /mcp. Before the /v1 logic;
+    //     absent → falls through.
+    const isCli = pathname === CLI_AUTHORIZE_PATH || pathname === CLI_TOKEN_PATH;
+    const approval = isCli ? opts.cliAuthorize : pathname.startsWith("/oauth/") ? opts.oauthRoutes : undefined;
+    if (approval !== undefined) {
+      if (!approval.ownsRoute(method, pathname)) {
         sendEnvelope(req, res, "not_found");
         return;
       }
-      if (pathname === CLI_TOKEN_PATH) {
-        // The code exchange is cookie-less: the CLI proves itself with the PKCE verifier only.
-        // Its optional Origin is checked by the handler.
+      if (pathname !== CLI_AUTHORIZE_PATH && pathname !== OAUTH_AUTHORIZE_PATH) {
+        // Registration and the code exchange are cookie-less: the client proves itself with the PKCE
+        // verifier only. The CLI's optional Origin is checked by its handler.
         delete req.headers.cookie;
-        await cli.handle(req, res, { member: null });
+        await approval.handle(req, res, { member: null });
         return;
       }
       if (method === "POST" && !originAllowedForPost(req.headers.origin, publicOrigin)) {
@@ -233,14 +238,14 @@ export function createOssFront(opts: OssFrontOptions): OssFront {
         member = await opts.localOwner();
       }
       if (member === null && sessionMode && method === "GET") {
-        // Back to /cli/authorize?… after sign-in (signInRedirect encodes req.url).
+        // Back to the approval page after sign-in (signInRedirect encodes req.url).
         const location = await provider.signInRedirect(req);
         if (location !== null) {
           sendRedirect(req, res, location);
           return;
         }
       }
-      await cli.handle(req, res, { member });
+      await approval.handle(req, res, { member });
       return;
     }
 
