@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import * as path from "node:path";
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
@@ -90,6 +92,28 @@ describe("build.mjs", () => {
     execFileSync(process.execPath, ["--input-type=module", "-e",
       `import { releaseCommit } from ${JSON.stringify(path.join(APP, "build.mjs"))}; process.stdout.write(releaseCommit());`,
     ], { cwd: REPO, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, DRAFTMESH_RELEASE_COMMIT: value } });
+
+  it("gives the preload script nothing that Electron's sandbox lacks", () => {
+    const outDir = mkdtempSync(path.join(tmpdir(), "deployer-bundle-"));
+    try {
+      execFileSync(process.execPath, ["--input-type=module", "-e",
+        `import { bundle } from ${JSON.stringify(path.join(APP, "build.mjs"))}; await bundle(${JSON.stringify({ outDir, commit: "0".repeat(40) })});`,
+      ], { cwd: REPO, stdio: "pipe" });
+      const exposed: Record<string, Record<string, unknown>> = {};
+      const electron = { contextBridge: { exposeInMainWorld: (name: string, api: Record<string, unknown>) => (exposed[name] = api) }, ipcRenderer: {} };
+      const sandbox = {
+        module: { exports: {} },
+        require: (name: string) => {
+          if (name !== "electron") throw new Error(`module not found: ${name}`);
+          return electron;
+        },
+      };
+      runInNewContext(readFileSync(path.join(outDir, "preload.cjs"), "utf8"), sandbox);
+      expect(Object.keys(exposed.deployer!)).toEqual(expect.arrayContaining(["list", "create", "source", "onChange", "onRemoved"]));
+    } finally {
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  });
 
   it("takes a full commit id from the environment and refuses anything else", () => {
     const commit = "0123456789".repeat(4);

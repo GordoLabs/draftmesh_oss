@@ -1,12 +1,13 @@
 // Builds the installers for this computer's platform into release/. `--dir` stops at the unpacked
-// app. Never publishes.
+// app. Starts what it built, and fails when that does not work. Never publishes.
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { bundle } from "../build.mjs";
+import { checkApp } from "./check.mjs";
 
 const appDir = fileURLToPath(new URL("..", import.meta.url));
 const unknown = process.argv.slice(2).filter((a) => a !== "--dir" && a !== "--");
@@ -35,6 +36,14 @@ const staging = process.platform === "darwin" ? mkdtempSync(join(tmpdir(), "draf
 if (staging) args.push(`--config.directories.output=${staging}`);
 const cli = createRequire(import.meta.url).resolve("electron-builder/cli.js");
 const result = spawnSync(process.execPath, [cli, ...args], { cwd: appDir, env, stdio: "inherit" });
+if (result.status === 0) {
+  try {
+    await checkBuilt(staging ?? release);
+  } catch (error) {
+    if (staging) rmSync(staging, { recursive: true, force: true });
+    throw error;
+  }
+}
 if (staging) {
   if (result.status === 0) {
     rmSync(release, { recursive: true, force: true });
@@ -44,3 +53,18 @@ if (staging) {
 }
 if (result.error) throw result.error;
 process.exit(result.status ?? 1);
+
+/** Starts the unpacked app for this computer's processor. */
+async function checkBuilt(folder) {
+  const built = {
+    darwin: [`mac-${process.arch}`, "mac"].map((name) => join(folder, name, "DraftMesh Deployer.app/Contents/MacOS/DraftMesh Deployer")),
+    win32: [join(folder, "win-unpacked/DraftMesh Deployer.exe")],
+    linux: [join(folder, "linux-unpacked/draftmesh-deployer")],
+  }[process.platform].find((file) => existsSync(file));
+  if (!built) throw new Error(`Found no app to check in ${folder}.`);
+  if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+    return console.warn("NOT CHECKED whether the app starts: there is no display. Run this under xvfb-run.");
+  }
+  await checkApp(built);
+  console.log("The packaged app starts and shows its first page.");
+}
