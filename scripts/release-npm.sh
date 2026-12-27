@@ -29,7 +29,8 @@
 #      `--publish --dry-run`.
 #   3. The owner runs `--publish` and answers the npm login and OTP prompts.
 #   4. Run what the script prints under "Next, by hand": the vX.Y.Z tag and its push, and the
-#      smoke against the registry (npm can take minutes to serve a version).
+#      smoke against the registry (npm can take minutes to serve a version), then the container image
+#      of the same version (scripts/release-image.sh).
 # On npm, enable two-factor authentication on the publishing account, and set
 # the package's publishing access to "Require two-factor authentication and
 # disallow tokens". Leave trusted publishing unconfigured: nothing here uses it.
@@ -211,6 +212,7 @@ JS
   echo "  git tag -a v$NEW_VERSION $HEAD_SHA -m \"draftmesh $NEW_VERSION\""
   echo "  git push origin v$NEW_VERSION"
   echo "  node scripts/npm-package-smoke.mjs --version $NEW_VERSION --commit $HEAD_SHA --registry"
+  echo "  scripts/release-image.sh $NEW_VERSION"
   print_integrity "$NEW_VERSION"
   exit 0
 fi

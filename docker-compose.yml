@@ -2,8 +2,8 @@
 # 1. Point a DNS name at this machine.  2. DRAFTMESH_DOMAIN=docs.example.com docker compose up -d
 # 3. docker compose logs draftmesh  → open the one-time setup link it prints.
 #
-# Until the image is published, build it from a clone of this repository first:
-#   docker build -t ghcr.io/gordolabs/draftmesh_oss .
+# The first start gets the newest release; DRAFTMESH_VERSION=1.0.0 pins one instead. To update, run
+# `docker compose pull` and then `docker compose up -d`, with the same settings.
 #
 # Documents and the SQLite meta database live on the draftmesh-data volume. Only
 # Caddy publishes ports; DraftMesh is reachable only through it, over TLS.

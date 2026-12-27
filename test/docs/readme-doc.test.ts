@@ -156,7 +156,7 @@ const CLAIMS: Claim[] = [
     },
   },
   {
-    claim: "Container: until published, `docker build -t ghcr.io/gordolabs/draftmesh_oss .` builds the image",
+    claim: "Container: `docker build -t ghcr.io/gordolabs/draftmesh_oss .` builds the image",
     doc: "README.md",
     source: "Dockerfile (repo root, runtime stage ENTRYPOINT draftmesh)",
     check: () => {

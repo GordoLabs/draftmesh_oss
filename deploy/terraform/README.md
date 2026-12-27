@@ -24,10 +24,10 @@ For a walk-through, and for running staging and production side by side with [`e
 - [Terraform](https://developer.hashicorp.com/terraform/install) 1.5 or later (OpenTofu works too).
 - A domain name you can add a DNS record to. DraftMesh's sign-in needs https, and Caddy can only
   get a certificate for a real name that points at the server.
-- A way for the server to get the image. Until the image is published, set `build_from_git` to a
-  git URL of this repository that the server can clone without credentials; the server then builds
-  the image itself (give it 4 GB of memory or more for that), which adds several minutes to the
-  first start. On `server/` you can instead build or load the image on the server yourself under
+- An image, only if you want to run your own build: by default the server pulls the project's. Set
+  `image` to one in your registry, or set `build_from_git` to a git URL that the server can clone
+  without credentials; the server then builds the image itself (give it 4 GB of memory or more for
+  that), which adds several minutes to the first start. On `server/` you can instead build or load the image on the server yourself under
   the name in `image`; the script uses a local copy when it cannot pull one.
 - Credentials for your cloud, from the provider's usual sources: `AWS_PROFILE` and friends for AWS,
   `gcloud auth application-default login` for Google Cloud, `DIGITALOCEAN_TOKEN` for DigitalOcean.

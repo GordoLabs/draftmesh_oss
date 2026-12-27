@@ -184,7 +184,9 @@ already have, follow [deploy/terraform](../deploy/terraform/README.md).)
 1. **Terraform** 1.10 or later. (1.5 is enough for one server with its state on your own disk.)
 2. **A domain name** you can add a DNS record to.
 3. **An SSH key.** You need SSH once, to read the setup link.
-4. **An image the server can get**, in one of two ways:
+4. **An image the server can get.** By default it is the project's own,
+   `ghcr.io/gordolabs/draftmesh_oss:latest`. Set `image` to a version tag, such as
+   `ghcr.io/gordolabs/draftmesh_oss:1.0.0`, on a server you keep. To run your own build, there are two ways:
 
    - **Build it on the server.** Set `build_from_git` to
      `https://github.com/GordoLabs/draftmesh_oss.git#<full 40-character commit id>`. Nothing else to set up, but the
@@ -201,9 +203,6 @@ already have, follow [deploy/terraform](../deploy/terraform/README.md).)
      The machines are x86-64, so keep `--platform` when you build on an ARM computer. The server
      pulls without signing in, so the image must be publicly readable. The image holds no secrets and
      no documents.
-
-   The configurations default to `ghcr.io/gordolabs/draftmesh_oss:latest`. Until the project publishes
-   that image, the default does not work: use one of the two ways above.
 
 ## Deploy one server by hand
 
@@ -224,7 +223,7 @@ already have, follow [deploy/terraform](../deploy/terraform/README.md).)
    ```
 
    Set `domain`, `ssh_key_fingerprints` (`doctl compute ssh-key list` prints them),
-   `ssh_allowed_cidrs` (your own address) and `image` or `build_from_git`. The default size has 2 GB of
+   `ssh_allowed_cidrs` (your own address) and, unless you want the default, `image` or `build_from_git`. The default size has 2 GB of
    memory; with `build_from_git`, set `size = "s-2vcpu-4gb"`.
 
 3. Go on with [First sign-in](#first-sign-in).
@@ -245,7 +244,7 @@ already have, follow [deploy/terraform](../deploy/terraform/README.md).)
    ```
 
    Set `domain`, `region`, `ssh_public_key` (the text of your `.pub` file), `ssh_allowed_cidrs` (your
-   own address) and `image` or `build_from_git`. The default type has 2 GB of memory; with
+   own address) and, unless you want the default, `image` or `build_from_git`. The default type has 2 GB of memory; with
    `build_from_git`, set `instance_type = "t3.medium"`. Use an x86-64 Nitro type (t3, m6i, c7i).
 
 3. Go on with [First sign-in](#first-sign-in).
