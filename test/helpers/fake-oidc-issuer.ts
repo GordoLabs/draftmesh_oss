@@ -18,6 +18,8 @@ export interface FakeOidcUser {
   email?: string | null;
   emailVerified?: boolean | "true" | "false";
   name?: string;
+  /** More ID token claims. */
+  claims?: Record<string, unknown>;
 }
 export interface FakeOidcIssuerOptions {
   clientId?: string; // default "draftmesh-test"
@@ -37,6 +39,7 @@ export interface FakeIdTokenTamper {
   expSecondsFromNow?: number;
   omitSub?: boolean;
   omitEmail?: boolean;
+  omitEmailVerified?: boolean;
   alg?: "HS256" | "none";
   foreignKey?: boolean;
 }
@@ -278,7 +281,9 @@ export async function startFakeOidcIssuer(opts: FakeOidcIssuerOptions = {}): Pro
       iat: nowS,
       exp: nowS + (t.expSecondsFromNow ?? 300),
       ...claimsForUser(pending.user, t.omitEmail === true),
+      ...pending.user.claims,
     };
+    if (t.omitEmailVerified) delete claims.email_verified;
     if (t.expSecondsFromNow !== undefined && t.expSecondsFromNow < 0) {
       // Keep iat before exp so the only defect is expiry.
       claims.iat = nowS + t.expSecondsFromNow - 300;

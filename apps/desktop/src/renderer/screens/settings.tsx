@@ -3,6 +3,7 @@ import type { AppInfo, DeployerApi, DeploymentView, FieldErrors, SettingsInput, 
 import { cleanDomain, matchZone, secretIsStale, sizeText, TARGETS, usableSizes, usd } from "../steps";
 import { Checkbox, CopyRow, LinkButton, Page, Panel, RadioCards, SelectField, TextField, type PageAction, type Runner } from "../ui";
 import { DnsChoice, useDnsChoice } from "./dns";
+import { SsoPanel, useSso } from "./sso";
 
 export interface OptionsState {
   value: TargetOptions | null;
@@ -236,14 +237,19 @@ export function SignIn({ api, runner, view, form, edit, errors, saveLabel, back,
     setOidc(next);
     edit({ signIn: next });
   };
+  const sso = useSso(oidc.issuer, (issuer) => change({ issuer }));
+  const [tried, setTried] = useState(false);
+  const gaps = on ? sso.missing(Boolean(form.clientSecret) || (view.hasClientSecret && !stale)) : {};
   const changeWorkos = (part: Partial<WorkosSettings>) => {
     const next = { ...workos, ...part };
     setWorkos(next);
     edit({ signIn: next });
   };
   const save = () => {
+    setTried(true);
+    if (Object.keys(gaps).length > 0) return;
     const signIn: SignInSettings = on
-      ? { ...oidc, issuer: oidc.issuer.trim(), clientId: oidc.clientId.trim(), name: oidc.name.trim() || "Single sign-on" }
+      ? { ...oidc, issuer: oidc.issuer.trim(), clientId: oidc.clientId.trim(), name: oidc.name.trim() || sso.button }
       : form.signIn.kind === "workos"
         ? {
             ...workos, clientId: workos.clientId.trim(), organizationId: workos.organizationId.trim(),
@@ -263,7 +269,7 @@ export function SignIn({ api, runner, view, form, edit, errors, saveLabel, back,
         onChange={(kind) => edit({ signIn: kind === "oidc" ? oidc : kind === "workos" ? workos : { kind: "builtin" }, clientSecret: undefined })}
         choices={[
           { value: "builtin", title: "Email and password", badge: "Recommended", text: "People get an account on your server. Nothing else to set up." },
-          { value: "oidc", title: "Single sign-on", text: "People use the accounts your organization already has, through any provider that supports OpenID Connect." },
+          { value: "oidc", title: "Single sign-on", text: "People use the accounts your organization already has: Microsoft Entra ID, Okta, Google Workspace, Keycloak or another provider." },
           { value: "workos", title: "WorkOS", text: "For larger organizations: SAML sign-in, and access that follows your company directory (SCIM). Needs a WorkOS account." },
         ]}
       />
@@ -274,31 +280,10 @@ export function SignIn({ api, runner, view, form, edit, errors, saveLabel, back,
         />
       )}
       {on && (
-        <Panel title="Your identity provider">
-          <p>Create a web application at your identity provider. Give it this redirect address, then copy its details here.</p>
-          <dl className="copy-list">
-            <CopyRow api={api} runner={runner} label="Redirect address" value={`https://${form.domain}/auth/callback`} />
-          </dl>
-          <TextField label="Issuer" placeholder="https://id.example.com" value={oidc.issuer} error={errors.issuer} onChange={(issuer) => change({ issuer })} />
-          <TextField label="Client ID" value={oidc.clientId} error={errors.clientId} onChange={(clientId) => change({ clientId })} />
-          <TextField
-            label="Client secret" secret value={form.clientSecret ?? ""} error={errors.clientSecret}
-            hint={stale
-              ? "The issuer or client ID is new, so the saved secret is removed when you save. Enter the new one, or leave this empty if there is none."
-              : view.hasClientSecret && form.clientSecret !== "" ? "A secret is saved. Leave this empty to keep it." : undefined}
-            onChange={(clientSecret) => edit({ clientSecret: clientSecret || undefined })}
-          />
-          {view.hasClientSecret && !stale && !form.clientSecret && (
-            <Checkbox
-              label="Remove the saved secret" checked={form.clientSecret === ""}
-              hint="For a client that has no secret." onChange={(remove) => edit({ clientSecret: remove ? "" : undefined })}
-            />
-          )}
-          <TextField
-            label="Button name" placeholder="Single sign-on" value={oidc.name} error={errors.oidcName}
-            hint="Shown on the sign-in page, such as the name of your organization." onChange={(name) => change({ name })}
-          />
-        </Panel>
+        <SsoPanel
+          api={api} runner={runner} view={view} form={form} edit={edit} errors={tried ? { ...errors, ...gaps } : errors} stale={stale}
+          sso={sso} value={oidc} change={change}
+        />
       )}
       <details open={errors.image !== undefined || undefined}>
         <summary>Advanced</summary>

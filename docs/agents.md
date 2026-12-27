@@ -34,7 +34,8 @@ documentation in December 2026; menus in those products change.
 
 **Which sign-in providers.** With `builtin` and `none`, DraftMesh approves apps itself, as above. With
 `oidc` and `workos`, the identity provider does it, when it supports registering apps (see
-[configuration.md](configuration.md)). Where it doesn't, Settings says so, and tools need an agent's token.
+[configuration.md](configuration.md)). Keycloak can; Microsoft Entra ID, Okta and Google don't let apps
+register themselves. There, Settings says so, and tools need an agent's token.
 Apps the provider approved are not under **Connected apps**: disconnect them at the provider.
 
 For developers: `/mcp` follows the MCP authorization specification. An unauthenticated call gets a `401`

@@ -148,6 +148,18 @@ describe("auth.oidc", () => {
     }
   });
 
+  it("wants one tenant, by its ID, for Microsoft Entra ID: other addresses never match its tokens", async () => {
+    const tenant = "11111111-2222-3333-4444-555555555555";
+    for (const host of ["login.microsoftonline.com", "login.microsoftonline.us"]) {
+      const ok = `https://${host}/${tenant}/v2.0`;
+      expect((await load({ env: { ...OIDC_MIN, DRAFTMESH_OIDC_ISSUER: ok } })).auth.oidc!.issuer).toBe(ok);
+    }
+    for (const path of ["common/v2.0", "organizations/v2.0", "example.onmicrosoft.com/v2.0", tenant, `${tenant}/v2.0/`, ""]) {
+      const { message } = await refusal({ env: { ...OIDC_MIN, DRAFTMESH_OIDC_ISSUER: `https://login.microsoftonline.com/${path}` } });
+      expect(message).toContain("https://login.microsoftonline.com/<tenant ID>/v2.0");
+    }
+  });
+
   it("refuses a missing issuer or clientId, naming the key", async () => {
     expect((await refusal({ env: { ...OIDC_MIN, DRAFTMESH_OIDC_ISSUER: "" } })).message).toContain("auth.oidc.issuer");
     const err = await refusal({ env: { ...OIDC_MIN, DRAFTMESH_OIDC_CLIENT_ID: "" } });

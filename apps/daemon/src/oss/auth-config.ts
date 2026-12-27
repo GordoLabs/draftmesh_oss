@@ -10,6 +10,7 @@
 
 import type { AuthProviderKind } from "@draftmesh/server/auth/provider";
 import type { DirectoryJoinRole, OidcProviderConfig, WorkosProviderConfig } from "@draftmesh/server/auth/providers/external-types";
+import { isEntraIssuer, isEntraTenantIssuer } from "@draftmesh/server/auth/providers/microsoft-entra";
 import { ConfigError } from "./types.js";
 
 export const OIDC_KEYS = [
@@ -140,6 +141,11 @@ function parseIssuer(s: Source, v: unknown): string {
     u.username === "" && u.password === "" && u.search === "" && u.hash === "" && !raw.includes("?") && !raw.includes("#");
   const schemeOk = u.protocol === "https:" || (u.protocol === "http:" && isLoopbackHost(u.hostname));
   if (!clean || !schemeOk || u.hostname === "") return refuse();
+  if (isEntraIssuer(raw) && !isEntraTenantIssuer(raw)) {
+    throw new ConfigError(
+      `${s.path} for Microsoft Entra ID must be https://${u.hostname}/<tenant ID>/v2.0, with the directory (tenant) ID of your organization; got ${JSON.stringify(raw)}.`,
+    );
+  }
   return raw;
 }
 

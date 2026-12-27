@@ -16,6 +16,7 @@ import {
   JWT_CLOCK_TOLERANCE_SECONDS,
   UpstreamAuthError,
 } from "./external-types.js";
+import { entraEmailVerified, isEntraIssuer } from "./microsoft-entra.js";
 import type {
   ExternalIdentity,
   McpAuthorizationServer,
@@ -145,8 +146,18 @@ function displayNameFrom(claims: Record<string, unknown>): string | null {
   return preferred ? preferred.trim() : null;
 }
 
-function emailVerifiedFrom(v: unknown): boolean {
-  return v === true || v === "true";
+/** null: the claims do not say. */
+function emailVerifiedFrom(claims: Record<string, unknown>): boolean | null {
+  const v = claims.email_verified;
+  return v === undefined || v === null ? null : v === true || v === "true";
+}
+
+/**
+ * Okta's client registration endpoint, on its own and on custom domains. It answers only to an Okta
+ * administrator's API token, so an MCP client can't register itself there.
+ */
+function needsAdminToRegister(endpoint: string): boolean {
+  return new URL(endpoint).pathname === "/oauth2/v1/clients";
 }
 
 export function createOidcUpstream(cfg: OidcProviderConfig, deps: OidcUpstreamDeps = {}): UpstreamIdentityProvider {
@@ -162,6 +173,8 @@ export function createOidcUpstream(cfg: OidcProviderConfig, deps: OidcUpstreamDe
   /** Bumped by close(): an attempt started before close() never repopulates the caches. */
   let generation = 0;
   const loggedOptional = new Set<string>();
+  const entra = isEntraIssuer(cfg.issuer);
+  let edovLogged = false;
 
   function issuerAllowsLoopbackHttp(): boolean {
     try {
@@ -528,19 +541,39 @@ export function createOidcUpstream(cfg: OidcProviderConfig, deps: OidcUpstreamDe
       const claims = payload as Record<string, unknown>;
 
       let email = nonEmptyString(claims.email);
-      let emailVerified = email !== null && emailVerifiedFrom(claims.email_verified);
+      let verified = emailVerifiedFrom(claims) ?? (entra ? entraEmailVerified(claims) : null);
       let displayName = displayNameFrom(claims);
 
       const accessToken = tokens.access_token;
-      if (email === null && d.userinfoEndpoint && typeof accessToken === "string" && accessToken !== "") {
-        const info = await fetchUserinfo(d.userinfoEndpoint, accessToken);
+      const canAsk = d.userinfoEndpoint !== null && typeof accessToken === "string" && accessToken !== "";
+      const userinfo = async (): Promise<Record<string, unknown>> => {
+        const info = await fetchUserinfo(d.userinfoEndpoint as string, accessToken as string);
         if (typeof info.sub !== "string" || !constantTimeEqual(info.sub, sub)) {
           throw new UpstreamAuthError("userinfo_failed", "userinfo sub does not match the id_token sub");
         }
+        return info;
+      };
+      if (email === null && canAsk) {
+        const info = await userinfo();
         email = nonEmptyString(info.email);
-        emailVerified = email !== null && emailVerifiedFrom(info.email_verified);
+        verified = emailVerifiedFrom(info);
         displayName = displayName ?? displayNameFrom(info);
+      } else if (email !== null && verified === null && canAsk && !entra) {
+        // Okta keeps email_verified out of the ID token of a code flow. Entra's userinfo never has it.
+        try {
+          const info = await userinfo();
+          // Only about this very address.
+          if (info.email === email) verified = emailVerifiedFrom(info);
+        } catch (err) {
+          if (!(err instanceof UpstreamAuthError)) throw err;
+          log(`oidc: could not ask ${cfg.name} whether an email address is verified (${err.message}); treating it as not verified.`);
+        }
       }
+      if (entra && email !== null && verified === null && !edovLogged) {
+        edovLogged = true;
+        log("oidc: Microsoft Entra ID did not say whether an email address is verified; add the optional claim xms_edov to the ID token (docs/configuration.md, \"Microsoft Entra ID\").");
+      }
+      const emailVerified = email !== null && verified === true;
 
       return { subject: sub, email, emailVerified, displayName };
     },
@@ -568,6 +601,8 @@ export function createOidcUpstream(cfg: OidcProviderConfig, deps: OidcUpstreamDe
         return null;
       }
       if (!d.registrationEndpoint) return null;
+      // An audience set by hand means the operator registers the clients there too.
+      if (cfg.mcpAudience === null && needsAdminToRegister(d.registrationEndpoint)) return null;
       const raw = d.raw;
       return {
         issuer: d.issuer,
