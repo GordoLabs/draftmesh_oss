@@ -64,6 +64,12 @@ describe("steps", () => {
     expect(sent({ signIn: { kind: "builtin" } })).toBeUndefined();
     expect(sent({ signIn }, { ...view, settings: { ...view.settings, signIn: { kind: "builtin" } } })).toBe("");
     expect(sent({ signIn: { ...signIn, clientId: "b" } }, { ...view, hasClientSecret: false })).toBeUndefined();
+    const workos = { kind: "workos", clientId: "a", organizationId: "", joinRole: "commenter", authkitDomain: "", name: "" } as const;
+    expect(sent({ signIn: workos })).toBe("");
+    const onWorkos = { ...view, settings: { ...view.settings, signIn: workos } };
+    expect(sent({ signIn: { ...workos, organizationId: "org_x" } }, onWorkos)).toBeUndefined();
+    expect(sent({ signIn: { ...workos, clientId: "b" } }, onWorkos)).toBe("");
+    expect(sent({ signIn }, onWorkos)).toBe("");
   });
 
   it("resumes a draft at its first missing part", () => {

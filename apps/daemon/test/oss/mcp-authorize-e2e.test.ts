@@ -274,6 +274,7 @@ describe("email + password sign-in", () => {
     const body = listed.json<{ mcpUrl: string; oauth: boolean; connections: { id: string; name: string; redirectHost: string }[] }>();
     expect(body.mcpUrl).toBe(`${origin}/mcp`);
     expect(body.oauth).toBe(true);
+    expect(listed.json<{ approvedBy: string }>().approvedBy).toBe("draftmesh");
     const row = body.connections.find((c) => c.name === "Test App")!;
     expect(row.redirectHost).toBe("app.example.com");
     expect(listed.body).not.toMatch(/dm_o[ar]t_|Hash|clientId/);

@@ -9,14 +9,14 @@
 // make a cycle).
 
 import type { AuthProviderKind } from "@draftmesh/server/auth/provider";
-import type { OidcProviderConfig, WorkosProviderConfig } from "@draftmesh/server/auth/providers/external-types";
+import type { DirectoryJoinRole, OidcProviderConfig, WorkosProviderConfig } from "@draftmesh/server/auth/providers/external-types";
 import { ConfigError } from "./types.js";
 
 export const OIDC_KEYS = [
   "issuer", "clientId", "clientSecret", "scopes", "name", "requireVerifiedEmail",
   "endSessionOnLogout", "mcpOAuth", "mcpAudience",
 ] as const;
-export const WORKOS_KEYS = ["clientId", "apiKey", "authkitDomain", "endSessionOnLogout", "name"] as const;
+export const WORKOS_KEYS = ["clientId", "apiKey", "authkitDomain", "endSessionOnLogout", "name", "organizationId", "joinRole"] as const;
 export const OIDC_ENV = {
   issuer: "DRAFTMESH_OIDC_ISSUER",
   clientId: "DRAFTMESH_OIDC_CLIENT_ID",
@@ -34,6 +34,8 @@ export const WORKOS_ENV = {
   authkitDomain: "DRAFTMESH_WORKOS_AUTHKIT_DOMAIN",
   endSessionOnLogout: "DRAFTMESH_WORKOS_END_SESSION_ON_LOGOUT",
   name: "DRAFTMESH_WORKOS_NAME",
+  organizationId: "DRAFTMESH_WORKOS_ORGANIZATION_ID",
+  joinRole: "DRAFTMESH_WORKOS_JOIN_ROLE",
 } as const;
 
 const DEFAULT_SCOPES = ["openid", "email", "profile"];
@@ -203,6 +205,19 @@ function parseAuthkitDomain(s: Source, v: unknown): string {
   return host.toLowerCase();
 }
 
+function parseOrganizationId(s: Source, v: unknown): string {
+  const id = nonEmptyString(s, v);
+  if (!/^org_[A-Za-z0-9]{1,128}$/.test(id)) {
+    throw new ConfigError(`${s.label} must be a WorkOS organization id; it starts with org_.`);
+  }
+  return id;
+}
+
+function parseJoinRole(s: Source, v: unknown): DirectoryJoinRole {
+  if (v === "editor" || v === "commenter") return v;
+  throw new ConfigError(`${s.label} must be editor or commenter.`);
+}
+
 function optional<T>(s: Source, parse: (s: Source, v: unknown) => T, fallback: T): T {
   return isUnset(s.value) ? fallback : parse(s, s.value);
 }
@@ -233,7 +248,9 @@ function parseWorkos(file: Mapping, env: NodeJS.ProcessEnv): WorkosProviderConfi
   const authkitDomain = optional<string | null>(at("authkitDomain"), parseAuthkitDomain, null);
   const endSessionOnLogout = optional(at("endSessionOnLogout"), parseBoolean, true);
   const name = optional(at("name"), parseName, DEFAULT_WORKOS_NAME);
-  return { clientId, apiKey, authkitDomain, endSessionOnLogout, name };
+  const organizationId = optional<string | null>(at("organizationId"), parseOrganizationId, null);
+  const joinRole = optional<DirectoryJoinRole>(at("joinRole"), parseJoinRole, "commenter");
+  return { clientId, apiKey, authkitDomain, endSessionOnLogout, name, organizationId, joinRole };
 }
 
 /** `auth` is the raw (already mapping-checked) `auth:` mapping. Key-checks both blocks if present;

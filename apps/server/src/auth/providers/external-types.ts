@@ -16,6 +16,31 @@ export interface ExternalIdentity {
   sessionRef?: string;
 }
 
+/** The roles someone can get by joining through the upstream's directory. Owners are made in DraftMesh. */
+export type DirectoryJoinRole = "editor" | "commenter";
+
+/** Someone's standing in the directory. `active: false` means an administrator turned them off there. */
+export interface DirectoryStanding {
+  /** Same value as ExternalIdentity.subject. */
+  subject: string;
+  active: boolean;
+}
+
+/**
+ * The one organization at the IdP whose people belong on this server (SAML and SCIM reach DraftMesh
+ * through it). Every method throws UpstreamAuthError when the answer is not certain: a partial list
+ * or a failed call must never read as "gone".
+ */
+export interface UpstreamDirectory {
+  readonly organizationId: string;
+  readonly joinRole: DirectoryJoinRole;
+  isActive(subject: string): Promise<boolean>;
+  /** Everyone in the organization, invitations not accepted yet left out. */
+  list(): Promise<DirectoryStanding[]>;
+  /** The names and addresses of the organization's people. */
+  people(): Promise<ExternalIdentity[]>;
+}
+
 export type UpstreamAuthFailure =
   | "unreachable" | "discovery_invalid" | "config_invalid"
   | "token_exchange_failed" | "id_token_invalid" | "userinfo_failed";
@@ -74,6 +99,8 @@ export interface UpstreamIdentityProvider {
   signOutUrl(input: { sessionRef: string | null; postLogoutRedirectUri: string }): Promise<string | null>;
   /** null → /mcp is bearer-only. May turn non-null after a late discovery success. Never throws. */
   mcpAuthorizationServer(input: { resourceUri: string }): Promise<McpAuthorizationServer | null>;
+  /** Absent: people join by invite (or by asking) only, and nobody is removed from here. */
+  readonly directory?: UpstreamDirectory;
   close(): Promise<void>;
 }
 
@@ -134,6 +161,14 @@ export interface WorkosProviderConfig {
   endSessionOnLogout: boolean;
   /** Page label. Default "WorkOS". */
   name: string;
+  /** Active members of this WorkOS organization join without an invite, and lose access with it. null → off. */
+  organizationId: string | null;
+  /** The role they join with. Default "commenter". */
+  joinRole: DirectoryJoinRole;
+}
+
+export interface WorkosUser {
+  id: string; email: string; emailVerified: boolean; firstName: string | null; lastName: string | null;
 }
 
 /** Minimal WorkOS SDK surface providers/workos.ts uses (structural; the real SDK satisfies it). */
@@ -144,9 +179,14 @@ export interface WorkosSdkLike {
       codeChallenge: string; codeChallengeMethod: "S256"; loginHint?: string;
     }): string;
     authenticateWithCode(opts: { clientId: string; code: string; codeVerifier: string }): Promise<{
-      user: { id: string; email: string; emailVerified: boolean; firstName: string | null; lastName: string | null };
+      user: WorkosUser;
       accessToken: string;
     }>;
     getLogoutUrl(opts: { sessionId: string; returnTo?: string }): string;
+    /** Never pass `limit`: with it the SDK's autoPagination() stops at the first page. */
+    listOrganizationMemberships(opts: {
+      organizationId: string; userId?: string; statuses: ("active" | "inactive")[];
+    }): Promise<{ autoPagination(): Promise<{ userId: string; status: string }[]> }>;
+    listUsers(opts: { organizationId: string }): Promise<{ autoPagination(): Promise<WorkosUser[]> }>;
   };
 }

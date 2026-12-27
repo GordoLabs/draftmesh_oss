@@ -28,6 +28,7 @@ describe("arguments", () => {
     ["options", [ID, "nyc3"]],
     ["saveSettings", [ID, input({ clientSecret: "" })]],
     ["saveSettings", [ID, input({ signIn: { kind: "oidc", issuer: "https://id.example.com", clientId: "c", name: "" }, image: { kind: "custom", image: "x" } })]],
+    ["saveSettings", [ID, input({ signIn: { kind: "workos", clientId: "c", organizationId: "org_x", joinRole: "editor", authkitDomain: "", name: "" } })]],
     ["saveSettings", [ID, input({ dnsHost: { provider: "hetzner", zone: { id: "7", name: "example.com" }, proxied: false } })]],
     ["detectDns", ["docs.example.com"]],
     ["connectDns", [ID, { provider: "cloudflare", token: "t" }, true]],

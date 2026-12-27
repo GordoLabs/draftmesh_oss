@@ -280,6 +280,7 @@ function validate(target: TargetId, s: SettingsInput): FieldErrors {
     if (!s.signIn.issuer.startsWith("https://")) errors.issuer = "Enter the issuer address. It starts with https://.";
     if (s.signIn.clientId === "") errors.clientId = "Enter the client ID.";
   }
+  if (s.signIn.kind === "workos" && s.signIn.clientId === "") errors.clientId = "Enter the client ID.";
   if (s.image.kind === "custom" && s.image.image === "") errors.image = "Enter the image address.";
   return errors;
 }

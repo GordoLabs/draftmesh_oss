@@ -320,6 +320,8 @@ describe("draftmesh login, provider workos (fake SDK)", () => {
         };
       },
       getLogoutUrl: ({ sessionId }) => `https://example.authkit.app/logout?session_id=${sessionId}`,
+      listOrganizationMemberships: async () => ({ autoPagination: async () => [] }),
+      listUsers: async () => ({ autoPagination: async () => [] }),
     },
   };
   beforeAll(async () => {

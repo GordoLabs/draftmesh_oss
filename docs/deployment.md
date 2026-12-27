@@ -276,7 +276,7 @@ machine, data disk, domain, accounts, secrets and Terraform state.
 | Address | `127.0.0.1` | `docs.staging.example.com` | `docs.example.com` |
 | Runs | your source, or the npm package | the newest build | the build you tried on staging |
 | Documents | `pnpm dev:web`: temporary. `npx draftmesh start`: the real files in that folder | made up; never a copy of private documents | real; backed up |
-| Sign-in | none, or builtin | the same kind as production | builtin or `oidc` |
+| Sign-in | none, or builtin | the same kind as production | builtin, `oidc` or `workos` |
 
 ### Set one up
 
@@ -332,8 +332,17 @@ variable for every later command too. Without it Terraform plans to remove those
 The values end up in the Terraform state and in the machine's user data, so keep the state bucket
 private. Use different secrets, and a separate client at your identity provider, for each environment.
 [configuration.md](configuration.md) lists every setting. The stock image includes PDF
-export but not the other optional packages, so the `s3://` and `postgres://` stores and WorkOS sign-in are
+export and WorkOS sign-in but not the other optional packages, so the `s3://` and `postgres://` stores are
 not available in it.
+
+For [WorkOS](configuration.md#workos), SAML and SCIM included:
+
+```sh
+export TF_VAR_extra_env='{"DRAFTMESH_AUTH_PROVIDER":"workos","DRAFTMESH_WORKOS_CLIENT_ID":"client_example","DRAFTMESH_WORKOS_API_KEY":"...","DRAFTMESH_WORKOS_ORGANIZATION_ID":"org_example"}'
+```
+
+The server must run a build that holds the WorkOS package, or it does not start. Update an older server
+before you change its sign-in. The desktop app has WorkOS as a choice in its sign-in step, and checks this.
 
 ### Promote a release
 

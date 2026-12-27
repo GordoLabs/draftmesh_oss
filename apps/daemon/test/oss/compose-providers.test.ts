@@ -171,6 +171,76 @@ describe("composeOssHost: workos", () => {
   });
 });
 
+describe("composeOssHost: workos with an organization", () => {
+  type User = { id: string; email: string; emailVerified: boolean; firstName: string | null; lastName: string | null };
+  const user = (id: string): User => ({ id, email: `${id}@example.com`, emailVerified: true, firstName: id, lastName: null });
+
+  /** Signs in as `who` from a given start page; the last response and the cookies it left. */
+  async function signIn(h: OssServerHandle, start: string): Promise<{ status: number; body: string; cookie: string }> {
+    const jar = new Map<string, string>();
+    let next = start;
+    for (let hop = 0; hop < 5; hop++) {
+      const r = await fetch(new URL(next, h.publicOrigin), { redirect: "manual", headers: { cookie: [...jar].map(([k, v]) => `${k}=${v}`).join("; ") } });
+      for (const line of r.headers.getSetCookie()) {
+        const [k = "", v = ""] = line.split(";")[0]!.split("=");
+        jar.set(k, v);
+      }
+      const location = r.headers.get("location");
+      if (location === null || location === "/") {
+        return { status: r.status, body: await r.text(), cookie: [...jar].map(([k, v]) => `${k}=${v}`).join("; ") };
+      }
+      next = location;
+    }
+    throw new Error("too many redirects");
+  }
+
+  it("lets the organization's people in without an invite, refuses others, and refuses someone removed", async () => {
+    const active = new Set(["boss"]);
+    let who = "boss";
+    const sdk: WorkosSdkLike = {
+      userManagement: {
+        getAuthorizationUrl: (o) => `${o.redirectUri}?code=c&state=${encodeURIComponent(o.state)}`,
+        authenticateWithCode: async () => ({ user: user(who), accessToken: "not-a-jwt" }),
+        getLogoutUrl: () => `${AUTHKIT}/logout`,
+        listOrganizationMemberships: async (o) => ({
+          autoPagination: async () => [...active].filter((id) => o.userId === undefined || o.userId === id).map((userId) => ({ userId, status: "active" })),
+        }),
+        listUsers: async () => ({ autoPagination: async () => [...active].map(user) }),
+      },
+    };
+    const { handle, logs } = await boot(
+      {
+        DRAFTMESH_AUTH_PROVIDER: "workos", DRAFTMESH_WORKOS_CLIENT_ID: "client_test123", DRAFTMESH_WORKOS_API_KEY: "sk_test_abc",
+        DRAFTMESH_WORKOS_ORGANIZATION_ID: "org_example", DRAFTMESH_WORKOS_JOIN_ROLE: "editor",
+      },
+      { loadWorkosSdk: async () => sdk },
+    );
+    const setup = new URL(logs.find((l) => l.includes("/auth/setup?token="))!);
+    expect((await signIn(handle, `${setup.pathname}${setup.search}&continue=1`)).status).toBe(303);
+    expect((await handle.meta.members.getByEmail("boss@example.com"))!.role).toBe("owner");
+
+    who = "ada";
+    const stranger = await signIn(handle, "/auth/login");
+    expect(stranger.status).toBe(403);
+    expect(stranger.body).toContain("Not a member");
+    active.add("ada");
+    const ada = await signIn(handle, "/auth/login");
+    expect(ada.status).toBe(303);
+    expect((await handle.meta.members.getByEmail("ada@example.com"))!.role).toBe("editor");
+    const me = async (): Promise<unknown> => (await get(handle, "/v1/auth/me", { headers: { cookie: ada.cookie } })).json();
+    expect(await me()).toMatchObject({ signedIn: true });
+    const found = await get(handle, "/__draftmesh/discovery", { headers: { cookie: ada.cookie, "sec-fetch-site": "same-origin" } });
+    const { token } = (await found.json()) as { token: string };
+    const apps = await get(handle, "/v1/instance/connections", { headers: { cookie: ada.cookie, authorization: `Bearer ${token}` } });
+    expect(await apps.json()).toMatchObject({ approvedBy: "provider", connections: [] });
+
+    active.delete("ada");
+    expect((await signIn(handle, "/auth/login")).body).toContain("Account turned off");
+    // The session from before is cut as well.
+    expect(await me()).toEqual({ signedIn: false });
+  });
+});
+
 describe("composeOssHost: none and builtin", () => {
   it.each(["none", "builtin"] as const)("%s: this server is its own authorization server for /mcp", async (provider) => {
     const { handle } = await boot({ DRAFTMESH_AUTH_PROVIDER: provider });

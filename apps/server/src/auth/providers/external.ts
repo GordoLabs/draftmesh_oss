@@ -39,6 +39,7 @@ import { createPendingStore } from "../pending-store.js";
 import { codeChallengeS256, constantTimeEqual, generateCodeVerifier, generateNonce, generateState } from "../pkce.js";
 import { sanitizeReturnTo } from "../return-to.js";
 import { createBuiltinAuthCore } from "./builtin-core.js";
+import type { DirectorySync } from "./directory-sync.js";
 import {
   ERROR_MESSAGES,
   PAGE_SECURITY_HEADERS,
@@ -134,6 +135,8 @@ export interface ExternalAuthProviderOptions extends ExternalProviderOptions {
   trustedProxy?: boolean;
   /** auth.allowRegistration: an uninvited sign-in becomes a request an owner decides. Default false. */
   allowRegistration?: boolean;
+  /** Present when the upstream has a directory: its organization's people join and leave with it. */
+  directory?: DirectorySync;
   limits?: Partial<ExternalRateLimits>;
 }
 const MAX_CODE_LENGTH = 2048;
@@ -529,19 +532,28 @@ export function createExternalAuthProvider(
         nonce: flow.nonce,
         redirectUri: redirectUri(),
       });
-      result = await signInExternal({
-        meta,
-        cookies: core.cookies(),
-        providerKind: kind,
-        subjectNamespace: upstream.subjectNamespace,
-        identity,
-        intent: flow.intent,
-        requireVerifiedEmail: opts.requireVerifiedEmail,
-        allowRegistration: opts.allowRegistration === true,
-        userAgent: userAgentOf(req),
-        now: now(),
-        log: ctx.log,
-      });
+      const belongs = opts.directory !== undefined && (await opts.directory.settle(identity));
+      const signIn = (): Promise<ExternalSignInResult> =>
+        signInExternal({
+          meta,
+          cookies: core.cookies(),
+          providerKind: kind,
+          subjectNamespace: upstream.subjectNamespace,
+          identity,
+          intent: flow.intent,
+          requireVerifiedEmail: opts.requireVerifiedEmail,
+          // Someone the organization has is let in, not queued for an owner.
+          allowRegistration: opts.allowRegistration === true && !belongs,
+          userAgent: userAgentOf(req),
+          now: now(),
+          log: ctx.log,
+        });
+      result = await signIn();
+      // Only now: an invite, which sets its own role, and the setup link come first.
+      if (belongs && !result.ok && result.error === "not_invited") {
+        await opts.directory?.admit(identity);
+        result = await signIn();
+      }
       if (result.ok && typeof identity.sessionRef === "string" && identity.sessionRef !== "") {
         try {
           await meta.kv.put(KV_SESSION_REF, result.issued.session.id, identity.sessionRef, null);

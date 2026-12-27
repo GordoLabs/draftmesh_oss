@@ -39,6 +39,8 @@ describe.skipIf(!process.env.DRAFTMESH_TEST_WORKOS_API_KEY || !process.env.DRAFT
         authkitDomain: AUTHKIT_DOMAIN,
         endSessionOnLogout: true,
         name: "WorkOS",
+        organizationId: null,
+        joinRole: "commenter",
       });
 
     it("starts with the real SDK", async () => {

@@ -846,13 +846,31 @@ export function createManager(deps: ManagerDeps): Manager {
 
   /** Refuses to plan a sign-in whose secret this computer no longer has: it would lock everyone out. */
   async function needClientSecret(rt: Entry, settings: DeploymentSettings): Promise<void> {
-    if (settings.signIn.kind !== "oidc" || rt.secretKnown || rt.pending?.secretKnown || rt.pending?.clientSecret || (await clientSecretOf(rt))) return;
+    const { kind } = settings.signIn;
+    if (kind === "builtin" || rt.pending?.clientSecret || (await clientSecretOf(rt))) return;
+    if (kind === "workos") {
+      throw new InvalidSettings({
+        title: "The WorkOS API key is not on this computer.",
+        hint: "Go to the sign-in settings, enter it and save. The server can't sign anyone in without it.",
+      }, { clientSecret: "Enter the API key." });
+    }
+    if (rt.secretKnown || rt.pending?.secretKnown) return;
     rt.secretAsked = true;
     const message = "Enter the client secret again.";
     throw new InvalidSettings({
       title: "The client secret for your sign-in provider is not on this computer any more.",
       hint: "Go to the sign-in settings, enter it again and save. If your provider gave you none, save with the field empty.",
     }, { clientSecret: message });
+  }
+
+  /** What WorkOS sign-in needs beyond well-formed settings: without either, the server would not start. */
+  async function workosNeeds(rt: Entry, { signIn, clientSecret }: SettingsInput): Promise<FieldErrors> {
+    if (signIn.kind !== "workos") return {};
+    // The image of an earlier release may lack the WorkOS package.
+    if (rt.record.settings.signIn.kind !== "workos" && rt.pending?.releaseCommit === undefined && canUpgrade(rt.record, deps.releaseCommit)) {
+      return { signIn: "This server runs an earlier version. Update it first, then choose WorkOS." };
+    }
+    return clientSecret ?? rt.pending?.clientSecret ?? (await clientSecretOf(rt)) ? {} : { clientSecret: "Enter the API key." };
   }
 
   async function checkPlan(rt: Entry): Promise<void> {
@@ -1212,12 +1230,12 @@ export function createManager(deps: ManagerDeps): Manager {
       notRemoving(rt);
       const { clientSecret, ...settings } = input;
       if (clientSecret) submitted.push(clientSecret);
-      const fields = { ...deps.validateSettings(rt.record.target, input), ...fixedSettings(rt, settings) };
+      const fields = { ...deps.validateSettings(rt.record.target, input), ...fixedSettings(rt, settings), ...(await workosNeeds(rt, input)) };
       if (Object.keys(fields).length > 0) {
         throw new InvalidSettings({ title: "Some settings need your attention.", hint: "Correct the marked fields, then save again." }, fields);
       }
       const secretKnown = clientSecret !== undefined || rt.secretAsked || !rt.record.hasResources ||
-        rt.record.settings.signIn.kind !== "oidc";
+        rt.record.settings.signIn.kind === "builtin";
       if (rt.record.hasResources) {
         const secret = clientSecret ?? rt.pending?.clientSecret;
         rt.pending = {

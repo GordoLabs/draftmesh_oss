@@ -439,6 +439,29 @@ describe("settings", () => {
     expect((called(api, "saveSettings").at(-1)?.[1] as { clientSecret?: string }).clientSecret).toBeUndefined();
   });
 
+  it("collects WorkOS details, and never passes on a secret typed for another provider", async () => {
+    const api = await openView(preview("draft"));
+    await press("Edit sign-in");
+    await user.click(await screen.findByRole("radio", { name: "Single sign-on" }));
+    await user.type(screen.getByLabelText("Client secret"), "example");
+    await user.click(screen.getByRole("radio", { name: "WorkOS" }));
+    expect(screen.getByLabelText<HTMLInputElement>("API key").value).toBe("");
+    expect(screen.getByText("https://docs.example.com/auth/login?signed_out=1")).toBeTruthy();
+    expect(screen.queryByLabelText("New people can")).toBeNull();
+    await user.type(screen.getByLabelText("Client ID"), "client_example");
+    await user.type(screen.getByLabelText("API key"), "sk_example");
+    await user.type(screen.getByLabelText("Organization ID (optional)"), "org_example");
+    await user.selectOptions(screen.getByLabelText("New people can"), "editor");
+    await user.type(screen.getByLabelText("AuthKit domain (optional)"), "https://example.authkit.app/");
+    await press("Save");
+    await heading("Review your choices");
+    expect(saved(api)).toMatchObject({
+      clientSecret: "sk_example",
+      signIn: { kind: "workos", clientId: "client_example", organizationId: "org_example", joinRole: "editor", authkitDomain: "example.authkit.app", name: "WorkOS" },
+    });
+    expect(wording()).toContain("WorkOS");
+  });
+
   it("keeps the plan while a choice is only looked at, and asks for a new one after a change", async () => {
     const api = await openView(preview("review"));
     await press("Edit address");

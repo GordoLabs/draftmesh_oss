@@ -1,5 +1,5 @@
 // The settings checks. They mirror deploy/terraform/modules/bootstrap/variables.tf and the server's
-// own reading of the oidc settings (apps/daemon/src/oss/auth-config.ts): a value either one refuses
+// own reading of the oidc and workos settings (apps/daemon/src/oss/auth-config.ts): a value either one refuses
 // would otherwise fail only after the machine has been paid for.
 import type { DeploymentSettings, FieldErrors, SettingsInput } from "../shared/contract";
 import { inZone } from "./common";
@@ -48,6 +48,14 @@ function clientIdError(clientId: string): string | null {
   return envError(clientId);
 }
 
+function organizationError(id: string): string | null {
+  return id === "" || /^org_[A-Za-z0-9]{1,128}$/.test(id) ? null : "A WorkOS organization ID starts with org_. Leave this empty to invite people yourself.";
+}
+
+function authkitError(domain: string): string | null {
+  return domain === "" || DOMAIN.test(domain) ? null : "Enter only the name, such as example.authkit.app, without https://.";
+}
+
 function oidcNameError(name: string): string | null {
   if (Array.from(name.trim()).length > 60 || CONTROL.test(name)) return "Use at most 60 characters, on one line.";
   return envError(name);
@@ -67,6 +75,7 @@ function collect(checks: Record<string, string | null>): FieldErrors {
 export function validateShared(s: SettingsInput): FieldErrors {
   const { signIn, image } = s;
   const oidc = signIn.kind === "oidc";
+  const workos = signIn.kind === "workos";
   return collect({
     domain: domainError(s.domain),
     // Two owners of one record would undo each other.
@@ -82,9 +91,14 @@ export function validateShared(s: SettingsInput): FieldErrors {
         ? "Enter a container image name, such as registry.example.com/draftmesh:1.2.3."
         : null,
     issuer: oidc ? issuerError(signIn.issuer) : null,
-    clientId: oidc ? clientIdError(signIn.clientId) : null,
-    oidcName: oidc ? oidcNameError(signIn.name) : null,
-    clientSecret: oidc && s.clientSecret !== undefined ? secretError(s.clientSecret) : null,
+    clientId: oidc || workos ? clientIdError(signIn.clientId) : null,
+    oidcName: oidc || workos ? oidcNameError(signIn.name) : null,
+    organizationId: workos ? organizationError(signIn.organizationId) : null,
+    authkitDomain: workos ? authkitError(signIn.authkitDomain) : null,
+    clientSecret:
+      s.clientSecret === undefined ? null
+        : oidc ? secretError(s.clientSecret)
+          : workos && /\s/.test(s.clientSecret) ? "An API key has no spaces." : workos ? envError(s.clientSecret) : null,
   });
 }
 
@@ -109,11 +123,22 @@ export function zoneNameError(domain: string, zone: string): FieldErrors {
     : { dnsZone: `${zone} cannot hold ${domain || "this address"}. Choose the domain your address ends with.` };
 }
 
-/** The server's settings beyond the ones Terraform sets itself. Holds the client secret. */
+/** The server's settings beyond the ones Terraform sets itself. Holds the client secret or API key. */
 export function extraEnv(settings: DeploymentSettings, clientSecret: string | undefined): Record<string, string> {
   const { signIn } = settings;
   if (signIn.kind === "builtin") return {};
   const name = signIn.name.trim();
+  if (signIn.kind === "workos") {
+    const { clientId, organizationId, joinRole, authkitDomain } = signIn;
+    return {
+      DRAFTMESH_AUTH_PROVIDER: "workos",
+      DRAFTMESH_WORKOS_CLIENT_ID: clientId,
+      ...(clientSecret ? { DRAFTMESH_WORKOS_API_KEY: clientSecret } : {}),
+      ...(organizationId ? { DRAFTMESH_WORKOS_ORGANIZATION_ID: organizationId, DRAFTMESH_WORKOS_JOIN_ROLE: joinRole } : {}),
+      ...(authkitDomain ? { DRAFTMESH_WORKOS_AUTHKIT_DOMAIN: authkitDomain } : {}),
+      ...(name ? { DRAFTMESH_WORKOS_NAME: name } : {}),
+    };
+  }
   return {
     DRAFTMESH_AUTH_PROVIDER: "oidc",
     DRAFTMESH_OIDC_ISSUER: signIn.issuer,

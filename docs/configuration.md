@@ -102,6 +102,8 @@ server:
 | `auth.workos.authkitDomain` | `DRAFTMESH_WORKOS_AUTHKIT_DOMAIN` | none | The AuthKit host name, such as `example.authkit.app`, without `https://` or a path. |
 | `auth.workos.endSessionOnLogout` | `DRAFTMESH_WORKOS_END_SESSION_ON_LOGOUT` | `true` | Also end the WorkOS session when someone signs out. |
 | `auth.workos.name` | `DRAFTMESH_WORKOS_NAME` | `WorkOS` | The provider name shown on the sign-in button, up to 60 characters. |
+| `auth.workos.organizationId` | `DRAFTMESH_WORKOS_ORGANIZATION_ID` | none | The WorkOS organization whose people belong on this server, such as `org_example` (see [WorkOS](#workos)). With none, people join by invite. |
+| `auth.workos.joinRole` | `DRAFTMESH_WORKOS_JOIN_ROLE` | `commenter` | The role people of that organization join with: `commenter` or `editor`. |
 
 Only the chosen provider's block is read, but the keys of both blocks are checked.
 
@@ -165,7 +167,7 @@ A store URL says where a workspace's documents live.
   | PDF export | `npm i -g pdfkit` |
 
   Without the package, the feature that needs it fails with an error that names the package. The
-  container image already includes `pdfkit`, and none of the others.
+  container image already includes `pdfkit` and `@workos-inc/node`, and none of the others.
 
 ## Datastores added in Settings
 
@@ -200,7 +202,7 @@ storage to what the config file names, set `server.manageDatastores` to `false`.
 - **`oidc`.** Sign-in through any OpenID Connect identity provider, configured under `auth.oidc`.
   Register `<publicOrigin>/auth/callback` as the redirect URI.
 - **`workos`.** Sign-in through WorkOS, configured under `auth.workos`, with the optional package
-  `@workos-inc/node` installed. Register `<publicOrigin>/auth/callback` as the redirect URI.
+  `@workos-inc/node` installed. See [WorkOS](#workos).
 - On a non-loopback bind, `oidc` and `workos` need an https `server.publicOrigin`.
 
 ```yaml
@@ -214,6 +216,57 @@ auth:
     issuer: "https://id.example.com"
     clientId: draftmesh
 ```
+
+### WorkOS
+
+[WorkOS](https://workos.com/docs/authkit) connects a company's own sign-in (SAML or OpenID Connect) and
+its directory (SCIM) to DraftMesh. In the WorkOS dashboard:
+
+1. Under **Redirects**, add `<publicOrigin>/auth/callback` as a redirect URI and
+   `<publicOrigin>/auth/login?signed_out=1` as a sign-out redirect.
+2. Copy the client ID and an API key of the same environment.
+3. Create an organization for the company, with its email domain verified, and set up its SSO connection
+   and directory there. Copy the organization's ID.
+
+```yaml
+# env: DRAFTMESH_WORKOS_API_KEY=example-api-key
+server:
+  bind: 0.0.0.0
+  publicOrigin: "https://docs.example.com"
+auth:
+  provider: workos
+  workos:
+    clientId: client_example
+    organizationId: org_example
+    joinRole: editor
+```
+
+With an `organizationId`, membership of that WorkOS organization decides who has access:
+
+- Its active members can sign in without an invite. They join with `joinRole`; owners change roles in
+  **Settings** → **Members**, and WorkOS roles are not used. An open invite for someone's address wins
+  over `joinRole`.
+- DraftMesh asks WorkOS about once a minute. New people appear in DraftMesh before they first sign in,
+  so others can mention them.
+- Someone deactivated in the directory, or removed from the organization, is disabled: they are signed
+  out, and their personal tokens and their agents stop working. If they come back, they can sign in
+  again, but need new tokens and agents.
+- It leaves alone people who were never in the organization, anyone an owner disabled or enabled by
+  hand, and the last owner.
+- When WorkOS can't be reached, nobody is changed, and nobody new can sign in.
+- Deleting a directory in WorkOS does not remove its people from the organization. Deactivate them first.
+
+To let AI tools sign in through WorkOS as well, set `authkitDomain`. In WorkOS, turn on client
+registration for MCP and add `<publicOrigin>/mcp` as a resource indicator.
+
+**Moving a running server from `builtin`.** Passwords stop working. Someone keeps their account when
+WorkOS has verified the same email address they have in DraftMesh, so check the owner's address before
+you switch. To go back, set the provider to `builtin` again: the passwords are still there.
+
+AI tools people connected by approving them in DraftMesh stop working at the switch, and each person
+connects theirs again through WorkOS, which needs `authkitDomain`. Without it, tools need an agent's
+token. Agent and personal tokens keep working. Apps connected through WorkOS are not listed under
+**Connected apps**; end their access in WorkOS, or disable the member in DraftMesh.
 
 ### Requests to join
 
@@ -256,8 +309,8 @@ auth:
   rebinding: reach the server by one of those names, not by another name or address for the machine.
 - **`/mcp` always needs a token.** The MCP endpoint ignores cookies, under every provider. Agents send
   an agent or personal DraftMesh token as a bearer token. An app a person connected sends an OAuth
-  access token: DraftMesh's own with `builtin` and `none`, the identity provider's with `workos` or with
-  `oidc` and `auth.oidc.mcpOAuth`. [agents.md](agents.md) describes both.
+  access token: DraftMesh's own with `builtin` and `none`, the identity provider's with `workos` and
+  `auth.workos.authkitDomain`, or `oidc` and `auth.oidc.mcpOAuth`. [agents.md](agents.md) describes both.
 
 ## Running in a container
 

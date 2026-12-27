@@ -24,6 +24,8 @@ function cfg(over: Partial<WorkosProviderConfig> = {}): WorkosProviderConfig {
     authkitDomain: null,
     endSessionOnLogout: true,
     name: "WorkOS",
+    organizationId: null,
+    joinRole: "commenter",
     ...over,
   };
 }
@@ -35,11 +37,16 @@ function fakeSdk(opts: {
   accessToken?: string;
   exchangeError?: Error;
   logoutError?: Error;
+  listError?: Error;
+  memberships?: { userId: string; status: string }[];
+  users?: User[];
 } = {}) {
   const calls = {
     getAuthorizationUrl: [] as unknown[],
     authenticateWithCode: [] as unknown[],
     getLogoutUrl: [] as unknown[],
+    listOrganizationMemberships: [] as unknown[],
+    listUsers: [] as unknown[],
   };
   const sdk: WorkosSdkLike = {
     userManagement: {
@@ -68,6 +75,16 @@ function fakeSdk(opts: {
         if (opts.logoutError) throw opts.logoutError;
         return `https://api.workos.example/user_management/sessions/logout?session_id=${o.sessionId}&return_to=${encodeURIComponent(o.returnTo ?? "")}`;
       },
+      async listOrganizationMemberships(o) {
+        calls.listOrganizationMemberships.push(o);
+        if (opts.listError) throw opts.listError;
+        const rows = opts.memberships ?? [];
+        return { autoPagination: async () => rows.filter((m) => o.userId === undefined || m.userId === o.userId) };
+      },
+      async listUsers(o) {
+        calls.listUsers.push(o);
+        return { autoPagination: async () => opts.users ?? [] };
+      },
     },
   };
   return { sdk, calls };
@@ -80,6 +97,43 @@ const AUTHZ = {
   codeChallenge: "c".repeat(43),
 };
 const COMPLETE = { code: "code_abc", codeVerifier: "v".repeat(43), nonce: "n".repeat(43), redirectUri: AUTHZ.redirectUri };
+
+describe("workos upstream: the organization", () => {
+  const org = cfg({ organizationId: "org_example", joinRole: "editor" });
+  const up = (o: Parameters<typeof fakeSdk>[0]) => {
+    const { sdk, calls } = fakeSdk(o);
+    return { directory: createWorkosUpstream(org, { loadSdk: async () => sdk }).directory!, calls };
+  };
+
+  it("has a directory only with an organizationId", () => {
+    expect(createWorkosUpstream(cfg(), { loadSdk: async () => fakeSdk().sdk }).directory).toBeUndefined();
+    expect(up({}).directory).toMatchObject({ organizationId: "org_example", joinRole: "editor" });
+  });
+
+  it("lists everyone, turned off or not, and never passes a limit (it would stop at one page)", async () => {
+    const { directory, calls } = up({ memberships: [{ userId: "user_01", status: "active" }, { userId: "user_02", status: "inactive" }] });
+    expect(await directory.list()).toEqual([{ subject: "user_01", active: true }, { subject: "user_02", active: false }]);
+    expect(await directory.isActive("user_01")).toBe(true);
+    expect(await directory.isActive("user_02")).toBe(false);
+    expect(await directory.isActive("user_03")).toBe(false);
+    expect(calls.listOrganizationMemberships[0]).toEqual({ organizationId: "org_example", statuses: ["active", "inactive"] });
+    expect(calls.listOrganizationMemberships[1]).toEqual({ organizationId: "org_example", userId: "user_01", statuses: ["active"] });
+  });
+
+  it("maps people like a sign-in does", async () => {
+    const { directory } = up({ users: [{ id: "user_01", email: "ada@id.example.com", emailVerified: true, firstName: "Ada", lastName: null }] });
+    expect(await directory.people()).toEqual([{ subject: "user_01", email: "ada@id.example.com", emailVerified: true, displayName: "Ada" }]);
+  });
+
+  it("throws, without the SDK's own message, when WorkOS does not answer", async () => {
+    const { directory } = up({ listError: new Error("refused sk_test_SECRET") });
+    for (const call of [directory.list(), directory.isActive("user_01")]) {
+      const err = await call.catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(UpstreamAuthError);
+      expect((err as Error).message).not.toContain("sk_test");
+    }
+  });
+});
 
 describe("workos upstream", () => {
   it("exposes kind, label and subject namespace", () => {

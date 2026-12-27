@@ -175,6 +175,18 @@ describe("Dockerfile: PDF export", () => {
   });
 });
 
+describe("Dockerfile: WorkOS sign-in", () => {
+  it("installs @workos-inc/node beside the package, at the version the installed manifest names", () => {
+    const steps = runtime.filter((i) => i.keyword === "RUN").flatMap((r) => r.args.split(/\s*&&\s*/));
+    const tarball = steps.findIndex((c) => /^npm install -g .*draftmesh-\*\.tgz$/.test(c));
+    const version = steps.findIndex((c) => /^WORKOS_VERSION=.*\/draftmesh\/package\.json'\)\.peerDependencies\['@workos-inc\/node'\]/.test(c));
+    const sdk = steps.findIndex((c) => /^npm install -g .*"@workos-inc\/node@\$WORKOS_VERSION"$/.test(c));
+    expect(tarball).toBeGreaterThan(-1);
+    expect(version).toBeGreaterThan(tarball);
+    expect(sdk).toBeGreaterThan(version);
+  });
+});
+
 describe("Dockerfile: supply chain and secrets", () => {
   it("passes --ignore-scripts to every npm install", () => {
     const runs = all.filter((i) => i.keyword === "RUN");

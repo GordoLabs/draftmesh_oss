@@ -22,7 +22,8 @@ interface Tool {
   label: string;
   /** The tool's own servers make the calls, so the address must be reachable from the internet. */
   fromInternet: boolean;
-  steps: (mcpUrl: string) => ReactNode[];
+  /** `approve` is the step where the person says yes in the browser. */
+  steps: (mcpUrl: string, approve: string) => ReactNode[];
 }
 
 /** A link that opens Cursor with this server filled in. */
@@ -57,14 +58,17 @@ function External({ href, children }: { href: string; children: ReactNode }): JS
   );
 }
 
-const APPROVE = "Your browser opens DraftMesh. Check what is asking, then choose Approve.";
+const APPROVE = {
+  draftmesh: "Your browser opens DraftMesh. Check what is asking, then choose Approve.",
+  provider: "Your browser opens your sign-in provider's page. Check what is asking, then allow it.",
+} as const;
 
 const TOOLS: readonly Tool[] = [
   {
     id: "claude",
     label: "Claude (web, desktop, phone)",
     fromInternet: true,
-    steps: () => [
+    steps: (_mcpUrl, approve) => [
       <>
         Open <External href="https://claude.ai/customize/connectors">Connectors in Claude</External>, choose <b>Add</b>, then{" "}
         <b>Add custom connector</b>.
@@ -73,7 +77,7 @@ const TOOLS: readonly Tool[] = [
         Paste the server address, choose <b>Continue</b>, keep the <b>OAuth</b> sign-in and choose <b>Add</b>.
       </>,
       <>
-        Choose <b>Connect</b> if Claude asks. {APPROVE}
+        Choose <b>Connect</b> if Claude asks. {approve}
       </>,
       <>
         On a Team or Enterprise plan, an owner adds the connector first, in <b>Organization settings</b> → <b>Connectors</b>.
@@ -84,7 +88,7 @@ const TOOLS: readonly Tool[] = [
     id: "chatgpt",
     label: "ChatGPT",
     fromInternet: true,
-    steps: () => [
+    steps: (_mcpUrl, approve) => [
       <>
         Open <External href="https://chatgpt.com/plugins">Plugins in ChatGPT</External>, choose the plus button, then{" "}
         <b>Add custom MCP server</b>. If it isn't there, your plan or workspace may not allow custom servers.
@@ -95,28 +99,28 @@ const TOOLS: readonly Tool[] = [
       <>
         Accept ChatGPT's warning, choose <b>Create as a plugin</b>, then install it.
       </>,
-      <>{APPROVE}</>,
+      <>{approve}</>,
     ],
   },
   {
     id: "cursor",
     label: "Cursor",
     fromInternet: false,
-    steps: (mcpUrl) => [
+    steps: (mcpUrl, approve) => [
       <>
         <a className={LINK} href={cursorInstallLink(mcpUrl)}>
           Add DraftMesh to Cursor
         </a>
         , and confirm in Cursor.
       </>,
-      <>Sign in when Cursor asks. {APPROVE}</>,
+      <>Sign in when Cursor asks. {approve}</>,
     ],
   },
   {
     id: "vscode",
     label: "VS Code",
     fromInternet: false,
-    steps: (mcpUrl) => [
+    steps: (mcpUrl, approve) => [
       <>
         <a className={LINK} href={vscodeInstallLink(mcpUrl)}>
           Add DraftMesh to VS Code
@@ -124,19 +128,19 @@ const TOOLS: readonly Tool[] = [
         , and confirm in VS Code. If nothing opens, run <b>MCP: Add Server</b> from the Command Palette, choose <b>HTTP</b> and paste the
         server address.
       </>,
-      <>Allow the sign-in when VS Code asks. {APPROVE}</>,
+      <>Allow the sign-in when VS Code asks. {approve}</>,
     ],
   },
   {
     id: "claude-code",
     label: "Claude Code (terminal)",
     fromInternet: false,
-    steps: (mcpUrl) => [
+    steps: (mcpUrl, approve) => [
       <>
         Run <code className="break-all">claude mcp add --transport http draftmesh {mcpUrl}</code>
       </>,
       <>
-        In Claude Code, enter <code>/mcp</code>, choose <b>draftmesh</b> and sign in. {APPROVE}
+        In Claude Code, enter <code>/mcp</code>, choose <b>draftmesh</b> and sign in. {approve}
       </>,
     ],
   },
@@ -144,10 +148,10 @@ const TOOLS: readonly Tool[] = [
     id: "other",
     label: "Another tool",
     fromInternet: false,
-    steps: () => [
+    steps: (_mcpUrl, approve) => [
       <>Find where the tool adds a remote or custom MCP server (HTTP), and paste the server address.</>,
       <>Choose OAuth if it asks how to sign in. No client ID or secret is needed.</>,
-      <>{APPROVE}</>,
+      <>{approve}</>,
       <>If the tool only takes a token, ask an owner to add an agent below and use its token.</>,
     ],
   },
@@ -268,7 +272,7 @@ export function ConnectApp({ request, caller, memberNames }: ConnectAppProps): J
             </p>
           ) : null}
           <ol className="list-decimal space-y-1 pl-5 text-[12px] text-zinc-700" aria-label={`Steps for ${tool.label}`}>
-            {tool.steps(info.mcpUrl).map((step, i) => (
+            {tool.steps(info.mcpUrl, APPROVE[info.approvedBy]).map((step, i) => (
               <li key={`${tool.id}-${i}`}>{step}</li>
             ))}
           </ol>
@@ -284,8 +288,20 @@ export function ConnectApp({ request, caller, memberNames }: ConnectAppProps): J
               Show everyone's connected apps
             </label>
           ) : null}
+          {info.approvedBy === "provider" ? (
+            <p className="text-[12px] text-zinc-700" data-dm-connections-elsewhere="true">
+              {info.oauth
+                ? "Your sign-in provider approves apps for this server, so apps connected through it aren't listed here. To disconnect one, ask whoever manages that provider. "
+                : null}
+              {info.connections.length > 0
+                ? `The apps below were connected before this server changed how people sign in, and no longer work.${info.oauth ? " Connect them again with the steps above." : ""}`
+                : null}
+            </p>
+          ) : null}
           {info.connections.length === 0 ? (
-            <p className="text-[12px] text-zinc-500">No connected apps yet.</p>
+            info.approvedBy === "provider" ? null : (
+              <p className="text-[12px] text-zinc-500">No connected apps yet.</p>
+            )
           ) : (
             <ul className="divide-y divide-zinc-100 rounded border border-zinc-200" aria-label="Connected apps">
               {info.connections.map((c) => (
