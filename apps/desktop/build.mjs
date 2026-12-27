@@ -44,12 +44,10 @@ const noNativeModules = {
 const VERSION = JSON.parse(await fs.readFile(path.join(APP_DIR, "package.json"), "utf8")).version;
 const common = { bundle: true, logLevel: "warning", legalComments: "none" };
 
+const cjs = { ...common, platform: "node", format: "cjs", target: "node24", external: ["electron"] };
+
 const nodeProgram = (entry, outfile, define) => esbuild.build({
-  ...common,
-  platform: "node",
-  format: "cjs",
-  target: "node24",
-  external: ["electron"],
+  ...cjs,
   plugins: [noNativeModules],
   entryPoints: [entry],
   outfile,
@@ -57,6 +55,11 @@ const nodeProgram = (entry, outfile, define) => esbuild.build({
   define: { ...define, "import.meta.url": "__bundleUrl" },
   banner: { js: 'const __bundleUrl = require("node:url").pathToFileURL(__filename).href;' },
 });
+
+// The preload script is not a Node program: it runs in the window's sandbox, where most of Node is
+// missing. A line that needs it, such as nodeProgram's banner, stops the script, and the window then
+// has no `deployer` to talk to.
+const preloadScript = (entry, outfile, define) => esbuild.build({ ...cjs, entryPoints: [entry], outfile, define });
 
 const pages = async (entry, page, outdir, target, define = {}) => {
   await esbuild.build({
@@ -80,7 +83,7 @@ export async function bundle({ srcDir = path.join(APP_DIR, "src"), outDir = path
   await fs.rm(outDir, { recursive: true, force: true });
   await Promise.all([
     nodeProgram(path.join(srcDir, "main/main.ts"), path.join(outDir, "main.cjs"), define),
-    nodeProgram(path.join(srcDir, "main/preload.ts"), path.join(outDir, "preload.cjs"), define),
+    preloadScript(path.join(srcDir, "main/preload.ts"), path.join(outDir, "preload.cjs"), define),
     pages(path.join(srcDir, "renderer/index.tsx"), path.join(srcDir, "../static/index.html"), path.join(outDir, "renderer"), "chrome140", define),
   ]);
   return { outDir, commit };

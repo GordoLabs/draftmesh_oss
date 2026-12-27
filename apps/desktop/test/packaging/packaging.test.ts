@@ -1,8 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import * as path from "node:path";
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { CALL_NAMES } from "../../src/main/ipc";
 
 const APP = path.resolve(__dirname, "../..");
 const REPO = path.resolve(APP, "../..");
@@ -97,4 +100,27 @@ describe("build.mjs", () => {
     expect(() => commitFor("main")).toThrow(/40-character/);
     expect(() => commitFor(commit.slice(0, 7))).toThrow(/40-character/);
   });
+
+  it("bundles a preload script that runs in Electron's sandbox, with nothing of Node", () => {
+    const outDir = mkdtempSync(path.join(tmpdir(), "deployer-bundle-"));
+    try {
+      execFileSync(process.execPath, ["--input-type=module", "-e",
+        `import { bundle } from ${JSON.stringify(path.join(APP, "build.mjs"))}; await bundle({ outDir: ${JSON.stringify(outDir)} });`,
+      ], { cwd: REPO, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, DRAFTMESH_RELEASE_COMMIT: "0123456789".repeat(4) } });
+      const exposed: Record<string, Record<string, unknown>> = {};
+      const electron = {
+        contextBridge: { exposeInMainWorld: (name: string, api: Record<string, unknown>) => (exposed[name] = api) },
+        ipcRenderer: {},
+      };
+      runInNewContext(readFileSync(path.join(outDir, "preload.cjs"), "utf8"), {
+        require: (name: string) => {
+          if (name !== "electron") throw new Error(`module not found: ${name}`);
+          return electron;
+        },
+      });
+      expect(Object.keys(exposed.deployer ?? {})).toEqual(expect.arrayContaining([...CALL_NAMES, "onChange", "onRemoved"]));
+    } finally {
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
