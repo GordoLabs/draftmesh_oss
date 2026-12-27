@@ -58,6 +58,12 @@ const nodeProgram = (entry, outfile, define) => esbuild.build({
   banner: { js: 'const __bundleUrl = require("node:url").pathToFileURL(__filename).href;' },
 });
 
+// Runs in Electron's sandbox, which has "electron" and hardly any of Node: no banner like the one above,
+// and no Node module. Anything else stops it, and the window then finds no app behind it.
+const preload = (entry, outfile) => esbuild.build({
+  ...common, platform: "browser", format: "cjs", target: "chrome140", external: ["electron"], entryPoints: [entry], outfile,
+});
+
 const pages = async (entry, page, outdir, target, define = {}) => {
   await esbuild.build({
     ...common,
@@ -80,7 +86,7 @@ export async function bundle({ srcDir = path.join(APP_DIR, "src"), outDir = path
   await fs.rm(outDir, { recursive: true, force: true });
   await Promise.all([
     nodeProgram(path.join(srcDir, "main/main.ts"), path.join(outDir, "main.cjs"), define),
-    nodeProgram(path.join(srcDir, "main/preload.ts"), path.join(outDir, "preload.cjs"), define),
+    preload(path.join(srcDir, "main/preload.ts"), path.join(outDir, "preload.cjs")),
     pages(path.join(srcDir, "renderer/index.tsx"), path.join(srcDir, "../static/index.html"), path.join(outDir, "renderer"), "chrome140", define),
   ]);
   return { outDir, commit };

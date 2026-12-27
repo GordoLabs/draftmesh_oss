@@ -45,6 +45,10 @@ npx vitest run apps/desktop/test
 npx tsc -p apps/desktop/tsconfig.json
 ```
 
+Unit tests don't load Electron, so they miss an app that does not start. After a change to `build.mjs`, `src/main/main.ts`
+or the preload script, run `node apps/desktop/build.mjs && node apps/desktop/scripts/check.mjs`. It starts the real app beside
+your own and waits for its first page. `package` does the same with the app it built, and fails if it does not start.
+
 `start` downloads the Electron binary the first time. `pnpm install` does not, and `electron` must stay out of
 pnpm's approved build scripts, because the container image installs this whole workspace on small servers.
 
