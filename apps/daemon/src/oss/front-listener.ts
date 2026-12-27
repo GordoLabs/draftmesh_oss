@@ -183,6 +183,14 @@ export function createOssFront(opts: OssFrontOptions): OssFront {
       return;
     }
 
+    // 4c. /scim/*: a directory's own token and nothing else; no cookie, and never inner or the SPA.
+    if (pathname === "/scim" || pathname.startsWith("/scim/")) {
+      delete req.headers.cookie;
+      if (opts.scim === undefined) sendEnvelope(req, res, "not_found");
+      else await opts.scim(req, res);
+      return;
+    }
+
     // 3 + 5. /auth/*: the provider's own routes, behind the strict Origin rule for writes.
     if (pathname === "/auth" || pathname.startsWith("/auth/")) {
       if (!safeMethod && !originAllowedForPost(req.headers.origin, publicOrigin)) {

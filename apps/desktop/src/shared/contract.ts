@@ -335,7 +335,7 @@ export interface AppInfo {
 export const LINK_IDS = [
   "do-signup", "do-token", "aws-signup", "aws-keys", "aws-pricing", "gcp-signup", "gcp-service-accounts",
   "gcp-compute-api", "gcp-pricing", "deployment-guide",
-  "workos-keys", "workos-organizations", "cloudflare-tokens", "godaddy-tokens", "hetzner-console", "porkbun-keys",
+  "workos-keys", "workos-organizations", "entra-apps", "google-clients", "cloudflare-tokens", "godaddy-tokens", "hetzner-console", "porkbun-keys",
 ] as const;
 export type LinkId = (typeof LINK_IDS)[number];
 

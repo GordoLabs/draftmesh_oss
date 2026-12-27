@@ -53,6 +53,8 @@ import { createMcpAuthorize, type McpAuthorizeHandle } from "./mcp-authorize.js"
 import { createOssMcpOAuth } from "./mcp-oauth.js";
 import { createOssMcpDoor } from "./mcp-door.js";
 import { createOssMentionables } from "./mentionables.js";
+import { createScimDirectory } from "./scim/directory.js";
+import { createScimHandler, SCIM_PATH } from "./scim/http.js";
 import { createSessionSockets } from "./session-sockets.js";
 import { startSessionSweep, type SessionSweep } from "./session-sweep.js";
 import { storeLoaders } from "./store-loaders.js";
@@ -358,12 +360,23 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
       mcpAuthorize = createMcpAuthorize({ meta: metaStore, publicOrigin, log });
       mcpOAuth = mcpAuthorize.oauth;
     }
+    // A company's directory can send its people here over SCIM. Only under oidc: a WorkOS organization
+    // is followed through its own API, and with builtin accounts there is no directory to speak of.
+    const scimDirectory =
+      providerKind === "oidc"
+        ? createScimDirectory({
+            meta: metaStore,
+            revokeCredentials: (memberId, at) => admin.revokeMemberCredentials(memberId, at),
+            log,
+          })
+        : undefined;
     const instanceRoutes = createInstanceRoutes({
       admin,
       meta: metaStore,
       providerKind,
       allowRegistration: config.auth.allowRegistration,
       mcp: { url: () => `${publicOrigin()}${MCP_RESOURCE_PATH}`, oauth: mcpOAuth },
+      ...(scimDirectory !== undefined ? { directory: { url: () => `${publicOrigin()}${SCIM_PATH}`, scim: scimDirectory } } : {}),
       datastores: {
         catalog: datastores,
         registry,
@@ -479,6 +492,7 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
           cliAuthorize: cli,
           mcpOAuth,
           ...(mcpAuthorize !== undefined ? { oauthRoutes: mcpAuthorize.routes } : {}),
+          ...(scimDirectory !== undefined ? { scim: createScimHandler({ directory: scimDirectory, publicOrigin }) } : {}),
         });
         return front.listener;
       },

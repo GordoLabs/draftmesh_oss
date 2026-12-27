@@ -200,7 +200,9 @@ storage to what the config file names, set `server.manageDatastores` to `false`.
 - **The default follows the bind.** With no provider named, a loopback bind uses `none` and any other
   bind uses `builtin`. A provider you name, even `none`, always wins.
 - **`oidc`.** Sign-in through any OpenID Connect identity provider, configured under `auth.oidc`.
-  Register `<publicOrigin>/auth/callback` as the redirect URI.
+  Register `<publicOrigin>/auth/callback` as the redirect URI. There are steps for
+  [Microsoft Entra ID](#microsoft-entra-id), [Okta](#okta), [Google Workspace](#google-workspace) and
+  [Keycloak](#keycloak).
 - **`workos`.** Sign-in through WorkOS, configured under `auth.workos`, with the optional package
   `@workos-inc/node` installed. See [WorkOS](#workos).
 - On a non-loopback bind, `oidc` and `workos` need an https `server.publicOrigin`.
@@ -216,6 +218,106 @@ auth:
     issuer: "https://id.example.com"
     clientId: draftmesh
 ```
+
+The provider must vouch for people's email addresses, because that is how DraftMesh matches someone to
+an invite or an existing account. Most say so with the claim `email_verified`, in the ID token or from
+their userinfo endpoint. People join by invite, by [asking to join](#requests-to-join), or through
+[directory sync](#directory-sync). Without directory sync, DraftMesh does not hear about it when somebody
+leaves the company: they can't sign in again, but stay signed in and keep their tokens until an owner
+disables them under **Settings** → **Members**.
+
+**Moving a running server from `builtin`.** Passwords stop working. Someone keeps their account when the
+provider vouches for the same email address they have in DraftMesh, so check the owner's address before you
+switch. To go back, set the provider to `builtin` again: the passwords are still there.
+
+#### Microsoft Entra ID
+
+In the [Microsoft Entra admin center](https://entra.microsoft.com):
+
+1. Under **App registrations**, register an application for accounts in your organization only. Add
+   `<publicOrigin>/auth/callback` as a redirect URI of the type **Web**.
+2. Copy the application (client) ID and the directory (tenant) ID from **Overview**.
+3. Under **Certificates & secrets**, create a client secret and copy its value. It expires: sign-in stops
+   until you replace it.
+4. Under **Manifest**, set `optionalClaims` as below and save. Microsoft sends no `email_verified`;
+   `xms_edov` takes its place, and without it nobody can join. You can ignore a warning that the claim is
+   not known.
+
+```json
+"optionalClaims": {
+  "idToken": [{ "name": "email" }, { "name": "xms_edov" }],
+  "accessToken": [],
+  "saml2Token": []
+}
+```
+
+```yaml
+# env: DRAFTMESH_OIDC_CLIENT_SECRET=example-secret
+auth:
+  provider: oidc
+  oidc:
+    issuer: "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0"
+    clientId: 66666666-7777-8888-9999-000000000000
+    name: Microsoft
+```
+
+The issuer holds the tenant ID. A domain name, `common` or `organizations` in its place is refused. Each
+person needs an email address in Entra ID, on a domain the organization has verified there.
+
+#### Okta
+
+In the Okta admin console, create an app integration of the type **OIDC**, **Web Application**, with
+`<publicOrigin>/auth/callback` as the sign-in redirect URI, and assign the people who may use it. The issuer
+is your Okta address without `-admin`, such as `https://example.okta.com`, with nothing after it.
+
+#### Google Workspace
+
+In the Google Cloud console, set the **Audience** to **Internal**, so that only your organization can sign
+in, and create a client of the type **Web application** with `<publicOrigin>/auth/callback` as an authorized
+redirect URI. The issuer is `https://accounts.google.com`.
+
+#### Keycloak
+
+In your realm, create an OpenID Connect client with `<publicOrigin>/auth/callback` as a valid redirect URI.
+Turn on **Client authentication** to get a client secret. The issuer is the realm's address, such as
+`https://id.example.com/realms/example`. Each person needs **Email verified** turned on.
+
+#### Directory sync
+
+With `oidc` sign-in, your company's directory can add people to DraftMesh and take their access away when
+they leave. It sends each change over SCIM 2.0, which Microsoft Entra ID and Okta can both do. Google
+Workspace syncs only to the apps in Google's own catalog, so remove people in DraftMesh yourself there. With
+[WorkOS](#workos), access follows the organization there and none of this is needed.
+
+An owner turns it on under **Settings** → **Members** → **Directory sync**, chooses the role people join
+with, and copies the address (`<publicOrigin>/scim/v2`) and the token. The token is shown once, and opens
+only this address. The directory must be able to reach the server.
+
+- **Microsoft Entra ID.** Under **Enterprise apps**, create your own application and choose the option for
+  one you don't find in the gallery. This is a second application, beside the one people sign in with. Under
+  **Provisioning**, enter the address as the **Tenant URL** and the token as the **Secret token**, and test
+  the connection. Turn off the mapping for groups, assign the people who may use DraftMesh, and start
+  provisioning. Entra ID sends changes about every 40 minutes; **Provision on demand** sends one at once.
+- **Okta.** SCIM needs an app integration that offers it, and one made for OIDC may not. If yours has no
+  **Provisioning** tab, add a second app from the catalog, such as **SCIM 2.0 Test App (OAuth Bearer
+  Token)**. Enter the address and the token there, turn on creating, updating and deactivating users, and
+  assign the same people to both.
+
+What happens then:
+
+- Somebody assigned in the directory becomes a member and can sign in without an invite. Someone who is a
+  member already, matched by email address, keeps their role. An open invite for the address sets the role
+  of a new member.
+- Somebody turned off or removed there is disabled here at once: they are signed out, and their tokens,
+  connected apps and agents stop working. They are enabled again when the directory brings them back;
+  their agents and tokens are not.
+- An owner's own decisions stand: the directory does not enable someone an owner disabled, or change roles.
+  It never disables the last owner, and reports an error instead.
+- People the directory never sent, such as invited guests, are left alone.
+- DraftMesh keeps the person's name, email addresses and the directory's identifiers, and drops everything
+  else it is sent. Groups are not synced.
+
+Turning directory sync off changes nobody's access.
 
 ### WorkOS
 

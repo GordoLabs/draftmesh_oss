@@ -203,7 +203,8 @@ It has the same screens and does the same jobs, with a few additions:
 
 - **People.** The first person creates the owner account from a one-time link. An owner invites administrators and takes their
   access away again. Every administrator can deploy, change and delete every server in it.
-- **Sign-in** with email and password, your identity provider (OpenID Connect) or WorkOS. With a WorkOS organization, its
+- **Sign-in** with email and password, your identity provider (OpenID Connect) or WorkOS. Directory sync (SCIM) with
+  Entra ID or Okta is only in DraftMesh itself; here, an owner takes away the access of people who leave. With a WorkOS organization, its
   members can sign in without an invitation. They wait until an owner lets them in, unless you set the role for new people to
   administrator (`editor` in `DRAFTMESH_WORKOS_JOIN_ROLE`).
 - **Allowed networks.** It can answer only to the networks you list, such as your office or VPN.
@@ -418,7 +419,10 @@ variable for every later command too. Without it Terraform plans to remove those
 
 The values end up in the Terraform state and in the machine's user data, so keep the state bucket
 private. Use different secrets, and a separate client at your identity provider, for each environment.
-[configuration.md](configuration.md) lists every setting. The stock image includes PDF
+[configuration.md](configuration.md) lists every setting, with steps for
+[Microsoft Entra ID](configuration.md#microsoft-entra-id), [Okta](configuration.md#okta),
+[Google Workspace](configuration.md#google-workspace) and [Keycloak](configuration.md#keycloak). The desktop
+app has the same steps in its sign-in step. The stock image includes PDF
 export and WorkOS sign-in but not the other optional packages, so the `s3://` and `postgres://` stores are
 not available in it.
 

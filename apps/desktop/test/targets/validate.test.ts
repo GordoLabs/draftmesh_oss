@@ -25,6 +25,7 @@ describe("validateSettings", () => {
     ["largest disk", { diskGb: 1000 }],
     ["custom image", { image: { kind: "custom", image: "registry.example.com:5000/draftmesh@sha256:abc" } }],
     ["oidc", { signIn: oidc(), clientSecret: "" }],
+    ["an Entra tenant", { signIn: oidc({ issuer: "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0" }), clientSecret: "s" }],
     ["oidc without a name", { signIn: oidc({ name: "" }), clientSecret: "s$cret\"" }],
   ])("accepts %s", (_, over) => {
     expect(validateSettings("digitalocean", settings(over))).toEqual({});
@@ -59,6 +60,8 @@ describe("validateSettings", () => {
     ["image with a quote", { image: { kind: "custom", image: "a'b" } }, "image"],
     ["http issuer", { signIn: oidc({ issuer: "http://id.example.com" }) }, "issuer"],
     ["issuer that is no URL", { signIn: oidc({ issuer: "id.example.com" }) }, "issuer"],
+    ["an Entra tenant that is no ID", { signIn: oidc({ issuer: "https://login.microsoftonline.com/common/v2.0" }) }, "issuer"],
+    ["issuer without a full host name", { signIn: oidc({ issuer: "https://example" }) }, "issuer"],
     ["issuer with a query", { signIn: oidc({ issuer: "https://id.example.com/?a=1" }) }, "issuer"],
     ["issuer with a quote", { signIn: oidc({ issuer: "https://id.example.com/o'k" }) }, "issuer"],
     ["no client id", { signIn: oidc({ clientId: "" }) }, "clientId"],

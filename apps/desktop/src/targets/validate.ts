@@ -39,6 +39,11 @@ function issuerError(issuer: string): string | null {
   }
   if (url.protocol !== "https:" || /\s/.test(issuer)) return message;
   if (url.username || url.password || /[?#]/.test(issuer)) return "Enter the address without a user name, a ? or a #.";
+  // The server refuses any other Microsoft address: only a tenant's own ID matches the tokens.
+  if (url.hostname === "login.microsoftonline.com" && !/^\/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\/v2\.0$/i.test(url.pathname)) {
+    return "Enter the directory (tenant) ID from Microsoft Entra ID. It looks like 00000000-0000-0000-0000-000000000000.";
+  }
+  if (!url.hostname.includes(".")) return "Enter the whole address, such as id.example.com.";
   return envError(issuer);
 }
 

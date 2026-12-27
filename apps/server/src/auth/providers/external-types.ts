@@ -9,7 +9,7 @@ export interface ExternalIdentity {
   subject: string;
   /** As the IdP reported it (NOT normalised; external-membership runs validateEmail). null = none shared. */
   email: string | null;
-  /** True only when the IdP explicitly says so (oidc email_verified === true or "true"; WorkOS user.emailVerified). */
+  /** True only when the IdP explicitly says so (oidc email_verified === true or "true", or Entra's xms_edov; WorkOS user.emailVerified). */
   emailVerified: boolean;
   displayName: string | null;
   /** Opaque value the upstream needs for RP-initiated sign-out (WorkOS session id `sid`). Never sent to the browser. */

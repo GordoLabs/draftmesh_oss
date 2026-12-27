@@ -8,6 +8,7 @@ import type { Manager } from "../../src/main/manager";
 import type { DeploymentView } from "../../src/shared/contract";
 import type { Me, People, ServerEvent } from "../../src/shared/server-contract";
 import { readConfig } from "../../src/web/config";
+import { startFakeOidcIssuer } from "../../../../test/helpers/fake-oidc-issuer";
 import { serve, type ManagerParts, type Running } from "../../src/web/serve";
 
 const PASSWORD = "a long enough example";
@@ -173,6 +174,35 @@ describe("a Deployer server", () => {
     await events.text(); // Ends, because the server ended it.
     expect((await bo.post("call/list")).status).toBe(401);
     expect((await ada.post("admin/setAccess", [him!.id, "everything"])).status).toBe(500);
+  });
+
+  it("signs people in through the organization's provider, by invitation only", async () => {
+    const idp = await startFakeOidcIssuer();
+    try {
+      const origin = await start({
+        DRAFTMESH_AUTH_PROVIDER: "oidc", DRAFTMESH_OIDC_ISSUER: idp.issuer, DRAFTMESH_OIDC_CLIENT_ID: idp.clientId,
+        DRAFTMESH_OIDC_CLIENT_SECRET: idp.clientSecret!, DRAFTMESH_OIDC_NAME: "Example",
+      });
+      const signIn = async (name: string, path: string): Promise<Person> => {
+        const person = new Person(origin);
+        idp.setUser({ sub: name, email: `${name}@example.com`, emailVerified: true, name });
+        let at = await person.fetch(path);
+        for (let i = 0; i < 6 && at.headers.get("location"); i += 1) {
+          const next = new URL(at.headers.get("location")!, origin);
+          at = next.origin === origin ? await person.fetch(next.href) : await fetch(next, { redirect: "manual" });
+        }
+        return person;
+      };
+      const ada = await signIn("ada", `${lines.find((line) => line.includes("/auth/setup?token="))!}&continue=1`);
+      expect((await ada.post("admin/me")).value).toMatchObject({ email: "ada@example.com", access: "owner" });
+      const stranger = await signIn("eve", "/auth/login");
+      expect((await stranger.post("call/list")).status).toBe(401);
+      const { value } = await ada.post("admin/invite", ["bo@example.com"]);
+      const bo = await signIn("bo", `${value.value.link}&continue=1`);
+      expect((await bo.post("admin/me")).value).toMatchObject({ email: "bo@example.com", access: "admin" });
+    } finally {
+      await idp.close();
+    }
   });
 
   it("tells every open page about changes", async () => {
