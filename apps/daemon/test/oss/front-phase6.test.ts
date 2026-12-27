@@ -261,6 +261,19 @@ describe("/.well-known/* routing", () => {
   });
 });
 
+describe("/scim/* routing", () => {
+  it("without directory sync: 404 JSON on every path, never inner or a sign-in page", async () => {
+    const h = await boot("external");
+    for (const p of ["/scim", "/scim/v2/Users"]) {
+      const r = await send(h, p, { headers: { accept: "text/html" } });
+      expect(r.status, p).toBe(404);
+      expect(r.json.code).toBe("not_found");
+    }
+    expect((await send(h, "/scim/v2/Users", { host: "evil.example" })).status).toBe(421);
+    expect(h.inner).toEqual([]);
+  });
+});
+
 describe("/mcp challenges and OAuth access tokens", () => {
   it("no bearer, OAuth off → exactly the bare challenge", async () => {
     const h = await boot("external");

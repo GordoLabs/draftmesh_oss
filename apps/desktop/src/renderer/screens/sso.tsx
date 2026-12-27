@@ -168,6 +168,9 @@ export function SsoPanel({ api, runner, view, form, edit, errors, stale, sso, va
           hint="Shown on the sign-in page, such as the name of your organization." onChange={(name) => change({ name })}
         />
       )}
+      {(sso.provider === "entra" || sso.provider === "okta" || sso.provider === "other") && (
+        <p>To remove people from DraftMesh when they leave your organization, turn on <b>Directory sync</b> in DraftMesh after you deploy. It is under <b>Settings</b>, then <b>Members</b>.</p>
+      )}
       {view.hasResources && view.settings.signIn.kind === "builtin" && (
         <Panel tone="warn" title="Before you switch a running server">
           <p>Passwords stop working. Each person keeps their account when the email address at your provider is the same as the one they use now, so check the owner's address first.</p>

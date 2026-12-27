@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 import type { DaemonRequest } from "../connection/connection-store";
+import { DirectoryBlock } from "./directory-block";
 import { reloadInstanceCaller, type InstanceCaller, type InstanceRole } from "./instance-caller";
 import {
   approveRegistration,
@@ -21,7 +22,7 @@ import {
 /**
  * Settings → Members: who can sign in to this server and what their role lets
  * them do. Owners change roles, disable and re-enable members, decide requests
- * to join, and mint invite links; everyone else reads the same list with no controls. The
+ * to join, mint invite links, and connect the company's directory; everyone else reads the same list with no controls. The
  * server is the authority on every refusal; its words are shown beside the
  * row or form they belong to.
  */
@@ -270,6 +271,7 @@ export function MembersSection(props: MembersSectionProps): JSX.Element {
         />
       ) : null}
       {showInvites ? <InvitesBlock request={request} /> : null}
+      {showInvites ? <DirectoryBlock request={request} buttonClass={BUTTON} selectClass={SELECT} /> : null}
     </div>
   );
 }

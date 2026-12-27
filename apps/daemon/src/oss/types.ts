@@ -119,6 +119,8 @@ export interface OssFrontOptions {
   mcpOAuth?: OssMcpOAuth | null;
   /** /oauth/* when this server is its own authorization server. Absent → those paths fall through to inner. */
   oauthRoutes?: OssOAuthRoutes;
+  /** /scim/*, where a company's directory sends its people (scim/http.ts). Absent → 404 there. */
+  scim?(req: http.IncomingMessage, res: http.ServerResponse): Promise<void>;
 }
 export interface OssFront {
   listener: http.RequestListener;

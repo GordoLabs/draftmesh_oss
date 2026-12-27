@@ -100,9 +100,9 @@ describe("SQLite MetaStore", () => {
     const s1 = await openSqliteMetaStore(file);
     const o = await s1.members.create({ email: "o@example.com", displayName: "O", role: "owner", passwordHash: "h" });
     await s1.close();
-    // Version 1 is this schema without the registration table.
+    // Version 1 is this schema without the tables added since.
     const db = raw(file);
-    db.exec("DROP TABLE oauth_token; DROP TABLE oauth_grant; DROP TABLE registration; PRAGMA user_version = 1");
+    db.exec("DROP TABLE directory_user; DROP TABLE oauth_token; DROP TABLE oauth_grant; DROP TABLE registration; PRAGMA user_version = 1");
     db.close();
 
     const [a, b] = await Promise.all([track(openSqliteMetaStore(file)), track(openSqliteMetaStore(file))]);

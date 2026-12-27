@@ -133,13 +133,35 @@ export interface ActivityRecord {
   workspaceId: string | null; path: string | null; detail: Record<string, unknown> | null;
 }
 
+/** What a directory says about a person, beyond the columns DraftMesh looks people up by. */
+export interface DirectoryProfile {
+  displayName?: string;
+  name?: { formatted?: string; givenName?: string; familyName?: string };
+  emails?: { value: string; type?: string; primary?: boolean }[];
+}
+export interface DirectoryUserRecord {
+  id: string;
+  userName: string; externalId: string | null;
+  /** The address this person's membership goes by; normalised. */
+  email: string;
+  profile: DirectoryProfile;
+  active: boolean;
+  memberId: string | null;
+  /** The member's disabledAt when it was the directory that disabled them; else null. */
+  disabledAt: number | null;
+  createdAt: number; updatedAt: number;
+  /** Set once the directory deleted the person. */
+  deletedAt: number | null;
+}
+export type NewDirectoryUser = Omit<DirectoryUserRecord, "id" | "createdAt" | "updatedAt" | "deletedAt">;
+
 export interface KvEntry { namespace: string; key: string; value: string; version: number; updatedAt: number }
 /** Reserved kv namespaces. */
 export const KV_INSTALL = "install";   // keys: "id" (install id), "setup" (JSON {hash, expiresAt})
 
 export type MetaConflictReason =
   | "email_taken" | "agent_name_taken" | "workspace_name_taken" | "last_owner" | "kv_version"
-  | "external_subject_taken";
+  | "external_subject_taken" | "directory_user_name_taken";
 export class MetaConflictError extends Error {
   readonly code = "meta_conflict";
   constructor(readonly reason: MetaConflictReason, message?: string) {
@@ -236,6 +258,20 @@ export interface MetaStore {
     touch(id: string, at: number): Promise<void>;
     /** Deletes expired tokens, then every grant left without one; how many grants. */
     deleteExpired(now: number): Promise<number>;
+  };
+  directoryUsers: {
+    /** Deleted ones too: check `deletedAt`. */
+    get(id: string): Promise<DirectoryUserRecord | null>;
+    /** The row standing for a member, deleted or not. */
+    getByMember(memberId: string): Promise<DirectoryUserRecord | null>;
+    /** Undeleted rows matching every given field, oldest first, and how many there are in all.
+     *  `userName` and `email` ignore the case of A-Z. */
+    list(query: { id?: string; userName?: string; externalId?: string; email?: string; offset: number; limit: number }):
+      Promise<{ total: number; users: DirectoryUserRecord[] }>;
+    create(input: NewDirectoryUser): Promise<DirectoryUserRecord>;       // directory_user_name_taken
+    update(id: string, patch: Partial<NewDirectoryUser & { deletedAt: number | null }>): Promise<DirectoryUserRecord | null>;
+    /** Forgets the row for good. */
+    remove(id: string): Promise<boolean>;
   };
   workspaces: {
     get(id: string): Promise<WorkspaceRecord | null>;

@@ -57,6 +57,9 @@ function makeRequest(handler: Handler) {
     if (path === "/v1/instance/registrations" && method === "GET") {
       return new Response(JSON.stringify({ enabled: false, registrations: [] }), { status: 200 });
     }
+    if (path === "/v1/instance/directory" && method === "GET") {
+      return new Response(JSON.stringify({ directory: { available: false } }), { status: 200 });
+    }
     return new Response(JSON.stringify({ code: "not_found", message: "Not found." }), { status: 404 });
   });
 }
@@ -426,5 +429,73 @@ describe("MembersSection: requests to join", () => {
     render(<MembersSection request={request} caller={{ ...ownerSession, memberId: bob.id, role: "commenter" } as InstanceCaller} />);
     await waitFor(() => expect(row(me.id)).toBeTruthy());
     expect(calls(request, "GET", path)).toHaveLength(0);
+  });
+});
+
+describe("MembersSection: directory sync", () => {
+  const path = "/v1/instance/directory";
+  const off = { available: true, enabled: false, url: "https://docs.example.com/scim/v2", joinRole: "commenter", lastUsedAt: null, people: 0 };
+  const on = { ...off, enabled: true };
+  const block = () => document.querySelector("[data-dm-settings-directory]") as HTMLElement;
+  const withDirectory = (directory: unknown, change?: Handler) =>
+    makeRequest((p, init) =>
+      p !== path ? undefined : (init?.method ?? "GET") === "GET" ? { status: 200, body: { directory } } : change?.(p, init),
+    );
+
+  it("is hidden where sign-in has no use for it, and never asked for by a commenter", async () => {
+    const request = withDirectory({ available: false });
+    render(<MembersSection request={request} caller={ownerSession} />);
+    await waitFor(() => expect(screen.getByText("No pending invites.")).toBeTruthy());
+    expect(block()).toBeNull();
+    cleanup();
+    const other = withDirectory(off);
+    render(<MembersSection request={other} caller={{ ...ownerSession, role: "commenter" } as InstanceCaller} />);
+    await waitFor(() => expect(row(me.id)).toBeTruthy());
+    expect(calls(other, "GET", path)).toHaveLength(0);
+  });
+
+  it("turns on and shows the address and the token once", async () => {
+    const request = withDirectory(off, () => ({ status: 201, body: { directory: on, token: "dm_scim_example" } }));
+    render(<MembersSection request={request} caller={ownerSession} />);
+    await waitFor(() => expect(block()).toBeTruthy());
+    fireEvent.click(within(block()).getByRole("button", { name: "Turn on directory sync" }));
+    await waitFor(() => expect((within(block()).getByRole("textbox", { name: "Token" }) as HTMLInputElement).value).toBe("dm_scim_example"));
+    expect((within(block()).getByRole("textbox", { name: "Address" }) as HTMLInputElement).value).toBe(on.url);
+    expect(within(block()).getByText("Your directory has not connected yet.")).toBeTruthy();
+  });
+
+  it("changes the role, and asks before replacing the token or turning off", async () => {
+    const request = withDirectory({ ...on, lastUsedAt: 1_800_000_000_000, people: 1 }, (_p, init) =>
+      init?.method === "PATCH" ? { status: 200, body: { directory: { ...on, joinRole: "editor" } } }
+        : init?.method === "POST" ? { status: 201, body: { directory: on, token: "dm_scim_next" } }
+          : { status: 200, body: { directory: off } },
+    );
+    render(<MembersSection request={request} caller={ownerSession} />);
+    await waitFor(() => expect(block()).toBeTruthy());
+    expect(within(block()).getByText(/^1 person from your directory/)).toBeTruthy();
+    const role = () => within(block()).getByRole("combobox") as HTMLSelectElement;
+    fireEvent.change(role(), { target: { value: "editor" } });
+    await waitFor(() => expect(role().value).toBe("editor"));
+    expect(JSON.parse(calls(request, "PATCH", path)[0]![1]!.body!)).toEqual({ role: "editor" });
+
+    fireEvent.click(within(block()).getByRole("button", { name: "Replace token" }));
+    expect(calls(request, "POST", path)).toHaveLength(0);
+    fireEvent.click(within(block()).getByRole("button", { name: "Yes, replace" }));
+    await waitFor(() => expect((within(block()).getByRole("textbox", { name: "Token" }) as HTMLInputElement).value).toBe("dm_scim_next"));
+
+    fireEvent.click(within(block()).getByRole("button", { name: "Turn off" }));
+    expect(within(block()).getByText(/Everyone keeps the access they have now/)).toBeTruthy();
+    expect(calls(request, "DELETE", path)).toHaveLength(0);
+    fireEvent.click(within(block()).getByRole("button", { name: "Yes, turn off" }));
+    await waitFor(() => expect(within(block()).getByRole("button", { name: "Turn on directory sync" })).toBeTruthy());
+    expect(within(block()).queryByRole("textbox")).toBeNull();
+  });
+
+  it("shows the server's words when a change is refused", async () => {
+    const request = withDirectory(off, () => ({ status: 403, body: { code: "forbidden", message: "No.", detail: "Sign in first." } }));
+    render(<MembersSection request={request} caller={ownerSession} />);
+    await waitFor(() => expect(block()).toBeTruthy());
+    fireEvent.click(within(block()).getByRole("button", { name: "Turn on directory sync" }));
+    await waitFor(() => expect(within(block()).getByRole("alert").textContent).toContain("Sign in first."));
   });
 });

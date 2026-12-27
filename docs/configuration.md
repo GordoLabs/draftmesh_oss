@@ -221,10 +221,10 @@ auth:
 
 The provider must vouch for people's email addresses, because that is how DraftMesh matches someone to
 an invite or an existing account. Most say so with the claim `email_verified`, in the ID token or from
-their userinfo endpoint. People join by invite, or by [asking to join](#requests-to-join). DraftMesh does
-not hear about it when somebody leaves the company: they can't sign in again, but stay signed in and keep
-their tokens until an owner disables them under **Settings** → **Members**. With [WorkOS](#workos) that
-happens by itself.
+their userinfo endpoint. People join by invite, by [asking to join](#requests-to-join), or through
+[directory sync](#directory-sync). Without directory sync, DraftMesh does not hear about it when somebody
+leaves the company: they can't sign in again, but stay signed in and keep their tokens until an owner
+disables them under **Settings** → **Members**.
 
 **Moving a running server from `builtin`.** Passwords stop working. Someone keeps their account when the
 provider vouches for the same email address they have in DraftMesh, so check the owner's address before you
@@ -281,6 +281,43 @@ redirect URI. The issuer is `https://accounts.google.com`.
 In your realm, create an OpenID Connect client with `<publicOrigin>/auth/callback` as a valid redirect URI.
 Turn on **Client authentication** to get a client secret. The issuer is the realm's address, such as
 `https://id.example.com/realms/example`. Each person needs **Email verified** turned on.
+
+#### Directory sync
+
+With `oidc` sign-in, your company's directory can add people to DraftMesh and take their access away when
+they leave. It sends each change over SCIM 2.0, which Microsoft Entra ID and Okta can both do. Google
+Workspace syncs only to the apps in Google's own catalog, so remove people in DraftMesh yourself there. With
+[WorkOS](#workos), access follows the organization there and none of this is needed.
+
+An owner turns it on under **Settings** → **Members** → **Directory sync**, chooses the role people join
+with, and copies the address (`<publicOrigin>/scim/v2`) and the token. The token is shown once, and opens
+only this address. The directory must be able to reach the server.
+
+- **Microsoft Entra ID.** Under **Enterprise apps**, create your own application and choose the option for
+  one you don't find in the gallery. This is a second application, beside the one people sign in with. Under
+  **Provisioning**, enter the address as the **Tenant URL** and the token as the **Secret token**, and test
+  the connection. Turn off the mapping for groups, assign the people who may use DraftMesh, and start
+  provisioning. Entra ID sends changes about every 40 minutes; **Provision on demand** sends one at once.
+- **Okta.** SCIM needs an app integration that offers it, and one made for OIDC may not. If yours has no
+  **Provisioning** tab, add a second app from the catalog, such as **SCIM 2.0 Test App (OAuth Bearer
+  Token)**. Enter the address and the token there, turn on creating, updating and deactivating users, and
+  assign the same people to both.
+
+What happens then:
+
+- Somebody assigned in the directory becomes a member and can sign in without an invite. Someone who is a
+  member already, matched by email address, keeps their role. An open invite for the address sets the role
+  of a new member.
+- Somebody turned off or removed there is disabled here at once: they are signed out, and their tokens,
+  connected apps and agents stop working. They are enabled again when the directory brings them back;
+  their agents and tokens are not.
+- An owner's own decisions stand: the directory does not enable someone an owner disabled, or change roles.
+  It never disables the last owner, and reports an error instead.
+- People the directory never sent, such as invited guests, are left alone.
+- DraftMesh keeps the person's name, email addresses and the directory's identifiers, and drops everything
+  else it is sent. Groups are not synced.
+
+Turning directory sync off changes nobody's access.
 
 ### WorkOS
 
