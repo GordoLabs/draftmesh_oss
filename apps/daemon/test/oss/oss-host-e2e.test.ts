@@ -13,7 +13,7 @@ import { resetTipSnapshotCache } from "@draftmesh/server/docs/tip-snapshot-cache
 import { openSqliteMetaStore } from "@draftmesh/platform/meta/sqlite-meta-store";
 import type { MetaStore } from "@draftmesh/platform/meta/meta-store";
 import { hashSessionToken } from "@draftmesh/server/auth/session-token";
-import { startSessionSweep } from "../../src/oss/compose-oss-host.js";
+import { startSessionSweep } from "../../src/oss/session-sweep.js";
 import { startOss } from "../../src/oss/start.js";
 import type { OssServerHandle } from "../../src/oss/types.js";
 

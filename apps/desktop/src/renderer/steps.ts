@@ -1,6 +1,6 @@
 // Which screen a deployment shows, and the small rules the forms share. No React here.
 import type {
-  Choice, DeploymentSettings, DeploymentView, DnsZone, FieldErrors, SettingsInput, TargetId, TargetOptions,
+  Choice, DeploymentSettings, DeploymentView, DnsZone, FieldErrors, ProductId, SettingsInput, TargetId, TargetOptions,
 } from "../shared/contract";
 
 export type ConfigStep = "where" | "connect" | "address" | "server" | "signin" | "review";
@@ -49,6 +49,20 @@ export const TARGETS: Record<TargetId, { name: string; line: string; suits: stri
     account: "server",
   },
 };
+
+/** What the texts call the thing a deployment runs, and what it keeps. */
+export interface What {
+  name: string;
+  /** At the start of a sentence. */
+  Name: string;
+  holds: string;
+  kept: string;
+}
+const WHAT: Record<ProductId, What> = {
+  draftmesh: { name: "DraftMesh", Name: "DraftMesh", holds: "Your documents, accounts and address", kept: "Your documents" },
+  deployer: { name: "the Deployer", Name: "The Deployer", holds: "Its records, accounts and address", kept: "Its records" },
+};
+export const whatOf = ({ product }: Pick<DeploymentView, "product">): What => WHAT[product];
 
 export function stepsFor(target: TargetId | null): StepId[] {
   const all: StepId[] = ["where", "connect", "address", "server", "signin", "review", "deploy", "finish"];
@@ -114,6 +128,7 @@ const FIELD_STEP: Record<string, ConfigStep> = {
   domain: "address", dnsZone: "address", dnsHost: "address",
   region: "server", zone: "server", size: "server", diskGb: "server", name: "server",
   signIn: "signin", issuer: "signin", clientId: "signin", oidcName: "signin", organizationId: "signin", authkitDomain: "signin", clientSecret: "signin", image: "signin",
+  allowedNetworks: "signin",
 };
 
 export interface SortedErrors {

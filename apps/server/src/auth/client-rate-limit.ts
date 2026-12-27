@@ -103,7 +103,8 @@ const PROXY_PEER_RANGES = (() => {
   return list;
 })();
 
-function isProxyPeerRange(addr: string): boolean {
+/** Whether an address is one a proxy in front of this server may connect from. */
+export function isProxyPeerRange(addr: string): boolean {
   const family = isIP(addr);
   if (family === 0) return false;
   try {

@@ -1,7 +1,7 @@
 // The calls the renderer may make: one table of argument validators, used by the preload script (for
 // the method names) and by main (for the checks). Pure, because the preload script is sandboxed.
 import {
-  DNS_PROVIDER_IDS, LINK_IDS, TARGET_IDS,
+  DNS_PROVIDER_IDS, LINK_IDS, PRODUCT_IDS, TARGET_IDS,
   type Credentials, type DeployerApi, type DnsCredentials, type DnsHost, type FieldErrors, type Result, type SettingsInput,
 } from "../shared/contract";
 import { APP_ORIGIN } from "./origin";
@@ -45,6 +45,8 @@ const obj = <S extends Shape>(shape: S): Check<Parsed<S>> => (v) => {
   }
   return out as Parsed<S>;
 };
+
+const list = <T>(max: number, check: Check<T>): Check<T[]> => (v) => (Array.isArray(v) && v.length <= max ? v.map(check) : invalid());
 
 /** The first alternative that fits. */
 const any = <C extends Check<unknown>[]>(...checks: C): Check<ReturnType<C[number]>> => (v) => {
@@ -108,13 +110,17 @@ const settings: Check<SettingsInput> = obj({
     }),
   ),
   image: any(obj({ kind: oneOf("release") }), obj({ kind: oneOf("custom"), image: text })),
+  allowedNetworks: list(50, str(100)),
   clientSecret: optional(secret),
 });
 
 const ARGUMENTS: { [K in CallName]: Check<unknown>[] } = {
   appInfo: [],
   list: [],
-  create: [oneOf(...TARGET_IDS)],
+  source: [],
+  saveSource: [obj({ repository: text, branch: text, token: optional(secret) })],
+  checkSource: [],
+  create: [oneOf(...TARGET_IDS), optional(oneOf(...PRODUCT_IDS))],
   pickFile: [oneOf("gcp-key", "ssh-key")],
   awsProfiles: [],
   connect: [id, credentials, bool],
@@ -142,7 +148,7 @@ const ARGUMENTS: { [K in CallName]: Check<unknown>[] } = {
 };
 
 /** The calls that answer with a Result rather than a bare value. */
-const PLAIN: ReadonlySet<CallName> = new Set(["appInfo", "list", "pickFile", "awsProfiles", "copyText", "openLink", "revealFolder", "detectDns"]);
+const PLAIN: ReadonlySet<CallName> = new Set(["appInfo", "list", "source", "checkSource", "pickFile", "awsProfiles", "copyText", "openLink", "revealFolder", "detectDns"]);
 
 export const CALL_NAMES = Object.keys(ARGUMENTS) as CallName[];
 

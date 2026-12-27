@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Turns a fresh Linux machine into a DraftMesh team server. Runs as root, from the directory that
-# holds docker-compose.yml, Caddyfile, .env and draftmesh.env (the Terraform bootstrap module writes
-# them). Safe to run again: every step checks before it changes anything.
+# holds docker-compose.yml, Caddyfile, .env, draftmesh.env and git-token (the Terraform bootstrap
+# module writes them). Safe to run again: every step checks before it changes anything.
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -64,7 +64,14 @@ if [ -n "${DM_BUILD_FROM_GIT:-}" ]; then
     fi
   fi
   log "building $DRAFTMESH_IMAGE from $DM_BUILD_FROM_GIT"
-  docker build -q -t "$DRAFTMESH_IMAGE" "$DM_BUILD_FROM_GIT"
+  build=(build -q -t "$DRAFTMESH_IMAGE")
+  [ -z "${DM_BUILD_TARGET:-}" ] || build+=(--target "$DM_BUILD_TARGET")
+  if [ -s git-token ]; then
+    # Named after the host, so that BuildKit sends it nowhere else.
+    host="${DM_BUILD_FROM_GIT#https://}"
+    build+=(--secret "id=GIT_AUTH_TOKEN.${host%%/*},src=git-token")
+  fi
+  docker "${build[@]}" "$DM_BUILD_FROM_GIT"
 elif ! docker compose pull -q draftmesh; then
   # An image you loaded or built on this machine yourself is fine; anything else is an error.
   docker image inspect "$DRAFTMESH_IMAGE" >/dev/null 2>&1 || die "could not pull $DRAFTMESH_IMAGE"

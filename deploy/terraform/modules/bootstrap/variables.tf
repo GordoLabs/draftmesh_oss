@@ -20,13 +20,36 @@ variable "image" {
 }
 
 variable "build_from_git" {
-  description = "Build the image on the server instead of pulling it: an https git URL the server can clone without credentials, with an optional #ref (https://github.com/GordoLabs/draftmesh_oss.git#main). The result is tagged as var.image. Empty pulls var.image."
+  description = "Build the image on the server instead of pulling it: an https git URL, with an optional #ref (https://github.com/GordoLabs/draftmesh_oss.git#main). The result is tagged as var.image. Empty pulls var.image."
   type        = string
   default     = ""
 
   validation {
     condition     = var.build_from_git == "" || can(regex("^https://[A-Za-z0-9._~/:#-]+$", var.build_from_git))
     error_message = "build_from_git must be empty or an https git URL, optionally ending in #<ref>."
+  }
+}
+
+variable "build_target" {
+  description = "The Dockerfile stage to build from var.build_from_git. Empty builds the last one, the DraftMesh server."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = can(regex("^[a-z0-9_-]*$", var.build_target))
+    error_message = "build_target must be the name of a Dockerfile stage."
+  }
+}
+
+variable "git_token" {
+  description = "An access token that may read a private var.build_from_git, sent as GitHub expects it and only to that host. Empty for a public repository."
+  type        = string
+  default     = ""
+  sensitive   = true
+
+  validation {
+    condition     = can(regex("^[!-~]*$", var.git_token))
+    error_message = "git_token may not contain spaces or line breaks."
   }
 }
 

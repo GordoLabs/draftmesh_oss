@@ -2,6 +2,8 @@
 // own reading of the oidc and workos settings (apps/daemon/src/oss/auth-config.ts): a value either one refuses
 // would otherwise fail only after the machine has been paid for.
 import type { DeploymentSettings, FieldErrors, SettingsInput } from "../shared/contract";
+import type { DeploymentRecord } from "../shared/internal";
+import { isNetwork } from "../shared/networks";
 import { inZone } from "./common";
 
 const DOMAIN = /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/;
@@ -123,8 +125,29 @@ export function zoneNameError(domain: string, zone: string): FieldErrors {
     : { dnsZone: `${zone} cannot hold ${domain || "this address"}. Choose the domain your address ends with.` };
 }
 
+/** For a Deployer: who may open its pages. */
+export function networksError(networks: string[]): string | null {
+  const wrong = networks.find((network) => !isNetwork(network));
+  return wrong === undefined ? null : `"${wrong}" is not an address range. Enter one like 203.0.113.0/24, or a single address.`;
+}
+
 /** The server's settings beyond the ones Terraform sets itself. Holds the client secret or API key. */
-export function extraEnv(settings: DeploymentSettings, clientSecret: string | undefined): Record<string, string> {
+export function extraEnv(
+  { product, settings, repository, branch }: Pick<DeploymentRecord, "product" | "settings" | "repository" | "branch">, clientSecret: string | undefined,
+): Record<string, string> {
+  return { ...(product === "deployer" ? deployerEnv(settings, repository, branch) : {}), ...signInEnv(settings, clientSecret) };
+}
+
+/** A new Deployer gets DraftMesh from the same place as the one that set it up, until its admins choose another. */
+function deployerEnv({ allowedNetworks }: DeploymentSettings, repository: string, branch: string): Record<string, string> {
+  return {
+    ...(allowedNetworks.length > 0 ? { DRAFTMESH_DEPLOYER_ALLOWED_NETWORKS: allowedNetworks.join(",") } : {}),
+    DRAFTMESH_DEPLOYER_REPOSITORY: repository,
+    DRAFTMESH_DEPLOYER_BRANCH: branch,
+  };
+}
+
+function signInEnv(settings: DeploymentSettings, clientSecret: string | undefined): Record<string, string> {
   const { signIn } = settings;
   if (signIn.kind === "builtin") return {};
   const name = signIn.name.trim();

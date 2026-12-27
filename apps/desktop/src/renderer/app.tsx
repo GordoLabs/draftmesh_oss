@@ -1,22 +1,34 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AppInfo, DeployerApi, DeploymentView, FieldErrors, Result, SettingsInput, TargetId, TargetOptions, UserError } from "../shared/contract";
+import type { AppInfo, DeployerApi, DeploymentView, FieldErrors, ProductId, Result, SettingsInput, SourceView, TargetId, TargetOptions, UserError } from "../shared/contract";
 import { Rail } from "./rail";
 import { Connect } from "./screens/connect";
+import { People, type ServerSession } from "./screens/people";
 import { Review } from "./screens/review";
 import { AbandonDialog, DeleteDialog, Deploying, Failed, Finish, Manage, Removing } from "./screens/run";
 import { Address, Server, SignIn, type OptionsState, type SettingsProps } from "./screens/settings";
+import { Source } from "./screens/source";
 import { Home, Welcome, Where } from "./screens/start";
 import {
-  firstIncomplete, isBefore, mergeSettings, neighbour, numberErrors, railStep, screenFor, sortErrors, stepsFor, withClientSecret,
+  firstIncomplete, isBefore, mergeSettings, neighbour, numberErrors, railStep, screenFor, sortErrors, stepsFor, whatOf, withClientSecret,
   type ConfigStep, type StepId, type Visit,
 } from "./steps";
-import { Page, useFocusInvalid, useRunner, type Runner } from "./ui";
+import { Edition, Page, useFocusInvalid, useRunner, type Runner } from "./ui";
 
-type Route = { at: "home" } | { at: "new" } | { at: "open"; id: string };
+type Route = { at: "home" } | { at: "new"; product: ProductId } | { at: "source" } | { at: "people" } | { at: "open"; id: string };
 
-export function App({ api, initialRoute = { at: "home" } }: { api: DeployerApi; initialRoute?: Route }) {
+interface AppProps {
+  api: DeployerApi;
+  /** On a Deployer server: who is signed in, and the calls about people. */
+  server?: ServerSession;
+  initialRoute?: Route;
+}
+
+export const App = (props: AppProps) => <Edition value={props.server ? "server" : "app"}><Start {...props} /></Edition>;
+
+function Start({ api, server, initialRoute = { at: "home" } }: AppProps) {
   const [views, setViews] = useState<ReadonlyMap<string, DeploymentView> | null>(null);
   const [info, setInfo] = useState<AppInfo | null>(null);
+  const [source, setSource] = useState<SourceView | null>(null);
   const [route, setRoute] = useState<Route>(initialRoute);
   const [notice, setNotice] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -64,8 +76,12 @@ export function App({ api, initialRoute = { at: "home" } }: { api: DeployerApi; 
     setRoute(next);
   }, [setError]);
 
-  const create = async (target: TargetId, replaces?: string) => {
-    const result = await runner.call("create", () => api.create(target));
+  // The newest version changes with the hour, and with what other administrators do.
+  const at = route.at === "open" ? route.id : route.at;
+  useEffect(() => { quiet(api.source().then(setSource)); }, [api, quiet, at, attempt]);
+
+  const create = async (target: TargetId, product: ProductId, replaces?: string) => {
+    const result = await runner.call("create", () => api.create(target, product));
     if (!result?.ok) return;
     const view = result.value;
     setViews((all) => (all?.has(view.id) ? all : new Map(all).set(view.id, view)));
@@ -75,11 +91,13 @@ export function App({ api, initialRoute = { at: "home" } }: { api: DeployerApi; 
   };
 
   const version = info?.version ?? "";
+  const who = server && { name: server.me.name, onSignOut: server.signOut };
+  const start = (product: ProductId) => () => go({ at: "new", product });
   const open = route.at === "open" ? views?.get(route.id) : undefined;
 
   if (!views) {
     return (
-      <Shell rail={<Rail target={null} current={null} view={null} canOpen={never} onOpen={noop} onHome={null} version={version} />}>
+      <Shell rail={<Rail target={null} current={null} view={null} canOpen={never} onOpen={noop} onHome={null} who={who} version={version} />}>
         {runner.error
           ? <Page key="broken" title="Your deployments could not be loaded" error={runner.error} primary={{ label: "Try again", onClick: () => { setError(null); setAttempt(attempt + 1); } }} />
           : <p className="loading" role="status">Loading…</p>}
@@ -89,31 +107,42 @@ export function App({ api, initialRoute = { at: "home" } }: { api: DeployerApi; 
   if (open) {
     return (
       <Deployment
-        key={open.id} api={api} view={open} info={info} onHome={() => go({ at: "home" })}
-        onReplace={(target) => create(target, open.id)} replacing={runner}
+        key={open.id} api={api} view={open} info={info} source={source} who={who} onHome={() => go({ at: "home" })}
+        onReplace={(target) => create(target, open.product, open.id)} replacing={runner}
       />
     );
   }
   const home = views.size > 0;
   if (route.at === "new") {
     return (
-      <Shell rail={<Rail target={null} current="where" view={null} canOpen={never} onOpen={noop} onHome={home ? () => go({ at: "home" }) : null} version={version} />}>
+      <Shell rail={<Rail target={null} current="where" view={null} canOpen={never} onOpen={noop} onHome={home ? () => go({ at: "home" }) : null} who={who} version={version} />}>
         <Where
-          runner={runner} initial="digitalocean" onChoose={(target) => void create(target)}
+          runner={runner} product={route.product} initial="digitalocean" onChoose={(target) => void create(target, route.product)}
           back={{ label: "Back", onClick: () => go({ at: "home" }) }}
         />
       </Shell>
     );
   }
+  const links = [
+    { label: "DraftMesh source", onClick: () => go({ at: "source" }) },
+    ...(server ? [{ label: server.me.access === "owner" ? "Administrators" : "Activity", onClick: () => go({ at: "people" }) }] : []),
+  ];
+  const back = () => go({ at: "home" });
+  const elsewhere = route.at === "source" || (route.at === "people" && server);
+  const onDeployer = server ? undefined : start("deployer");
   return (
-    <Shell rail={<Rail target={null} current={null} view={null} canOpen={never} onOpen={noop} onHome={null} version={version} />}>
-      {home ? (
+    <Shell rail={<Rail target={null} current={null} view={null} canOpen={never} onOpen={noop} onHome={elsewhere ? back : null} links={links} who={who} version={version} />}>
+      {route.at === "source" ? (
+        source ? <Source key="source" api={api} source={source} onSource={setSource} onBack={back} /> : <p className="loading" role="status">Loading…</p>
+      ) : route.at === "people" && server ? (
+        <People key="people" api={api} session={server} onBack={back} />
+      ) : home ? (
         <Home
-          api={api} runner={runner} notice={notice} onOpen={(id) => go({ at: "open", id })} onNew={() => go({ at: "new" })}
+          api={api} runner={runner} notice={notice} onOpen={(id) => go({ at: "open", id })} onNew={start("draftmesh")} onDeployer={onDeployer}
           views={[...views.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id))}
         />
       ) : (
-        <Welcome api={api} runner={runner} notice={notice} onStart={() => go({ at: "new" })} />
+        <Welcome api={api} runner={runner} notice={notice} onStart={start("draftmesh")} onDeployer={onDeployer} />
       )}
     </Shell>
   );
@@ -144,7 +173,7 @@ export function announcement(view: DeploymentView): string {
       const { dns, install, site } = view.finishing ?? {};
       const parts = [
         dns?.state === "resolved" ? "The address works." : dns?.problem ? "The app could not write the address record." : dns?.state === "proxied" ? "Waiting for the site to open through Cloudflare." : dns?.state === "wrong" ? "The address points somewhere else." : "Waiting for the address.",
-        install?.state === "done" ? "DraftMesh is installed." : "Installing DraftMesh.",
+        install?.state === "done" ? `${whatOf(view).Name} is installed.` : `Installing ${whatOf(view).name}.`,
       ];
       return [...parts, site?.state === "done" ? "The site is up." : ""].join(" ").trim();
     }
@@ -180,8 +209,8 @@ function useOptions(api: DeployerApi, id: string, wanted: boolean, region: strin
   return { value, current, loading: need && state.error === null, error: need ? state.error : null, retry: () => setAttempt((n) => n + 1) };
 }
 
-function Deployment({ api, view, info, onHome, onReplace, replacing }: {
-  api: DeployerApi; view: DeploymentView; info: AppInfo | null; onHome: () => void;
+function Deployment({ api, view, info, source, who, onHome, onReplace, replacing }: {
+  api: DeployerApi; view: DeploymentView; info: AppInfo | null; source: SourceView | null; who?: { name: string; onSignOut: () => void }; onHome: () => void;
   onReplace: (target: TargetId) => Promise<void>; replacing: Runner;
 }) {
   const { id, target, stage } = view;
@@ -321,14 +350,14 @@ function Deployment({ api, view, info, onHome, onReplace, replacing }: {
       case "where":
         return (
           <Where
-            runner={replacing} initial={target} back={previous("where")}
+            runner={replacing} product={view.product} initial={target} back={previous("where")}
             onChoose={(chosen) => (chosen === target ? leave("where") : void onReplace(chosen))}
           />
         );
       case "connect": return <Connect {...shared} info={info} back={previous("connect")} onDone={() => { setConnection((n) => n + 1); leave("connect"); }} />;
       case "address": return <Address {...settings("address")} info={info} />;
       case "server": return <Server {...settings("server")} />;
-      case "signin": return <SignIn {...settings("signin")} />;
+      case "signin": return <SignIn {...settings("signin")} source={source} />;
       case "review":
         return (
           <Review
@@ -354,7 +383,7 @@ function Deployment({ api, view, info, onHome, onReplace, replacing }: {
       case "manage":
         return (
           <Manage
-            {...shared} info={info} onChange={() => go({ step: "review" })} onDelete={askDelete} onAbandon={askAbandon}
+            {...shared} info={info} source={source} onChange={() => go({ step: "review" })} onDelete={askDelete} onAbandon={askAbandon}
             onSsh={(on) => void setSsh(on)} onLimit={(on) => void setLimit(on)} onUpgrade={() => void act("upgrade", () => api.upgrade(id))}
             onDiscard={() => void discard()}
           />
@@ -368,7 +397,7 @@ function Deployment({ api, view, info, onHome, onReplace, replacing }: {
       rail={(
         <Rail
           target={target} current={current} view={view} failed={screen === "failed"} canOpen={canOpen} onOpen={(s) => open(s as ConfigStep)}
-          onHome={onHome} version={info?.version ?? ""}
+          onHome={onHome} who={who} version={info?.version ?? ""}
         />
       )}
     >

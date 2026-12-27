@@ -1,6 +1,6 @@
 // The seams between the main-process modules, so each can be built and tested against fakes.
 import type {
-  Choice, ConnectOutcome, Credentials, DeploymentSettings, DnsCredentials, DnsProviderId, DnsZone, FieldErrors, SettingsInput, TargetId, TargetOptions, UserError,
+  Choice, ConnectOutcome, Credentials, DeploymentSettings, DnsCredentials, DnsProviderId, DnsZone, FieldErrors, ProductId, SettingsInput, SourceInput, SourceView, TargetId, TargetOptions, UserError,
 } from "./contract";
 
 /** Thrown by any module for a failure the user can act on; the manager turns it into a UserError. */
@@ -71,6 +71,7 @@ export interface ManagedDns {
 export interface DeploymentRecord {
   version: 1;
   id: string;
+  product: ProductId;
   target: TargetId;
   createdAt: string;
   settings: DeploymentSettings;
@@ -79,6 +80,12 @@ export interface DeploymentRecord {
   accountId: string | null;
   /** 40 hex characters: what `image.kind === "release"` builds. Changes only on upgrade. */
   releaseCommit: string;
+  /** Where that commit is, without ".git". Changes with it. */
+  repository: string;
+  /** The branch it was the newest commit of. */
+  branch: string;
+  /** The server needs an access token (DeploymentSecrets.gitToken) to read the repository. */
+  privateRepository: boolean;
   /** Written before the first apply starts; cleared only after a destroy that succeeded. */
   hasResources: boolean;
   /** The last apply finished. */
@@ -120,6 +127,8 @@ export interface DeploymentRecord {
 export interface DeploymentSecrets {
   credentials?: StoredCredentials;
   oidcClientSecret?: string;
+  /** The one the server was set up with. Another one would change its configuration. */
+  gitToken?: string;
   /** Kept for each provider, so that a record can still be deleted after the domain has moved to another. */
   dns?: Partial<Record<DnsProviderId, DnsCredentials>>;
 }
@@ -163,6 +172,8 @@ export interface DeploymentStore {
   secretsKind(id: string): Promise<"missing" | "session" | "remembered">;
   setCredentials(id: string, credentials: StoredCredentials, remember: boolean): Promise<void>;
   setClientSecret(id: string, secret: string): Promise<void>;
+  /** "" clears it. */
+  setGitToken(id: string, token: string): Promise<void>;
   setDnsCredentials(id: string, credentials: DnsCredentials, remember: boolean): Promise<void>;
   /** Created on first use. */
   keyPair(id: string): Promise<KeyPair>;
@@ -173,6 +184,31 @@ export interface SecretBox {
   available(): boolean;
   encrypt(plain: string): Buffer;
   decrypt(sealed: Buffer): string;
+}
+
+// --- Where DraftMesh comes from ----------------------------------------------
+
+/** What a server builds: one commit of one repository. */
+export interface Release {
+  repository: string;
+  branch: string;
+  commit: string;
+  /** For a private repository. */
+  token?: string;
+}
+
+export interface Source {
+  view(): SourceView;
+  /** The newest known commit, without asking anyone. */
+  latest(): { repository: string; branch: string; commit: string | null };
+  /** The same, ready to install. Throws DeployError when there is no commit, or its token has to be entered again. */
+  release(): Release;
+  /** Throws DeployError, and changes nothing, when the branch can't be read. */
+  save(input: SourceInput): Promise<void>;
+  /** A failure is kept for view(). Never rejects. */
+  check(): Promise<void>;
+  /** The Deployer can be installed from this commit. null when that could not be found out. */
+  hasDeployer(release: Release): Promise<boolean | null>;
 }
 
 // --- Terraform -------------------------------------------------------------

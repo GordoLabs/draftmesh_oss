@@ -54,6 +54,7 @@ import { createOssMcpOAuth } from "./mcp-oauth.js";
 import { createOssMcpDoor } from "./mcp-door.js";
 import { createOssMentionables } from "./mentionables.js";
 import { createSessionSockets } from "./session-sockets.js";
+import { startSessionSweep, type SessionSweep } from "./session-sweep.js";
 import { storeLoaders } from "./store-loaders.js";
 import { createStoreRegistry } from "./store-url.js";
 import { ConfigError, MCP_RESOURCE_PATH, type InstanceAdmin, type OssConfig, type OssFront, type OssMcpOAuth, type OssServerHandle, type StoreRegistry } from "./types.js";
@@ -113,47 +114,6 @@ function resolveBundleDir(config: OssConfig, log: (line: string) => void): strin
   }
   log(isPackagedBuild() ? WEB_UI_MISSING_FROM_INSTALL : WEB_UI_NOT_BUILT);
   return undefined;
-}
-
-/** How often expired browser sessions are deleted from the MetaStore. */
-export const SESSION_SWEEP_INTERVAL_MS = 60 * 60 * 1000;
-
-export interface SessionSweep {
-  /** The boot sweep; resolves (never rejects) once it has run. */
-  readonly initial: Promise<void>;
-  stop(): void;
-}
-
-/**
- * Delete expired sessions and app connections once now and then every `intervalMs` on an unref'd timer (it never keeps
- * the process alive). Every run is best effort: a failure is logged, never thrown, so neither boot
- * nor a later tick (even one racing `meta.close()`) can fail or crash the server.
- */
-export function startSessionSweep(
-  meta: MetaStore,
-  opts: { intervalMs?: number; log(line: string): void; now?: () => number },
-): SessionSweep {
-  const now = opts.now ?? Date.now;
-  let stopped = false;
-  const run = async (): Promise<void> => {
-    if (stopped) return;
-    try {
-      await meta.sessions.deleteExpired(now());
-      await meta.oauthGrants.deleteExpired(now());
-    } catch (err) {
-      if (!stopped) opts.log(`Could not delete expired sessions and app connections: ${err instanceof Error ? err.message : String(err)}`);
-    }
-  };
-  const initial = run();
-  const timer = setInterval(() => void run(), opts.intervalMs ?? SESSION_SWEEP_INTERVAL_MS);
-  timer.unref();
-  return {
-    initial,
-    stop() {
-      stopped = true;
-      clearInterval(timer);
-    },
-  };
 }
 
 /** Best-effort close of everything composed so far; every step runs whatever the others do. */

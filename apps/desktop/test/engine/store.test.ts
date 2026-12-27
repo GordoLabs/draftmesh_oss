@@ -22,12 +22,12 @@ const make = () => createStore({ root: join(dir, "deployments"), templatesDir: j
 
 function record(id: string, extra: Partial<DeploymentRecord> = {}): DeploymentRecord {
   return {
-    version: 1, id, target: "digitalocean", createdAt: "2026-01-01T00:00:00.000Z", accountLabel: null, accountId: null,
+    version: 1, id, product: "draftmesh", target: "digitalocean", createdAt: "2026-01-01T00:00:00.000Z", accountLabel: null, accountId: null,
     settings: {
       domain: "docs.example.com", name: "draftmesh", region: "nyc3", zone: "", size: "s", diskGb: 20, dnsZone: "", dnsHost: null, onlyCloudflare: true,
-      signIn: { kind: "builtin" }, image: { kind: "release" },
+      signIn: { kind: "builtin" }, image: { kind: "release" }, allowedNetworks: [],
     },
-    releaseCommit: "0".repeat(40), hasResources: false, applied: false, everApplied: false, deployedDns: null, attemptedDns: null, dnsRecords: [], dnsReplaces: null, dnsProxyAgreed: false,
+    releaseCommit: "0".repeat(40), repository: "https://github.com/GordoLabs/draftmesh_oss", branch: "main", privateRepository: false, hasResources: false, applied: false, everApplied: false, deployedDns: null, attemptedDns: null, dnsRecords: [], dnsReplaces: null, dnsProxyAgreed: false,
     removing: false, installFailed: false, ready: false, sshCidr: "", webLimit: [], webSelf: "", webCheck: false, server: null, hostKey: null, outputs: null,
     ...extra,
   };

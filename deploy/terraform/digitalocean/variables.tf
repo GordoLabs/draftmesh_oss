@@ -21,6 +21,19 @@ variable "build_from_git" {
   default     = ""
 }
 
+variable "build_target" {
+  description = "With build_from_git: the Dockerfile stage to build. Empty builds the DraftMesh server; \"deployer\" builds the Deployer as a server."
+  type        = string
+  default     = ""
+}
+
+variable "git_token" {
+  description = "With build_from_git: an access token that may read a private repository. It is stored on the server, readable by root only."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
 variable "extra_env" {
   description = "Extra DRAFTMESH_* settings for the server, as documented in docs/configuration.md (for example the oidc sign-in settings)."
   type        = map(string)

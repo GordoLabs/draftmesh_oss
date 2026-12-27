@@ -66,6 +66,8 @@ size, disk size, SSH access).
 | `domain` | (required) | The public host name, such as `docs.example.com`. |
 | `image` | `ghcr.io/gordolabs/draftmesh_oss:latest` | The image to run. Pin a version tag on a server you keep. |
 | `build_from_git` | empty | Build the image on the server from this https git URL (optional `#ref`) instead of pulling it. |
+| `build_target` | empty | The Dockerfile stage to build from `build_from_git`. Empty builds DraftMesh; `deployer` builds [the Deployer as a server](../../docs/deployment.md#deploy-the-deployer-as-a-server). |
+| `git_token` | empty | An access token for a private `build_from_git`. Reading the contents of that one repository is enough. It is as visible as `extra_env`: see "Secrets in state". |
 | `extra_env` | `{}` | Extra settings from [docs/configuration.md](../../docs/configuration.md) for the server, such as the `oidc` or `workos` sign-in variables. |
 
 The deployment itself sets the bind address, the port, the public origin (`https://` plus `domain`)
@@ -95,7 +97,7 @@ and `data/.draftmesh/` with the meta database and version history) and `caddy/` 
 
 ## Things to know
 
-- **Secrets in state.** `extra_env` values end up in the Terraform state and, on the clouds, in the
+- **Secrets in state.** `extra_env` values and `git_token` end up in the Terraform state and, on the clouds, in the
   machine's user data, which anyone with read access to the instance's metadata can see. Keep the
   state somewhere private (a remote backend with encryption, not a public repository).
   `terraform.tfvars` and state files are git-ignored here.

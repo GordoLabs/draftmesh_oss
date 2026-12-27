@@ -5,7 +5,8 @@ import { createElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { DeployerApi, DeploymentView, DnsHost, SettingsInput } from "../../src/shared/contract";
 import { App } from "../../src/renderer/app";
-import { createFakeApi, FAKE_FINGERPRINT, fakeView, PREVIEWS, type FakeApi, type FakeOptions } from "../../src/renderer/fake-api";
+import { Gate } from "../../src/renderer/screens/people";
+import { createFakeApi, createFakeServer, FAKE_FINGERPRINT, fakeView, PREVIEWS, type FakeApi, type FakeOptions } from "../../src/renderer/fake-api";
 
 // Many test files run at once, and the default second is short then.
 configure({ asyncUtilTimeout: 5000 });
@@ -1162,5 +1163,112 @@ describe("letting only Cloudflare connect", () => {
     const api = await openView({ ...preview("failed-install"), webLimit: "on" });
     await press("Open to everyone");
     await waitFor(() => expect(called(api, "setWebLimit")).toEqual([["d1", false]]));
+  });
+});
+
+describe("where DraftMesh comes from", () => {
+  it("changes the repository, and keeps a wrong one in the form", async () => {
+    const api = open();
+    await press("DraftMesh source");
+    await heading("Where DraftMesh comes from");
+    const repository = screen.getByLabelText("Repository");
+    await user.clear(repository);
+    await user.type(repository, "nonsense");
+    await press("Save");
+    expect(await screen.findByText("Enter owner/name.")).toBeTruthy();
+    await user.clear(repository);
+    await user.type(repository, "https://github.example.com/tools/draftmesh");
+    await user.type(screen.getByLabelText(/^Access token/), "example");
+    await press("Save");
+    await screen.findByText(/^Saved\./);
+    expect(called(api, "saveSource").at(-1)).toEqual([{ repository: "https://github.example.com/tools/draftmesh", branch: "main", token: "example" }]);
+    expect(document.body.textContent).toContain("github.example.com/tools/draftmesh, branch main");
+    await press("Use the public DraftMesh repository");
+    await waitFor(() => expect(called(api, "saveSource").at(-1)).toEqual([{ repository: "https://github.com/GordoLabs/draftmesh_oss", branch: "main", token: "" }]));
+  });
+
+  it("says what an update brings", async () => {
+    await openView({ ...preview("ready"), repository: "https://github.com/GordoLabs/draftmesh_oss" }, { source: { repository: "https://github.example.com/tools/draftmesh", isDefault: false } });
+    await waitFor(() => expect(document.body.textContent).toContain("The update brings it to the newest version in github.example.com/tools/draftmesh."));
+  });
+});
+
+describe("deploying the Deployer", () => {
+  it("asks for its place, address, networks and sign-in", async () => {
+    const api = open();
+    await press("Set up a Deployer server");
+    await heading("Where should the Deployer run?");
+    await press("Continue");
+    expect(called(api, "create")).toEqual([["digitalocean", "deployer"]]);
+    cleanup();
+
+    const again = await openView({ ...preview("draft"), product: "deployer" });
+    await press("Edit sign-in");
+    await heading("Choose who can use the Deployer");
+    await user.type(screen.getByLabelText(/^Only open from these networks/), "203.0.113.0/24, 198.51.100.7");
+    await user.click(screen.getByRole("radio", { name: "WorkOS" }));
+    expect(screen.queryByLabelText(/AuthKit/)).toBeNull();
+    await user.click(screen.getByRole("radio", { name: "Email and password" }));
+    await press("Save");
+    await waitFor(() => expect((called(again, "saveSettings")[0]![1] as SettingsInput).allowedNetworks).toEqual(["203.0.113.0/24", "198.51.100.7"]));
+  });
+
+  it("warns that its records go with it", async () => {
+    await openView(preview("deployer-ready"));
+    await press("Delete…");
+    expect(screen.getByRole("dialog").textContent).toContain("nothing can update or delete them for you any more");
+  });
+});
+
+describe("on a Deployer server", () => {
+  const openServer = (options: FakeOptions = {}, server = createFakeServer()) => {
+    const api = createFakeApi({ tick: 5, edition: "server", ...options });
+    render(createElement(App, { api, server }));
+    return { api, server };
+  };
+
+  it.each(Object.keys(PREVIEWS))("does not speak of the reader's own computer on the %s screen", async (name) => {
+    const views = PREVIEWS[name]!();
+    openServer({ deployments: views });
+    if (name !== "home" && views.length > 0) await press(/^Open /);
+    await screen.findByRole("heading", { level: 1 });
+    expect(wording()).not.toMatch(/this computer|your computer|app open|open the app|this app|quit the app|Show the folder|Set up a Deployer server/i);
+  });
+
+  it("lets an owner invite people and decide about them", async () => {
+    const { server } = openServer();
+    await press("Administrators");
+    await heading("Administrators");
+    await press("Let Cy Example deploy");
+    await press("Take away the access of Bo Example");
+    // Browsers drop the submit of a form within a form; jsdom does not.
+    expect(document.querySelector("form form")).toBeNull();
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Take away access" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await user.type(screen.getByLabelText("Email address"), "ed@example.com");
+    await press("Create an invitation link");
+    expect(await screen.findByText(/auth\/invite\?token=/)).toBeTruthy();
+    await press("Cancel the invitation of di@example.com");
+    await waitFor(() => expect(server.calls).toEqual([
+      { method: "setAccess", args: ["m3", "admin"] }, { method: "setAccess", args: ["m2", "off"] },
+      { method: "invite", args: ["ed@example.com"] }, { method: "cancelInvite", args: ["i1"] },
+    ]));
+    await press("Sign out");
+    expect(server.calls.at(-1)!.method).toBe("signOut");
+  });
+
+  it("shows an administrator only what was done", async () => {
+    openServer({}, createFakeServer("admin"));
+    await press("Activity");
+    await heading("Activity");
+    expect(await screen.findByText(/Connected an account/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Invite|access/ })).toBeNull();
+  });
+
+  it("keeps out who has to wait", async () => {
+    const { admin, signOut } = createFakeServer("waiting");
+    render(createElement(Gate, { admin, signOut, children: () => "the app" }));
+    expect((await screen.findByRole("heading", { level: 1 })).textContent).toBe("You are waiting for access");
+    expect(document.body.textContent).not.toContain("the app");
   });
 });

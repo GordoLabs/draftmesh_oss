@@ -1,13 +1,19 @@
 import {
-  useCallback, useEffect, useId, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode,
+  createContext, useCallback, useContext, useEffect, useId, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode,
 } from "react";
-import type { DeployerApi, LinkId, ProgressStep, Result, StepState, UserError } from "../shared/contract";
+import type { AppInfo, DeployerApi, LinkId, ProgressStep, Result, StepState, UserError } from "../shared/contract";
+import { wordingFor } from "../shared/wording";
+
+/** Which edition the pages belong to. */
+export const Edition = createContext<AppInfo["edition"]>("app");
+/** Says a sentence about "this computer" or "the app" as this edition means it. */
+export const useSay = (): ((text: string) => string) => wordingFor(useContext(Edition));
 
 // --- Calling the app -------------------------------------------------------
 
-const crash = (cause: unknown): UserError => ({
+const crash = (cause: unknown, say: (text: string) => string): UserError => ({
   title: "Something went wrong inside this app.",
-  hint: "Try again. If it happens again, quit the app and open it again. Your deployments are kept.",
+  hint: say("Try again. If it happens again, quit the app and open it again. Your deployments are kept."),
   detail: cause instanceof Error ? cause.message : String(cause),
 });
 
@@ -25,6 +31,7 @@ export function useRunner(): Runner {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<UserError | null>(null);
   const running = useRef(false);
+  const edition = useContext(Edition);
   const call = useCallback(async <T,>(name: string, work: () => Promise<Result<T>>, ownFields = false) => {
     if (running.current) return undefined;
     running.current = true;
@@ -35,14 +42,14 @@ export function useRunner(): Runner {
       if (!result.ok && !(ownFields && result.fields)) setError(result.error);
       return result;
     } catch (cause) {
-      setError(crash(cause));
+      setError(crash(cause, wordingFor(edition)));
       return undefined;
     } finally {
       running.current = false;
       setBusy(null);
     }
-  }, []);
-  const quiet = useCallback((work: Promise<unknown>) => void work.catch((cause) => setError(crash(cause))), []);
+  }, [edition]);
+  const quiet = useCallback((work: Promise<unknown>) => void work.catch((cause) => setError(crash(cause, wordingFor(edition)))), [edition]);
   return { busy, error, setError, call, quiet };
 }
 
@@ -137,11 +144,12 @@ export function Panel({ title, children, tone }: { title?: string; children: Rea
 export function LinkButton({ api, link, runner, children }: {
   api: DeployerApi; link: LinkId; runner: Runner; children: ReactNode;
 }) {
+  const edition = useContext(Edition);
   return (
     <Button onClick={() => runner.quiet(api.openLink(link))}>
       {children}
       <svg className="external" viewBox="0 0 12 12" aria-hidden="true"><path d="M4 2H2v8h8V8M7 2h3v3M10 2 5.5 6.5" /></svg>
-      <span className="sr-only"> (opens your browser)</span>
+      <span className="sr-only"> ({edition === "app" ? "opens your browser" : "opens a new tab"})</span>
     </Button>
   );
 }

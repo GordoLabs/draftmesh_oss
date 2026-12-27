@@ -46,10 +46,22 @@ describe.each(TARGET_IDS)("%s", (target) => {
   });
 
   it("builds the pinned commit, or runs the named image", () => {
-    expect(varsOf(target)).toMatchObject({ build_from_git: `${RELEASE_REPOSITORY}#${COMMIT}` });
+    expect(varsOf(target)).toMatchObject({ build_from_git: `${RELEASE_REPOSITORY}.git#${COMMIT}` });
+    expect(varsOf(target)).not.toHaveProperty("build_target");
     const custom = varsOf(target, { image: { kind: "custom", image: "registry.example.com/d:1" } });
     expect(custom).toMatchObject({ image: "registry.example.com/d:1" });
     expect(custom).not.toHaveProperty("build_from_git");
+  });
+
+  it("builds the Deployer from its own stage, in the repository of the record", () => {
+    const over = { product: "deployer", repository: "https://github.example.com/team/draftmesh" } as const;
+    const vars = targets[target].vars(context(target, credentials[target], over), {});
+    expect(vars).toMatchObject({ build_from_git: `https://github.example.com/team/draftmesh.git#${COMMIT}`, build_target: "deployer" });
+    expect([...declared.keys()]).toEqual(expect.arrayContaining(Object.keys(vars)));
+    // Passed in the environment, where a name Terraform does not know is not even a warning.
+    expect(declared.get("git_token")).toMatch(/^\s*sensitive\s*= true$/m);
+    expect(terraform(target, "main.tf")).toMatch(/^\s*git_token\s*= var\.git_token$/m);
+    expect(terraform(target, "main.tf")).toMatch(/^\s*build_target\s*= var\.build_target$/m);
   });
 
   it("names every kind of resource it creates", () => {

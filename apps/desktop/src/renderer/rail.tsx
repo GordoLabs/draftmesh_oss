@@ -3,7 +3,7 @@ import { isDeleted, STEP_LABELS, stepsFor, type StepId } from "./steps";
 import { Logo } from "./ui";
 
 /** The numbered steps down the left side: where you are, what is done, and the way back. */
-export function Rail({ target, current, view, failed, canOpen, onOpen, onHome, version }: {
+export function Rail({ target, current, view, failed, canOpen, onOpen, onHome, links = [], who, version }: {
   target: TargetId | null;
   /** null with a view: every step is done. */
   current: StepId | null;
@@ -12,6 +12,10 @@ export function Rail({ target, current, view, failed, canOpen, onOpen, onHome, v
   canOpen: (step: StepId) => boolean;
   onOpen: (step: StepId) => void;
   onHome: (() => void) | null;
+  /** More places to go, outside any deployment. */
+  links?: { label: string; onClick: () => void }[];
+  /** Who is signed in to a Deployer server. */
+  who?: { name: string; onSignOut: () => void };
   version: string;
 }) {
   const steps = stepsFor(target);
@@ -21,6 +25,7 @@ export function Rail({ target, current, view, failed, canOpen, onOpen, onHome, v
     <aside className="rail">
       <div className="brand"><Logo /><span>DraftMesh Deployer</span></div>
       {onHome && <button type="button" className="rail-home" onClick={onHome}>All deployments</button>}
+      {links.map((link) => <button key={link.label} type="button" className="rail-home" onClick={link.onClick}>{link.label}</button>)}
       {showSteps && (
         <nav aria-label="Steps">
           {view?.settings.domain && <p className="rail-domain">{view.settings.domain}</p>}
@@ -43,7 +48,10 @@ export function Rail({ target, current, view, failed, canOpen, onOpen, onHome, v
           </ol>
         </nav>
       )}
-      <p className="version">{version && `Version ${version}`}</p>
+      <div className="version">
+        {who && <p>{who.name} <button type="button" className="rail-home" onClick={who.onSignOut}>Sign out</button></p>}
+        <p>{version && `Version ${version}`}</p>
+      </div>
       <span className="weave-clip"><svg className="weave" viewBox="0 0 96 96" aria-hidden="true">
         <path d="M20 16H48C67 16 80 29 80 48S67 80 48 80H20Z" /><path d="M20 35H41L54 48L41 61H20" />
       </svg></span>

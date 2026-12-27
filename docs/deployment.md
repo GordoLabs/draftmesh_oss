@@ -3,7 +3,8 @@
 This guide takes you from nothing to a DraftMesh server your team can sign in to, and then to separate
 environments (staging, production) with releases promoted between them. There are two ways to set up one
 server: [the desktop app](#deploy-with-the-desktop-app), which needs no command line, and
-[the manual steps](#before-you-start) for AWS and DigitalOcean. Environments and CI use the manual way.
+[the manual steps](#before-you-start) for AWS and DigitalOcean. Environments and CI use the manual way. An organization can also [run the app as a server](#deploy-the-deployer-as-a-server), so that
+its administrators need nothing on their own computers.
 
 Both use the Terraform configurations in [deploy/terraform](../deploy/terraform/README.md);
 their README is the reference for what each one creates. To run DraftMesh on your own computer you
@@ -59,8 +60,8 @@ is created until you delete it. The app shows a monthly price when the provider 
    installation and the certificate, which takes several minutes, and opens the page where you create the
    owner account.
 
-Later, the same window can change the settings, open or close SSH on a cloud server, move the server to a
-newer DraftMesh, or delete it. Deleting removes the documents too, so the app asks you to type the domain
+Later, the same window can change the settings, open or close SSH on a cloud server, update the server to the
+newest DraftMesh in [the repository you chose](#choosing-where-draftmesh-comes-from), or delete it. Deleting removes the documents too, so the app asks you to type the domain
 first. AWS keeps a last snapshot of the data disk, with your documents in it, and charges for it until you
 delete it in the AWS console. On a server you already have, the app stops DraftMesh and leaves the documents where they are.
 
@@ -164,6 +165,22 @@ The app does not back up your documents. Take snapshots of the data disk in your
 Servers the app made and the environments [`env.sh`](#environments) manages are separate. Neither can see the
 other, so don't use both for one server.
 
+### Choosing where DraftMesh comes from
+
+The app builds DraftMesh on the server, from the newest commit on one branch of a GitHub repository. That is the
+`main` branch of the public repository until you choose another under **DraftMesh source**: your organization's own copy
+on github.com, or one on your GitHub Enterprise server. Then nothing is deployed that is not in that copy, and
+updates come when you bring your copy up to date.
+
+- The repository has to be a copy (a fork, or a mirror) of `draftmesh_oss`.
+- **A private repository** needs an access token. Create a fine-grained one that may only read the **Contents** of this
+  one repository. The app keeps it encrypted, and every server gets a copy, because the server downloads the source itself.
+  When the token expires, enter a new one: the servers get it with their next update.
+- **GitHub Enterprise** must be reachable from the app and from every server you deploy, over https, with a certificate that
+  computers trust by default.
+- A deployment stays on the commit it was deployed with. The app says when the branch has a newer one, and installs it when you
+  choose to update. Changing the source changes nothing on a server until then.
+
 ### Run it from source
 
 With Node 24.11 or later and pnpm 10, from a clone of this repository:
@@ -175,6 +192,76 @@ pnpm --filter @draftmesh/desktop start
 
 The first start downloads Electron. [apps/desktop](../apps/desktop/README.md) explains how to build an
 installer.
+
+## Deploy the Deployer as a server
+
+The Deployer can also run as a server of its own. Administrators open it in a browser and sign in, and nobody needs
+the app, a cloud key or a deployment folder on their own computer. Use it when more than one person looks after your servers, or when
+the credentials that can change them have to stay inside your network. The app keeps working as before.
+
+It has the same screens and does the same jobs, with a few additions:
+
+- **People.** The first person creates the owner account from a one-time link. An owner invites administrators and takes their
+  access away again. Every administrator can deploy, change and delete every server in it.
+- **Sign-in** with email and password, your identity provider (OpenID Connect) or WorkOS. With a WorkOS organization, its
+  members can sign in without an invitation. They wait until an owner lets them in, unless you set the role for new people to
+  administrator (`editor` in `DRAFTMESH_WORKOS_JOIN_ROLE`).
+- **Allowed networks.** It can answer only to the networks you list, such as your office or VPN.
+- **Activity.** Who did what, and when. It is on the **Administrators** page, in `activity.log`, and in the container's output for your log system.
+
+### Set one up with the app
+
+Choose **Set up a Deployer server** on the start page. The steps are [the same](#the-steps-on-screen) as for DraftMesh; give it an
+address of its own, such as `deploy.example.com`. The sign-in step also asks for the networks that may open it. The repository
+[chosen as the source](#choosing-where-draftmesh-comes-from) must be recent enough to contain the Deployer server.
+
+The app keeps the record of the Deployer server, so update it from the app. Let running deployments finish first: a Deployer that is
+replaced halfway through one leaves it unfinished.
+
+A server set up this way gets its certificate from a public authority, so ports 80 and 443 have to be reachable from the internet. The allowed
+networks are checked by the Deployer itself. If no port may be open to the internet, run the container as below.
+
+### Run the container inside your network
+
+Build the image from this repository or your copy of it, and run it on a machine that your administrators can reach:
+
+```sh
+docker build --target deployer -t draftmesh-deployer .
+docker run -d --name draftmesh-deployer --restart unless-stopped --stop-timeout 900 \
+  -p 127.0.0.1:4400:4400 -v draftmesh-deployer:/data \
+  -e DRAFTMESH_PUBLIC_ORIGIN=https://deploy.example.com \
+  -e DRAFTMESH_TRUSTED_PROXY=true \
+  draftmesh-deployer
+docker logs draftmesh-deployer    # shows the link that creates the owner account
+```
+
+Put your own https proxy in front of port 4400. It has to pass on the `Host` header and add the visitor's address to
+`X-Forwarded-For`. The Deployer believes the last address in that header, so there must be exactly one proxy, and nothing else may reach port 4400.
+
+The Deployer needs outgoing https to your cloud and DNS providers, to `releases.hashicorp.com` and `registry.terraform.io` (Terraform and its
+providers), and to GitHub or your GitHub Enterprise server. It also needs outgoing SSH to the servers it sets up, and https to their addresses.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DRAFTMESH_PUBLIC_ORIGIN` | `http://localhost:4400` | The address people open. It must be https, except on localhost. |
+| `DRAFTMESH_TRUSTED_PROXY` | `false` | `true` behind a proxy that sets `X-Forwarded-For`. |
+| `DRAFTMESH_DEPLOYER_ALLOWED_NETWORKS` | empty: all | Addresses and ranges that may open it, separated by commas, such as `10.0.0.0/8,203.0.113.7`. |
+| `DRAFTMESH_AUTH_PROVIDER` | `builtin` | `builtin`, `oidc` or `workos`, with the same [settings as DraftMesh](configuration.md). It never runs without sign-in. |
+| `DRAFTMESH_DEPLOYER_REPOSITORY`, `DRAFTMESH_DEPLOYER_BRANCH` | the public repository, `main` | The source until somebody chooses another in the Deployer. |
+| `DRAFTMESH_DEPLOYER_KEY_FILE` | `secret.key` in the data folder | A file with 32 random bytes in base64, which saved credentials are encrypted with. |
+| `DRAFTMESH_PORT` | `4400` | The port it listens on. |
+
+### Protect it
+
+Whoever controls this server controls every server in it.
+
+- **The data folder holds secrets.** Remembered cloud credentials and the repository token are encrypted. The SSH keys and the Terraform state are not,
+  and the state includes sign-in secrets. Restrict who can sign in to the machine, and encrypt its disk and its backups.
+- **Back up the data folder** (`/data`, or `/var/lib/draftmesh/data` on a server the app made). Without it, nothing can update or delete your deployments for you.
+- **Keep the key elsewhere** if you can: mount it from your secret store and name it in `DRAFTMESH_DEPLOYER_KEY_FILE`. Then a backup of
+  the data alone does not reveal the encrypted credentials. If you lose the key, connect the accounts again.
+- **When an administrator leaves,** take their access away, which signs them out at once, and replace the cloud keys they knew.
+- **Deployments are not shared** between the app and a server, or moved from one to the other. Each one is managed where it was created.
 
 ## Before you start
 

@@ -1,13 +1,12 @@
-import { randomBytes } from "node:crypto";
-import {
-  chmodSync, closeSync, cpSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync,
-} from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import {
   DeployError,
   type DeploymentRecord, type DeploymentSecrets, type DeploymentStore, type SecretBox,
 } from "../shared/internal";
+import { RELEASE_BRANCH, RELEASE_REPOSITORY } from "../shared/release";
+import { rename, writeAtomic } from "./files";
 import { rescueState } from "./rescue-state";
 import { generatePrivateKey, publicKeyLine } from "./ssh-key";
 
@@ -19,37 +18,6 @@ const cannotRemember = (): DeployError => new DeployError({
   title: "This computer cannot store your sign-in details safely.",
   hint: "Turn off the option to remember them, and connect again. You will be asked for them the next time you open the app.",
 });
-
-/** Windows refuses a rename for a moment while a virus scanner has the new file open. */
-function rename(from: string, to: string): void {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      renameSync(from, to);
-      return;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code ?? "";
-      if (process.platform !== "win32" || attempt >= 10 || !["EPERM", "EACCES", "EBUSY"].includes(code)) throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
-    }
-  }
-}
-
-function writeAtomic(path: string, data: string | Buffer): void {
-  const temp = `${path}.${randomBytes(4).toString("hex")}.tmp`;
-  try {
-    const fd = openSync(temp, "wx", 0o600);
-    try {
-      writeFileSync(fd, data);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    rename(temp, path);
-  } catch (error) {
-    rmSync(temp, { force: true });
-    throw error;
-  }
-}
 
 /** Copies contents only: the packaged app's files may be read-only, and the copy must not be. */
 function copyTree(from: string, to: string): void {
@@ -119,6 +87,10 @@ export function createStore(opts: { root: string; templatesDir: string; locksDir
     // Records from before these fields existed.
     return {
       ...saved,
+      product: saved.product ?? "draftmesh",
+      repository: saved.repository ?? RELEASE_REPOSITORY,
+      branch: saved.branch ?? RELEASE_BRANCH,
+      privateRepository: saved.privateRepository ?? false,
       accountId: saved.accountId ?? null,
       everApplied: saved.everApplied ?? saved.applied,
       deployedDns: saved.deployedDns ?? null,
@@ -131,6 +103,7 @@ export function createStore(opts: { root: string; templatesDir: string; locksDir
         dnsHost: saved.settings.dnsHost ?? null,
         // A server from before keeps its open firewall until the user says otherwise.
         onlyCloudflare: saved.settings.onlyCloudflare ?? !saved.hasResources,
+        allowedNetworks: saved.settings.allowedNetworks ?? [],
       },
       webLimit: saved.webLimit ?? [],
       webSelf: saved.webSelf ?? "",
@@ -153,12 +126,22 @@ export function createStore(opts: { root: string; templatesDir: string; locksDir
   }
 
   function seal(id: string, secrets: DeploymentSecrets): void {
-    if (secrets.credentials === undefined && secrets.oidcClientSecret === undefined && secrets.dns === undefined) {
+    if (Object.values(secrets).every((value) => value === undefined)) {
       rmSync(sealedPath(id), { force: true });
       return;
     }
     mkdirSync(folder(id), { recursive: true, mode: 0o700 });
     writeAtomic(sealedPath(id), box.encrypt(JSON.stringify(secrets)));
+  }
+
+  /** Kept for good where that is safe, and for this session otherwise. "" clears it. */
+  function setText(id: string, key: "oidcClientSecret" | "gitToken", secret: string): void {
+    folder(id);
+    const { [key]: _old, ...others } = session.get(id) ?? {};
+    const { [key]: _stored, ...kept } = unseal(id);
+    const canSeal = box.available();
+    if (canSeal || existsSync(sealedPath(id))) seal(id, secret && canSeal ? { ...kept, [key]: secret } : kept);
+    session.set(id, secret && !canSeal ? { ...others, [key]: secret } : others);
   }
 
   return {
@@ -263,14 +246,11 @@ export function createStore(opts: { root: string; templatesDir: string; locksDir
     },
 
     async setClientSecret(id, secret) {
-      folder(id);
-      const { oidcClientSecret: _old, ...others } = session.get(id) ?? {};
-      const { oidcClientSecret: _stored, ...kept } = unseal(id);
-      const canSeal = box.available();
-      if (canSeal || existsSync(sealedPath(id))) {
-        seal(id, secret && canSeal ? { ...kept, oidcClientSecret: secret } : kept);
-      }
-      session.set(id, secret && !canSeal ? { ...others, oidcClientSecret: secret } : others);
+      setText(id, "oidcClientSecret", secret);
+    },
+
+    async setGitToken(id, token) {
+      setText(id, "gitToken", token);
     },
 
     async setDnsCredentials(id, credentials, remember) {

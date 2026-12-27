@@ -6,6 +6,8 @@ services:
   draftmesh:
     image: ${DRAFTMESH_IMAGE:?}
     restart: unless-stopped
+    # The Deployer first finishes what it is changing in a cloud. DraftMesh itself stops within seconds.
+    stop_grace_period: 15m
     env_file: [draftmesh.env]
     # These win over draftmesh.env, so an extra setting cannot move the server off its public origin.
     environment:

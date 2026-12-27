@@ -37,6 +37,7 @@ ul, ol, dl, dd { padding: 0; margin: 0; }
 }
 .muted { color: var(--muted); }
 .loading, .crash { padding: 48px; color: var(--muted); }
+.crash h1 { color: var(--ink); margin-bottom: 12px; }
 .crash .button { margin-top: 24px; }
 
 /* Layout */
@@ -68,6 +69,7 @@ main { position: relative; min-height: 0; min-width: 0; }
   background: none; color: #c3ccd3; font-size: 14px; cursor: pointer;
 }
 .rail-home:hover { color: #fff; background: rgba(255, 255, 255, 0.1); }
+.rail-home + .rail-home { margin-top: 2px; }
 .rail nav { margin-top: 28px; }
 .rail-domain { margin-bottom: 16px; font-size: 14px; color: #c3ccd3; overflow-wrap: anywhere; }
 .rail ol { list-style: none; }
@@ -93,7 +95,8 @@ main { position: relative; min-height: 0; min-width: 0; }
 .current .node { border-color: var(--highlight); background: var(--highlight); color: var(--ink); }
 .failed .node { border-color: #ffb4a8; color: #ffb4a8; }
 .node svg, .mark svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-.version { margin-top: auto; padding-top: 24px; font-size: 13px; color: #b4bfc7; }
+.version { margin-top: auto; padding-top: 24px; font-size: 13px; color: #b4bfc7; overflow-wrap: anywhere; }
+.version .rail-home { margin-top: 0; font-size: inherit; text-decoration: underline; text-underline-offset: 3px; }
 /* Clipped by its own box: hanging out of the rail itself would give the rail a scrollbar. */
 .rail > .weave-clip { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 0; }
 .weave {
@@ -269,6 +272,10 @@ fieldset .hint, fieldset .field-error { margin-top: 8px; }
 .status.bad { color: var(--bad); }
 .status.bad::before { border-color: var(--bad); background: var(--bad); }
 .deployment-problem { margin-top: 6px; font-size: 14px; }
+.activity { list-style: none; margin-top: 8px; border-block: 1px solid var(--line); }
+.activity li { display: grid; gap: 2px; padding: 10px 0; overflow-wrap: anywhere; }
+.activity li + li { border-top: 1px solid var(--line); }
+.activity .muted { font-size: 14px; }
 .manage { border-block: 1px solid var(--line); }
 .manage > section { display: flex; align-items: center; justify-content: space-between; gap: 32px; padding: 18px 0; }
 .manage > section + section { border-top: 1px solid var(--line); }

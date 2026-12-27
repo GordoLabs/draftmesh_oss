@@ -1,10 +1,10 @@
-import type { FieldErrors, SettingsInput, TargetId } from "../shared/contract";
+import type { FieldErrors, ProductId, SettingsInput, TargetId } from "../shared/contract";
 import type { TargetAdapter } from "../shared/internal";
 import { awsTarget, type AwsClients } from "./aws";
 import { digitalOceanTarget } from "./digitalocean";
 import { gcpTarget } from "./gcp";
 import { serverTarget } from "./server";
-import { validateShared } from "./validate";
+import { networksError, validateShared } from "./validate";
 
 export { listAwsProfiles } from "./aws-profiles";
 export { extraEnv } from "./validate";
@@ -28,6 +28,7 @@ export function createTargets(deps: TargetDeps = {}): Record<TargetId, TargetAda
 const validators = createTargets();
 
 /** Everything wrong with the settings, by field; empty when they can be saved. */
-export function validateSettings(target: TargetId, input: SettingsInput): FieldErrors {
-  return { ...validateShared(input), ...validators[target].validate(input) };
+export function validateSettings(target: TargetId, input: SettingsInput, product: ProductId = "draftmesh"): FieldErrors {
+  const networks = product === "deployer" ? networksError(input.allowedNetworks) : null;
+  return { ...validateShared(input), ...validators[target].validate(input), ...(networks ? { allowedNetworks: networks } : {}) };
 }
