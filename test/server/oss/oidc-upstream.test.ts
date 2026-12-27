@@ -2,7 +2,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createRemoteJWKSet, jwtVerify } from "jose";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createOidcUpstream, discoveryUrlFor } from "@draftmesh/server/auth/providers/oidc";
 import type { OidcUpstreamDeps } from "@draftmesh/server/auth/providers/oidc";
 import { UpstreamAuthError } from "@draftmesh/server/auth/providers/external-types";
@@ -500,6 +500,29 @@ describe("oidc upstream", () => {
       }
     });
 
+    it("an ID token that does not say (Okta's code flow) → email_verified comes from userinfo", async () => {
+      for (const emailVerified of [true, false]) {
+        const iss = await issuerWith({ user: { sub: "u", email: "a@example.com", emailVerified } });
+        iss.tamperNextIdToken({ omitEmailVerified: true });
+        expect(await signIn(upstreamFor(cfgFor(iss)))).toMatchObject({ email: "a@example.com", emailVerified });
+      }
+    });
+
+    it("userinfo about another address or person, or one that fails, verifies nothing and still signs in", async () => {
+      const answers: Array<() => Response> = [
+        () => Response.json({ sub: "user-1", email: "eve@example.com", email_verified: true }),
+        () => Response.json({ sub: "user-2", email: "ada@example.com", email_verified: true }),
+        () => new Response(null, { status: 500 }),
+      ];
+      for (const respond of answers) {
+        const iss = await issuerWith();
+        iss.tamperNextIdToken({ omitEmailVerified: true });
+        const up = upstreamFor(cfgFor(iss), { fetch: interceptingFetch((u) => u.endsWith("/userinfo"), respond) });
+        await up.start(logger().log);
+        expect(await signIn(up)).toMatchObject({ subject: "user-1", email: "ada@example.com", emailVerified: false });
+      }
+    });
+
     it("omitEmail with userinfo on → the email comes from userinfo", async () => {
       const iss = await issuerWith();
       iss.tamperNextIdToken({ omitEmail: true });
@@ -610,6 +633,15 @@ describe("oidc upstream", () => {
       expect((await as!.metadata()).issuer).toBe(iss.issuer);
     });
 
+    it("a registration endpoint only an administrator can use (Okta) → null", async () => {
+      const iss = await issuerWith();
+      iss.overrideDiscovery({ registration_endpoint: new URL("/oauth2/v1/clients", iss.issuer).href });
+      expect(await upstreamFor(cfgFor(iss)).mcpAuthorizationServer({ resourceUri: "https://docs.example.com/mcp" })).toBeNull();
+      // Unless the operator set it up for clients they register there themselves.
+      const audience = "api://docs";
+      expect(await upstreamFor(cfgFor(iss, { mcpAudience: audience })).mcpAuthorizationServer({ resourceUri: "https://docs.example.com/mcp" })).toMatchObject({ audience });
+    });
+
     it("mcpAudience overrides the audience", async () => {
       const iss = await issuerWith({ registration: true });
       const as = await upstreamFor(cfgFor(iss, { mcpAudience: "draftmesh-mcp" })).mcpAuthorizationServer({ resourceUri });
@@ -708,6 +740,54 @@ describe("oidc upstream", () => {
       expect(iss.issuer).toMatch(/\/realms\/test$/);
       const id = await signIn(upstreamFor(cfgFor(iss)));
       expect(id.subject).toBe("user-1");
+    });
+  });
+
+  describe("Microsoft Entra ID", () => {
+    const ENTRA = "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0";
+
+    /** The fake issuer, answering at an Entra tenant's address. */
+    async function entraSignIn(claims: Record<string, unknown>) {
+      const iss = await issuerWith({ user: { sub: "u", email: "ada@example.com", claims } });
+      const real = globalThis.fetch;
+      const routed = ((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : String(input);
+        return real(url.startsWith(ENTRA) ? iss.issuer + url.slice(ENTRA.length) : url, init);
+      }) as typeof fetch;
+      iss.overrideDiscovery({
+        issuer: ENTRA, authorization_endpoint: `${ENTRA}/authorize`, token_endpoint: `${ENTRA}/token`,
+        jwks_uri: `${ENTRA}/jwks`, userinfo_endpoint: `${ENTRA}/userinfo`,
+      });
+      iss.tamperNextIdToken({ iss: ENTRA });
+      vi.stubGlobal("fetch", routed);
+      try {
+        const { lines, log } = logger();
+        const upstream = upstreamFor(cfgFor({ ...iss, issuer: ENTRA }));
+        await upstream.start(log);
+        return { id: await signIn(upstream), lines, requests: iss.requests };
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+
+    it("takes xms_edov as its word on the email address", async () => {
+      for (const [value, emailVerified] of [[true, true], [1, true], ["1", true], ["true", true], [false, false], [0, false], ["", false]] as const) {
+        const { id, lines } = await entraSignIn({ xms_edov: value });
+        expect(id).toMatchObject({ email: "ada@example.com", emailVerified });
+        expect(lines.join("\n")).not.toContain("xms_edov");
+      }
+    });
+
+    it("without the claim, verifies nothing and tells the operator what to add", async () => {
+      const { id, lines, requests } = await entraSignIn({});
+      expect(id).toMatchObject({ email: "ada@example.com", emailVerified: false });
+      expect(lines.filter((l) => l.includes("xms_edov"))).toHaveLength(1);
+      expect(requests.some((r) => r.path.endsWith("/userinfo"))).toBe(false);
+    });
+
+    it("the claim means nothing from any other provider", async () => {
+      const iss = await issuerWith({ user: { sub: "u", email: "ada@example.com", claims: { xms_edov: true } } });
+      expect(await signIn(upstreamFor(cfgFor(iss)))).toMatchObject({ emailVerified: false });
     });
   });
 

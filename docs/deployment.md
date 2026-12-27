@@ -331,7 +331,10 @@ variable for every later command too. Without it Terraform plans to remove those
 
 The values end up in the Terraform state and in the machine's user data, so keep the state bucket
 private. Use different secrets, and a separate client at your identity provider, for each environment.
-[configuration.md](configuration.md) lists every setting. The stock image includes PDF
+[configuration.md](configuration.md) lists every setting, with steps for
+[Microsoft Entra ID](configuration.md#microsoft-entra-id), [Okta](configuration.md#okta),
+[Google Workspace](configuration.md#google-workspace) and [Keycloak](configuration.md#keycloak). The desktop
+app has the same steps in its sign-in step. The stock image includes PDF
 export and WorkOS sign-in but not the other optional packages, so the `s3://` and `postgres://` stores are
 not available in it.
 

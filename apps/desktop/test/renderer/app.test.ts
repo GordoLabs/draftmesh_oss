@@ -23,6 +23,7 @@ function wording(): string {
   return [document.body.textContent ?? "", ...attributes].join("\n");
 }
 
+const TENANT = "11111111-2222-3333-4444-555555555555";
 const user = userEvent.setup({ delay: null });
 const heading = (name: string | RegExp) => screen.findByRole("heading", { level: 1, name });
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
@@ -417,12 +418,15 @@ describe("settings", () => {
     const api = await openView(preview("draft"));
     await press("Edit sign-in");
     await user.click(await screen.findByRole("radio", { name: "Single sign-on" }));
+    await press("Save");
+    expect(await screen.findByText("Choose your provider.")).toBeTruthy();
+    await user.selectOptions(screen.getByLabelText("Provider"), "Another provider");
     expect(screen.getByText("https://docs.example.com/auth/callback")).toBeTruthy();
     await press("Copy redirect address");
     expect(called(api, "copyText")).toEqual([["https://docs.example.com/auth/callback"]]);
+    await user.type(screen.getByLabelText("Issuer"), "https://id.example.com");
     await press("Save");
     expect(await screen.findByText("Enter the client ID.")).toBeTruthy();
-    await user.type(screen.getByLabelText("Issuer"), "https://id.example.com");
     await user.type(screen.getByLabelText("Client ID"), "draftmesh");
     await user.type(screen.getByLabelText("Client secret"), "example");
     await press("Save");
@@ -439,10 +443,51 @@ describe("settings", () => {
     expect((called(api, "saveSettings").at(-1)?.[1] as { clientSecret?: string }).clientSecret).toBeUndefined();
   });
 
+  it.each([
+    ["Microsoft Entra ID", "Directory (tenant) ID", TENANT, `https://login.microsoftonline.com/${TENANT}/v2.0`, "Microsoft"],
+    ["Okta", "Okta address", "https://example-admin.okta.com/admin/dashboard", "https://example.okta.com", "Okta"],
+    ["Google Workspace", null, "", "https://accounts.google.com", "Google"],
+    ["Keycloak", "Realm address", "https://id.example.com/realms/team", "https://id.example.com/realms/team", "Keycloak"],
+  ])("guides through %s, and recognizes it again", async (provider, label, typed, issuer, name) => {
+    const api = await openView(preview("draft"));
+    await press("Edit sign-in");
+    await user.click(await screen.findByRole("radio", { name: "Single sign-on" }));
+    await user.selectOptions(screen.getByLabelText("Provider"), provider);
+    expect(screen.queryByLabelText("Issuer")).toBeNull();
+    await user.type(screen.getByLabelText("Client ID"), "draftmesh");
+    if (provider !== "Keycloak") {
+      // A web application there always has a secret, so an empty field is a mistake.
+      await press("Save");
+      expect(await screen.findByText("Enter the client secret.")).toBeTruthy();
+    }
+    if (label) await user.type(screen.getByLabelText(label), typed);
+    await user.type(screen.getByLabelText("Client secret"), "example");
+    expect(screen.queryByText("Enter the client secret.")).toBeNull();
+    if (provider === "Microsoft Entra ID") {
+      await press("Copy manifest entry");
+      const [entry] = called(api, "copyText").at(-1) as [string];
+      expect(JSON.parse(`{${entry}}`).optionalClaims.idToken).toEqual([{ name: "email" }, { name: "xms_edov" }]);
+    }
+    await press("Save");
+    await heading("Review your choices");
+    expect(saved(api)).toMatchObject({ clientSecret: "example", signIn: { kind: "oidc", issuer, clientId: "draftmesh", name } });
+
+    await press("Edit sign-in");
+    const chosen = await screen.findByLabelText<HTMLSelectElement>("Provider");
+    expect(chosen.selectedOptions[0]!.textContent).toBe(provider);
+    // The saved secret is enough.
+    await press("Save");
+    await heading("Review your choices");
+  });
+
   it("collects WorkOS details, and never passes on a secret typed for another provider", async () => {
     const api = await openView(preview("draft"));
     await press("Edit sign-in");
     await user.click(await screen.findByRole("radio", { name: "Single sign-on" }));
+    await user.selectOptions(screen.getByLabelText("Provider"), "Okta");
+    await user.type(screen.getByLabelText("Client secret"), "example");
+    await user.selectOptions(screen.getByLabelText("Provider"), "Keycloak");
+    expect(screen.getByLabelText<HTMLInputElement>("Client secret").value).toBe("");
     await user.type(screen.getByLabelText("Client secret"), "example");
     await user.click(screen.getByRole("radio", { name: "WorkOS" }));
     expect(screen.getByLabelText<HTMLInputElement>("API key").value).toBe("");

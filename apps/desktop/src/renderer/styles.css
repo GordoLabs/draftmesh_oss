@@ -220,6 +220,7 @@ fieldset .hint, fieldset .field-error { margin-top: 8px; }
 }
 .instructions > li > :is(.field, details) { width: 100%; }
 .instructions .field { margin-top: 6px; }
+.panel > .instructions { margin-block: 14px; }
 .scopes { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; }
 .scopes li { padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); font-size: 14px; }
 
