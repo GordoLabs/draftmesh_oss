@@ -1,6 +1,7 @@
 // Phase 6: the WorkOS AuthKit upstream (UpstreamIdentityProvider over the WorkOS Node SDK).
 //
-// Uses exactly three SDK methods: getAuthorizationUrl, authenticateWithCode, getLogoutUrl.
+// Sign-in uses three SDK methods: getAuthorizationUrl, authenticateWithCode, getLogoutUrl. With an
+// organizationId, listOrganizationMemberships and listUsers read who belongs (directory-sync.ts acts on it).
 // DraftMesh owns the session: WorkOS sessions are never sealed, loaded or refreshed, and the
 // refresh token in the code-exchange response is dropped on the floor (never stored or logged).
 //
@@ -14,9 +15,11 @@ import {
   UpstreamAuthError,
   type ExternalIdentity,
   type McpAuthorizationServer,
+  type UpstreamDirectory,
   type UpstreamIdentityProvider,
   type WorkosProviderConfig,
   type WorkosSdkLike,
+  type WorkosUser,
 } from "./external-types.js";
 
 /** The feature named in the missing-package message. */
@@ -56,6 +59,21 @@ function redact(text: string, secrets: string[]): string {
     if (s) out = out.split(s).join("[redacted]");
   }
   return out;
+}
+
+const isSubject = (value: unknown): value is string =>
+  typeof value === "string" && value.length >= 1 && value.length <= 255 && !/[\x00-\x1f\x7f]/.test(value);
+
+function identityOf(user: WorkosUser): ExternalIdentity {
+  return {
+    subject: user.id,
+    email: typeof user.email === "string" && user.email.length > 0 ? user.email : null,
+    emailVerified: user.emailVerified === true,
+    displayName:
+      [user.firstName, user.lastName]
+        .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+        .join(" ") || null,
+  };
 }
 
 async function readCappedBody(res: Response, max: number): Promise<string> {
@@ -183,10 +201,44 @@ export function createWorkosUpstream(
     return p;
   }
 
+  /** One directory read. Any failure is "unreachable", so nobody is judged by an incomplete answer. */
+  async function read<T>(what: string, call: (um: WorkosSdkLike["userManagement"]) => Promise<T>): Promise<T> {
+    const client = await sdk();
+    try {
+      return await call(client.userManagement);
+    } catch (err) {
+      throw new UpstreamAuthError("unreachable", `WorkOS ${what} failed: ${describeError(err)}`);
+    }
+  }
+
+  function directoryOf(organizationId: string): UpstreamDirectory {
+    return {
+      organizationId,
+      joinRole: cfg.joinRole,
+      isActive: (subject) =>
+        read("membership check", async (um) => {
+          const page = await um.listOrganizationMemberships({ organizationId, userId: subject, statuses: ["active"] });
+          return (await page.autoPagination()).some((m) => m.userId === subject && m.status === "active");
+        }),
+      list: () =>
+        read("member list", async (um) => {
+          const page = await um.listOrganizationMemberships({ organizationId, statuses: ["active", "inactive"] });
+          return (await page.autoPagination())
+            .filter((m) => isSubject(m.userId))
+            .map((m) => ({ subject: m.userId, active: m.status === "active" }));
+        }),
+      people: () =>
+        read("user list", async (um) =>
+          (await (await um.listUsers({ organizationId })).autoPagination()).filter((u) => isSubject(u?.id)).map(identityOf),
+        ),
+    };
+  }
+
   return {
     kind: "workos",
     label,
     subjectNamespace,
+    ...(cfg.organizationId !== null ? { directory: directoryOf(cfg.organizationId) } : {}),
 
     async start(log) {
       try {
@@ -243,21 +295,9 @@ export function createWorkosUpstream(
         throw new UpstreamAuthError("token_exchange_failed", `WorkOS code exchange failed: ${describeError(err)}`);
       }
       const user = res?.user;
-      const subject: unknown = user?.id;
-      if (
-        typeof subject !== "string" ||
-        subject.length < 1 ||
-        subject.length > 255 ||
-        /[\x00-\x1f\x7f]/.test(subject)
-      ) {
+      if (!isSubject(user?.id)) {
         throw new UpstreamAuthError("token_exchange_failed", "WorkOS code exchange returned no usable user id");
       }
-      const email = typeof user.email === "string" && user.email.length > 0 ? user.email : null;
-      const displayName =
-        [user.firstName, user.lastName]
-          .filter((s): s is string => typeof s === "string" && s.trim().length > 0)
-          .join(" ") || null;
-
       let sessionRef: string | undefined;
       try {
         const sid = decodeJwt(res.accessToken).sid;
@@ -266,12 +306,7 @@ export function createWorkosUpstream(
         sessionRef = undefined;
       }
 
-      const identity: ExternalIdentity = {
-        subject,
-        email,
-        emailVerified: user.emailVerified === true,
-        displayName,
-      };
+      const identity = identityOf(user);
       if (sessionRef !== undefined) identity.sessionRef = sessionRef;
       return identity;
     },

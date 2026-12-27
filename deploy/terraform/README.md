@@ -66,14 +66,14 @@ size, disk size, SSH access).
 | `domain` | (required) | The public host name, such as `docs.example.com`. |
 | `image` | `ghcr.io/gordolabs/draftmesh_oss:latest` | The image to run. Pin a version tag on a server you keep. |
 | `build_from_git` | empty | Build the image on the server from this https git URL (optional `#ref`) instead of pulling it. |
-| `extra_env` | `{}` | Extra settings from [docs/configuration.md](../../docs/configuration.md) for the server, such as the `oidc` sign-in variables. |
+| `extra_env` | `{}` | Extra settings from [docs/configuration.md](../../docs/configuration.md) for the server, such as the `oidc` or `workos` sign-in variables. |
 
 The deployment itself sets the bind address, the port, the public origin (`https://` plus `domain`)
 and the trusted-proxy setting; `extra_env` may not override them. With nothing in `extra_env` the
 server uses builtin sign-in (email and password) and keeps documents as files on the data disk.
 
-The image includes PDF export. It does not hold the other optional packages, so the `s3://` and
-`postgres://` stores and WorkOS sign-in are not available in it as shipped.
+The image includes PDF export and WorkOS sign-in. It does not hold the other optional packages, so the
+`s3://` and `postgres://` stores are not available in it as shipped.
 
 ## Where the data is, and what a change does
 

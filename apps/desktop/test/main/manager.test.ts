@@ -917,6 +917,25 @@ describe("leaving changes", () => {
     await s.manager.idle("one");
   });
 
+  it("does not deploy WorkOS sign-in without a key, or on a release that may lack it", async () => {
+    const workos = { signIn: { kind: "workos" as const, clientId: "x", organizationId: "", joinRole: "commenter" as const, authkitDomain: "", name: "" } };
+    const s = setup([record()]);
+    for (const clientSecret of [undefined, ""]) {
+      expect(await s.manager.saveSettings("one", input({ ...workos, ...(clientSecret === undefined ? {} : { clientSecret }) })))
+        .toMatchObject({ ok: false, fields: { clientSecret: expect.any(String) } });
+    }
+    expect((await s.manager.saveSettings("one", input({ ...workos, clientSecret: "new-fake-secret" }))).ok).toBe(true);
+    // The key just given counts for a later edit.
+    expect((await s.manager.saveSettings("one", input({ ...workos, size: "s-4vcpu-8gb" }))).ok).toBe(true);
+
+    const lost = setup([record({ settings: input(workos) })]);
+    expect(await lost.manager.plan("one")).toMatchObject({ ok: false, fields: { clientSecret: expect.any(String) } });
+
+    const old = setup([record()], { releaseCommit: "b".repeat(40) });
+    expect(await old.manager.saveSettings("one", input({ ...workos, clientSecret: "new-fake-secret" })))
+      .toMatchObject({ ok: false, fields: { signIn: expect.stringContaining("Update it first") } });
+  });
+
   it("asks again for a lost client secret whose new value was dropped", async () => {
     const oidc = { signIn: { kind: "oidc" as const, issuer: "https://id.example.com", clientId: "x", name: "" } };
     const s = setup([record({ settings: input(oidc) })]);

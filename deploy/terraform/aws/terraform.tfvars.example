@@ -21,3 +21,11 @@ ssh_allowed_cidrs = ["203.0.113.7/32"] # your own address
 #   DRAFTMESH_OIDC_CLIENT_ID     = "draftmesh"
 #   DRAFTMESH_OIDC_CLIENT_SECRET = "..."
 # }
+
+# Or sign in through WorkOS, for SAML and SCIM (docs/configuration.md, "WorkOS"):
+# extra_env = {
+#   DRAFTMESH_AUTH_PROVIDER          = "workos"
+#   DRAFTMESH_WORKOS_CLIENT_ID       = "client_example"
+#   DRAFTMESH_WORKOS_API_KEY         = "..."
+#   DRAFTMESH_WORKOS_ORGANIZATION_ID = "org_example"
+# }

@@ -155,6 +155,8 @@ const SAMPLES: Record<string, { value: unknown; context?: Record<string, unknown
   "auth.workos.authkitDomain": { value: "example.authkit.app", context: { auth: { provider: "workos", workos: WORKOS_BASE } } },
   "auth.workos.endSessionOnLogout": { value: false, context: { auth: { provider: "workos", workos: WORKOS_BASE } } },
   "auth.workos.name": { value: "Example", context: { auth: { provider: "workos", workos: WORKOS_BASE } } },
+  "auth.workos.organizationId": { value: "org_example", context: { auth: { provider: "workos", workos: WORKOS_BASE } } },
+  "auth.workos.joinRole": { value: "editor", context: { auth: { provider: "workos", workos: WORKOS_BASE } } },
   "meta.url": { value: "sqlite::memory:" },
   defaultStore: { value: "file:./docs" },
   "workspaces.<name>.store": { value: "file:./notes" },
@@ -260,6 +262,8 @@ describe("docs/configuration.md", () => {
       "auth.workos.authkitDomain": workos.authkitDomain,
       "auth.workos.endSessionOnLogout": workos.endSessionOnLogout,
       "auth.workos.name": workos.name,
+      "auth.workos.organizationId": workos.organizationId,
+      "auth.workos.joinRole": workos.joinRole,
     };
     let checked = 0;
     for (const row of referenceRows) {

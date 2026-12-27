@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import type { AppInfo, DeployerApi, DeploymentView, FieldErrors, SettingsInput, TargetOptions, UserError } from "../../shared/contract";
+import type { AppInfo, DeployerApi, DeploymentView, FieldErrors, SettingsInput, SignInSettings, TargetOptions, UserError } from "../../shared/contract";
 import { cleanDomain, matchZone, secretIsStale, sizeText, TARGETS, usableSizes, usd } from "../steps";
-import { Checkbox, CopyRow, Page, Panel, RadioCards, SelectField, TextField, type PageAction, type Runner } from "../ui";
+import { Checkbox, CopyRow, LinkButton, Page, Panel, RadioCards, SelectField, TextField, type PageAction, type Runner } from "../ui";
 import { DnsChoice, useDnsChoice } from "./dns";
 
 export interface OptionsState {
@@ -165,11 +165,69 @@ export function Server({ runner, view, form, edit, options, errors, saveLabel, b
   );
 }
 
+type WorkosSettings = Extract<SignInSettings, { kind: "workos" }>;
+const NO_WORKOS: WorkosSettings = { kind: "workos", clientId: "", organizationId: "", joinRole: "commenter", authkitDomain: "", name: "" };
+
+function WorkosPanel({ api, runner, view, form, edit, errors, stale, value, change }: Pick<SettingsProps, "api" | "runner" | "view" | "form" | "edit" | "errors"> & {
+  stale: boolean;
+  value: WorkosSettings;
+  change: (part: Partial<WorkosSettings>) => void;
+}) {
+  const site = `https://${form.domain}`;
+  return (
+    <Panel title="Your WorkOS account">
+      <p>In the WorkOS dashboard, add these two addresses under Redirects. Then copy the client ID and an API key from the same environment.</p>
+      <dl className="copy-list">
+        <CopyRow api={api} runner={runner} label="Redirect address" value={`${site}/auth/callback`} />
+        <CopyRow api={api} runner={runner} label="Sign-out redirect" value={`${site}/auth/login?signed_out=1`} />
+      </dl>
+      <LinkButton api={api} link="workos-keys" runner={runner}>Open the API keys page</LinkButton>
+      <TextField label="Client ID" value={value.clientId} error={errors.clientId} onChange={(clientId) => change({ clientId })} />
+      <TextField
+        label="API key" secret value={form.clientSecret ?? ""} error={errors.clientSecret}
+        hint={stale
+          ? "The client ID is new, so the saved key does not fit any more. Enter the new one."
+          : view.hasClientSecret ? "A key is saved. Leave this empty to keep it." : undefined}
+        onChange={(clientSecret) => edit({ clientSecret: clientSecret || undefined })}
+      />
+      <TextField
+        label="Organization ID (optional)" placeholder="org_…" value={value.organizationId} error={errors.organizationId}
+        hint="Everyone in this WorkOS organization can sign in without an invitation, and loses access when they are removed from it. This is what SAML and SCIM need. Leave it empty to invite people yourself."
+        onChange={(organizationId) => change({ organizationId })}
+      />
+      <LinkButton api={api} link="workos-organizations" runner={runner}>Open the organizations page</LinkButton>
+      {value.organizationId.trim() !== "" && (
+        <SelectField
+          label="New people can" value={value.joinRole} error={undefined}
+          hint="You can change each person's role later, in DraftMesh."
+          choices={[{ value: "commenter", label: "Read and comment" }, { value: "editor", label: "Read, comment and edit" }]}
+          onChange={(role) => change({ joinRole: role === "editor" ? "editor" : "commenter" })}
+        />
+      )}
+      <TextField
+        label="AuthKit domain (optional)" placeholder="example.authkit.app" value={value.authkitDomain} error={errors.authkitDomain}
+        hint={`Lets AI tools sign in through WorkOS. In WorkOS, also turn on client registration for MCP and add ${site}/mcp as a resource indicator.`}
+        onChange={(authkitDomain) => change({ authkitDomain })}
+      />
+      <TextField
+        label="Button name" placeholder="WorkOS" value={value.name} error={errors.oidcName}
+        hint="Shown on the sign-in page, such as the name of your organization." onChange={(name) => change({ name })}
+      />
+      {view.hasResources && view.settings.signIn.kind !== "workos" && (
+        <Panel tone="warn" title="Before you switch a running server">
+          <p>Passwords stop working. Each person keeps their account when their WorkOS email address is the same as the one they use now, so check the owner's address first.</p>
+        </Panel>
+      )}
+    </Panel>
+  );
+}
+
 export function SignIn({ api, runner, view, form, edit, errors, saveLabel, back, onSave }: SettingsProps) {
   const saved = view.settings.signIn;
   const [oidc, setOidc] = useState(
     form.signIn.kind === "oidc" ? form.signIn : saved.kind === "oidc" ? saved : { kind: "oidc" as const, issuer: "", clientId: "", name: "" },
   );
+  const [workos, setWorkos] = useState(form.signIn.kind === "workos" ? form.signIn : saved.kind === "workos" ? saved : NO_WORKOS);
   const [image, setImage] = useState(form.image.kind === "custom" ? form.image.image : "");
   const on = form.signIn.kind === "oidc";
   const stale = secretIsStale(view, form);
@@ -178,10 +236,20 @@ export function SignIn({ api, runner, view, form, edit, errors, saveLabel, back,
     setOidc(next);
     edit({ signIn: next });
   };
+  const changeWorkos = (part: Partial<WorkosSettings>) => {
+    const next = { ...workos, ...part };
+    setWorkos(next);
+    edit({ signIn: next });
+  };
   const save = () => {
-    const signIn = on
+    const signIn: SignInSettings = on
       ? { ...oidc, issuer: oidc.issuer.trim(), clientId: oidc.clientId.trim(), name: oidc.name.trim() || "Single sign-on" }
-      : { kind: "builtin" as const };
+      : form.signIn.kind === "workos"
+        ? {
+            ...workos, clientId: workos.clientId.trim(), organizationId: workos.organizationId.trim(),
+            authkitDomain: cleanDomain(workos.authkitDomain), name: workos.name.trim() || "WorkOS",
+          }
+        : { kind: "builtin" };
     onSave({ signIn, image: form.image.kind === "custom" ? { kind: "custom", image: image.trim() } : form.image });
   };
   return (
@@ -191,12 +259,20 @@ export function SignIn({ api, runner, view, form, edit, errors, saveLabel, back,
     >
       <RadioCards
         legend="Sign-in" hideLegend value={form.signIn.kind} error={errors.signIn}
-        onChange={(kind) => edit({ signIn: kind === "oidc" ? oidc : { kind: "builtin" } })}
+        // A secret typed for one provider is never sent to another.
+        onChange={(kind) => edit({ signIn: kind === "oidc" ? oidc : kind === "workos" ? workos : { kind: "builtin" }, clientSecret: undefined })}
         choices={[
           { value: "builtin", title: "Email and password", badge: "Recommended", text: "People get an account on your server. Nothing else to set up." },
           { value: "oidc", title: "Single sign-on", text: "People use the accounts your organization already has, through any provider that supports OpenID Connect." },
+          { value: "workos", title: "WorkOS", text: "For larger organizations: SAML sign-in, and access that follows your company directory (SCIM). Needs a WorkOS account." },
         ]}
       />
+      {form.signIn.kind === "workos" && (
+        <WorkosPanel
+          api={api} runner={runner} view={view} form={form} edit={edit} errors={errors} stale={stale}
+          value={workos} change={changeWorkos}
+        />
+      )}
       {on && (
         <Panel title="Your identity provider">
           <p>Create a web application at your identity provider. Give it this redirect address, then copy its details here.</p>

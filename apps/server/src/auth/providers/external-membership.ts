@@ -182,7 +182,7 @@ export function displayNameFor(identity: ExternalIdentity, email: string): strin
  * characters (U+212A KELVIN SIGN, U+0130, non-ASCII capitals) onto other strings; the IdP verified one
  * exact string, so a distinct address must never be matched to a member or invite by folding.
  */
-function foldsOnlyAscii(raw: unknown, normalised: string): boolean {
+export function foldsOnlyAscii(raw: unknown, normalised: string): boolean {
   if (typeof raw !== "string") return false;
   return raw.trim().replace(/[A-Z]/g, (c) => c.toLowerCase()) === normalised;
 }

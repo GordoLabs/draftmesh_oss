@@ -113,7 +113,7 @@ export function railStep(view: DeploymentView, screen: Screen): StepId | null {
 const FIELD_STEP: Record<string, ConfigStep> = {
   domain: "address", dnsZone: "address", dnsHost: "address",
   region: "server", zone: "server", size: "server", diskGb: "server", name: "server",
-  signIn: "signin", issuer: "signin", clientId: "signin", oidcName: "signin", clientSecret: "signin", image: "signin",
+  signIn: "signin", issuer: "signin", clientId: "signin", oidcName: "signin", organizationId: "signin", authkitDomain: "signin", clientSecret: "signin", image: "signin",
 };
 
 export interface SortedErrors {
@@ -205,9 +205,10 @@ export function numberErrors(target: TargetId, input: SettingsInput): FieldError
 
 /** The saved client secret belongs to another provider or client than the one in the form. */
 export function secretIsStale(view: DeploymentView, { signIn }: Pick<SettingsInput, "signIn">): boolean {
-  if (!view.hasClientSecret || signIn.kind !== "oidc") return false;
+  if (!view.hasClientSecret || signIn.kind === "builtin") return false;
   const saved = view.settings.signIn;
-  return saved.kind !== "oidc" || saved.issuer !== signIn.issuer.trim() || saved.clientId !== signIn.clientId.trim();
+  if (saved.kind !== signIn.kind || saved.clientId !== signIn.clientId.trim()) return true;
+  return saved.kind === "oidc" && signIn.kind === "oidc" && saved.issuer !== signIn.issuer.trim();
 }
 
 /** An empty secret keeps the saved one, unless that one belongs to another provider or client. */

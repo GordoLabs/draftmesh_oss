@@ -31,6 +31,7 @@ import type { MemberRecord, MetaStore, WorkspaceRecord } from "@draftmesh/platfo
 import type { AuthProvider, AuthProviderContext } from "@draftmesh/server/auth/provider";
 import { createNoneAuthProvider } from "@draftmesh/server/auth/providers/none";
 import { createBuiltinAuthProvider } from "@draftmesh/server/auth/providers/builtin";
+import type { DirectorySync } from "@draftmesh/server/auth/providers/directory-sync";
 import type { ExternalAuthProvider, WorkosSdkLike } from "@draftmesh/server/auth/providers/external-types";
 import { createOssDocAccess } from "@draftmesh/server/docs/doc-access";
 import type { OssCommit, OssDocAccess } from "@draftmesh/server/docs/doc-access-types";
@@ -54,7 +55,7 @@ import { createOssMentionables } from "./mentionables.js";
 import { createSessionSockets } from "./session-sockets.js";
 import { storeLoaders } from "./store-loaders.js";
 import { createStoreRegistry } from "./store-url.js";
-import { ConfigError, type OssConfig, type OssFront, type OssMcpOAuth, type OssServerHandle, type StoreRegistry } from "./types.js";
+import { ConfigError, type InstanceAdmin, type OssConfig, type OssFront, type OssMcpOAuth, type OssServerHandle, type StoreRegistry } from "./types.js";
 import { isPackagedBuild, resolveWebDist } from "./web-dist.js";
 import { gateWorkspaceFacts } from "./workspace-facts-gate.js";
 
@@ -178,6 +179,7 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
   let host: HostHandle | undefined;
   let sweep: SessionSweep | undefined;
   let cliAuthorize: CliAuthorizeHandle | undefined;
+  let directory: DirectorySync | undefined;
   /** One file.changed per path, plus a paths.changed when the set of listable paths moved. */
   const broadcastCommit = (ws: string, commit: OssCommit): void => {
     const events = hub;
@@ -192,6 +194,7 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
   const releaseAll = (): Promise<void> =>
     closeAll([
       sweep !== undefined ? () => sweep!.stop() : undefined,
+      directory !== undefined ? () => directory!.stop() : undefined,
       host !== undefined ? () => host!.close() : undefined,
       hub !== undefined ? () => hub!.close() : undefined,
       access !== undefined ? () => access!.close() : undefined,
@@ -302,6 +305,8 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
         sessionSockets.closeSession(sessionId);
       },
     };
+    // Assigned in step 8; nothing asks before the server listens.
+    let admin: InstanceAdmin;
     let noneOwner: (() => Promise<MemberRecord>) | undefined;
     if (providerKind === "none") {
       const none = createNoneAuthProvider(ctx, { ownerDisplayName: opts.ownerDisplayName ?? defaultOwnerDisplayName() });
@@ -332,29 +337,37 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
     } else if (providerKind === "workos") {
       const cfg = config.auth.workos;
       if (cfg === undefined) throw new ConfigError("auth.provider workos needs an auth.workos block (clientId and apiKey).");
-      const [{ createWorkosUpstream }, { createExternalAuthProvider }] = await Promise.all([
+      const [{ createWorkosUpstream }, { createExternalAuthProvider }, { createDirectorySync }] = await Promise.all([
         import("@draftmesh/server/auth/providers/workos"),
         import("@draftmesh/server/auth/providers/external"),
+        import("@draftmesh/server/auth/providers/directory-sync"),
       ]);
-      provider = createExternalAuthProvider(
-        ctx,
-        createWorkosUpstream(cfg, {
-          ...(opts.authDeps?.loadWorkosSdk !== undefined ? { loadSdk: opts.authDeps.loadWorkosSdk } : {}),
-          ...(opts.authDeps?.fetch !== undefined ? { fetch: opts.authDeps.fetch } : {}),
-        }),
-        {
-          requireVerifiedEmail: true,
-          trustedProxy: config.server.trustedProxy,
-          allowRegistration: config.auth.allowRegistration,
-        },
-      );
+      const upstream = createWorkosUpstream(cfg, {
+        ...(opts.authDeps?.loadWorkosSdk !== undefined ? { loadSdk: opts.authDeps.loadWorkosSdk } : {}),
+        ...(opts.authDeps?.fetch !== undefined ? { fetch: opts.authDeps.fetch } : {}),
+      });
+      if (upstream.directory !== undefined) {
+        directory = createDirectorySync({
+          meta: metaStore,
+          directory: upstream.directory,
+          subjectNamespace: upstream.subjectNamespace,
+          revokeCredentials: (memberId, at) => admin.revokeMemberCredentials(memberId, at),
+          log,
+        });
+      }
+      provider = createExternalAuthProvider(ctx, upstream, {
+        requireVerifiedEmail: true,
+        trustedProxy: config.server.trustedProxy,
+        allowRegistration: config.auth.allowRegistration,
+        ...(directory !== undefined ? { directory } : {}),
+      });
     } else {
       throw new ConfigError(`Unknown auth.provider "${String(providerKind)}"; use none, builtin, oidc or workos.`);
     }
     const authProvider = provider;
 
     // 8. Instance admin, its routes, the MCP door, the internal bearer.
-    const admin = createInstanceAdmin({
+    admin = createInstanceAdmin({
       meta: metaStore,
       publicOrigin,
       providerKind,
@@ -533,6 +546,8 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
     // 10. Boot hooks that need the port (builtin prints its setup link now), and the expired-session
     //     sweep (once now, then hourly on an unref'd timer; a failure never refuses boot).
     await authProvider.start();
+    // In the background: a slow identity provider must not hold up the boot.
+    directory?.start();
     sweep = startSessionSweep(metaStore, { log });
     await sweep.initial;
     const origin = publicOrigin();

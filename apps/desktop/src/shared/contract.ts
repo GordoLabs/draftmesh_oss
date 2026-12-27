@@ -82,7 +82,18 @@ export interface TargetOptions {
 
 export type SignInSettings =
   | { kind: "builtin" }
-  | { kind: "oidc"; issuer: string; clientId: string; name: string };
+  | { kind: "oidc"; issuer: string; clientId: string; name: string }
+  | {
+      kind: "workos";
+      clientId: string;
+      /** Its people join on their own and lose access with it. "" leaves joining to invites. */
+      organizationId: string;
+      /** The role they join with. */
+      joinRole: "editor" | "commenter";
+      /** Lets AI tools sign in through WorkOS too. "" leaves that off. */
+      authkitDomain: string;
+      name: string;
+    };
 
 export type ImageSettings =
   /** Built on the server from the source commit this deployment is pinned to. */
@@ -110,12 +121,12 @@ export interface DeploymentSettings {
   image: ImageSettings;
 }
 
-/** `clientSecret`: undefined keeps the stored one, "" clears it. */
+/** `clientSecret`: undefined keeps the stored one, "" clears it. For WorkOS it is the API key. */
 export interface SettingsInput extends DeploymentSettings {
   clientSecret?: string;
 }
 
-/** Field name (a key of SettingsInput, or "issuer" | "clientId" | "oidcName" | "image") to message. */
+/** Field name (a key of SettingsInput, or "issuer" | "clientId" | "oidcName" | "organizationId" | "authkitDomain" | "image") to message. */
 export type FieldErrors = Record<string, string>;
 
 export interface UserError {
@@ -288,7 +299,7 @@ export interface AppInfo {
 export const LINK_IDS = [
   "do-signup", "do-token", "aws-signup", "aws-keys", "aws-pricing", "gcp-signup", "gcp-service-accounts",
   "gcp-compute-api", "gcp-pricing", "deployment-guide",
-  "cloudflare-tokens", "godaddy-tokens", "hetzner-console", "porkbun-keys",
+  "workos-keys", "workos-organizations", "cloudflare-tokens", "godaddy-tokens", "hetzner-console", "porkbun-keys",
 ] as const;
 export type LinkId = (typeof LINK_IDS)[number];
 

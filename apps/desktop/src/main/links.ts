@@ -12,6 +12,8 @@ export const LINKS: Record<LinkId, string> = {
   "gcp-compute-api": "https://console.cloud.google.com/apis/library/compute.googleapis.com",
   "gcp-pricing": "https://cloud.google.com/products/compute/pricing",
   "deployment-guide": "https://github.com/GordoLabs/draftmesh_oss/blob/main/docs/deployment.md",
+  "workos-keys": "https://dashboard.workos.com/api-keys",
+  "workos-organizations": "https://dashboard.workos.com/organizations",
   "cloudflare-tokens": "https://dash.cloudflare.com/profile/api-tokens",
   "godaddy-tokens": "https://developer.godaddy.com/personal-access-token",
   "hetzner-console": "https://console.hetzner.com/projects",

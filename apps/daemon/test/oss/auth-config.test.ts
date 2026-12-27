@@ -204,12 +204,19 @@ describe("auth.oidc", () => {
 });
 
 describe("auth.workos", () => {
+  it("refuses an organization id or join role it cannot use", async () => {
+    for (const bad of ["client_123", "org_", "org_a b", "https://example.com"]) {
+      expect((await refusal({ env: { ...WORKOS_MIN, DRAFTMESH_WORKOS_ORGANIZATION_ID: bad } })).message).toContain("auth.workos.organizationId");
+    }
+    expect((await refusal({ env: { ...WORKOS_MIN, DRAFTMESH_WORKOS_JOIN_ROLE: "owner" } })).message).toContain("must be editor or commenter");
+  });
+
   it("loads the required keys from env with every default", async () => {
     const cfg = await load({ env: WORKOS_MIN });
     expect(cfg.auth).toEqual({
       allowRegistration: false,
       provider: "workos",
-      workos: { clientId: "client_123", apiKey: "sk_test_abc", authkitDomain: null, endSessionOnLogout: true, name: "WorkOS" },
+      workos: { clientId: "client_123", apiKey: "sk_test_abc", authkitDomain: null, endSessionOnLogout: true, name: "WorkOS", organizationId: null, joinRole: "commenter" },
     });
     expect(cfg.auth.oidc).toBeUndefined();
   });
@@ -224,10 +231,13 @@ describe("auth.workos", () => {
       "    authkitDomain: Example.AuthKit.app",
       "    endSessionOnLogout: false",
       "    name: Acme",
+      "    organizationId: org_example",
+      "    joinRole: editor",
       "",
     ].join("\n");
     expect((await load({ yaml })).auth.workos).toEqual({
       clientId: "client_file", apiKey: "sk_file", authkitDomain: "example.authkit.app", endSessionOnLogout: false, name: "Acme",
+      organizationId: "org_example", joinRole: "editor",
     });
     const cfg = await load({ env: { [WORKOS_ENV.clientId]: "client_env", [WORKOS_ENV.endSessionOnLogout]: "yes" } });
     expect(cfg.auth.workos!.clientId).toBe("client_env");

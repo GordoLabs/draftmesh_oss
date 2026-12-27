@@ -130,7 +130,7 @@ function Summary({ view, options, onEdit, disabled }: {
         ))}
         {row("Sign-in", "signin", (
           <>
-            {s.signIn.kind === "oidc" ? `Single sign-on (${s.signIn.name})` : "Email and password"}
+            {s.signIn.kind === "oidc" ? `Single sign-on (${s.signIn.name})` : s.signIn.kind === "workos" ? (s.signIn.name === "WorkOS" ? "WorkOS" : `WorkOS (${s.signIn.name})`) : "Email and password"}
             {s.image.kind === "custom" && <><br /><span className="muted">Custom image: {s.image.image}</span></>}
           </>
         ))}

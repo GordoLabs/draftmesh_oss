@@ -12,9 +12,9 @@
 # on this computer; a team server uses docker-compose.yml (Caddy + TLS).
 #
 # Two stages: `build` compiles the publishable package (pnpm build:package) and
-# packs it; `runtime` installs that tarball, plus pdfkit for PDF export at the
-# version the package's own manifest names, so the final image holds installed
-# packages and not the source tree. No build secrets, no credential
+# packs it; `runtime` installs that tarball, plus pdfkit for PDF export and
+# @workos-inc/node for WorkOS sign-in at the versions the package's own manifest
+# names, so the final image holds installed packages and not the source tree. No build secrets, no credential
 # ARGs, and --ignore-scripts on every npm install.
 # ---------------------------------------------------------------------------
 ARG NODE_IMAGE=node:26-trixie-slim@sha256:d1bc497dd8ceb2b022365a924f667bca16d1cfe64079911ede70f426a8346818
@@ -43,6 +43,8 @@ COPY --from=build /out/ /tmp/pkg/
 RUN npm install -g --ignore-scripts --omit=dev /tmp/pkg/draftmesh-*.tgz \
  && PDFKIT_VERSION="$(node -p "require('$(npm root -g)/draftmesh/package.json').peerDependencies.pdfkit")" \
  && npm install -g --ignore-scripts --omit=dev "pdfkit@$PDFKIT_VERSION" \
+ && WORKOS_VERSION="$(node -p "require('$(npm root -g)/draftmesh/package.json').peerDependencies['@workos-inc/node']")" \
+ && npm install -g --ignore-scripts --omit=dev "@workos-inc/node@$WORKOS_VERSION" \
  && rm -rf /tmp/pkg /root/.npm \
  && mkdir -p /data && chown node:node /data
 # No DRAFTMESH_AUTH_PROVIDER: a non-loopback bind with no provider named means

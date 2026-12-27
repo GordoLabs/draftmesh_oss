@@ -88,6 +88,40 @@ it("keeps to the names AWS allows a security group", () => {
   for (const name of ["sg", "sg-docs"]) expect(Object.keys(validateSettings("aws", settings({ ...aws, name })))).toEqual(["name"]);
 });
 
+describe("WorkOS sign-in", () => {
+  const workos = (over: Partial<Extract<SignInSettings, { kind: "workos" }>> = {}): SignInSettings => ({
+    kind: "workos", clientId: "client_example", organizationId: "org_example", joinRole: "editor", authkitDomain: "example.authkit.app", name: "Acme", ...over,
+  });
+
+  it("accepts good settings and marks the field that is wrong", () => {
+    const errors = (over: Parameters<typeof workos>[0], clientSecret = "sk_example") =>
+      Object.keys(validateSettings("server", settings({ signIn: workos(over), clientSecret })));
+    expect(errors({})).toEqual([]);
+    expect(errors({ organizationId: "", authkitDomain: "", name: "" })).toEqual([]);
+    expect(errors({ clientId: "" })).toEqual(["clientId"]);
+    expect(errors({ organizationId: "Acme" })).toEqual(["organizationId"]);
+    expect(errors({ authkitDomain: "https://example.authkit.app" })).toEqual(["authkitDomain"]);
+    expect(errors({ name: "Pat's" })).toEqual(["oidcName"]);
+    expect(errors({}, "sk example")).toEqual(["clientSecret"]);
+  });
+
+  it("gives the server its settings", () => {
+    const env = extraEnv(settings({ signIn: workos() }), "sk_example");
+    expect(env).toEqual({
+      DRAFTMESH_AUTH_PROVIDER: "workos",
+      DRAFTMESH_WORKOS_CLIENT_ID: "client_example",
+      DRAFTMESH_WORKOS_API_KEY: "sk_example",
+      DRAFTMESH_WORKOS_ORGANIZATION_ID: "org_example",
+      DRAFTMESH_WORKOS_JOIN_ROLE: "editor",
+      DRAFTMESH_WORKOS_AUTHKIT_DOMAIN: "example.authkit.app",
+      DRAFTMESH_WORKOS_NAME: "Acme",
+    });
+    expect(Object.keys(extraEnv(settings({ signIn: workos({ organizationId: "", authkitDomain: "", name: "" }) }), "sk_example")).sort()).toEqual([
+      "DRAFTMESH_AUTH_PROVIDER", "DRAFTMESH_WORKOS_API_KEY", "DRAFTMESH_WORKOS_CLIENT_ID",
+    ]);
+  });
+});
+
 describe("extraEnv", () => {
   it("is empty for builtin sign-in, and carries the oidc settings", () => {
     expect(extraEnv(settings(), "left over")).toEqual({});

@@ -31,13 +31,15 @@ How people sign in is set by `auth.provider` in `draftmesh.config.yml`:
 - **`none`**: there is no sign-in. Everyone who opens the server is the same local owner. The server only accepts connections from the computer it runs on in this mode.
 - **`builtin`**: people have accounts on this server. An owner invites them with invite links made in **Settings** → **Members**: choose **Editor** or **Commenter**, optionally add the person's email, and send them the link, which is shown once. They create their account from the link. To make someone an owner, change their role after they join.
 
-Other sign-in providers can be set in the same file; invite links work with every provider except `none`.
+Other sign-in providers can be set in the same file; invite links work with every provider except `none`. A server can also be tied to a company's directory: its people then join without an invite.
 
 People can also ask to join, if whoever runs the server turns that on with `auth.allowRegistration` in the same file. It is off by default. Requests appear in **Settings** → **Members**, where an owner approves each one as an **Editor** or **Commenter**, or declines it. Nobody can sign in before that. DraftMesh doesn't send email about requests, so tell the person once you've approved them. Each request has a code that the person was shown. Ask them for it, and approve only the request with the same code: anyone can type someone else's email address.
 
 ## Disabling a member
 
 In **Settings** → **Members**, an owner can disable a member. Disabling signs them out and revokes their tokens. An owner can enable them again later. You can't disable yourself.
+
+On a server tied to a company's directory, someone removed from it is disabled in the same way, within a few minutes.
 
 ## The policy file
 

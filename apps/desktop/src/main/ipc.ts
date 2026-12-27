@@ -100,7 +100,13 @@ const settings: Check<SettingsInput> = obj({
   dnsZone: text,
   dnsHost,
   onlyCloudflare: bool,
-  signIn: any(obj({ kind: oneOf("builtin") }), obj({ kind: oneOf("oidc"), issuer: text, clientId: text, name: text })),
+  signIn: any(
+    obj({ kind: oneOf("builtin") }),
+    obj({ kind: oneOf("oidc"), issuer: text, clientId: text, name: text }),
+    obj({
+      kind: oneOf("workos"), clientId: text, organizationId: text, joinRole: oneOf("editor", "commenter"), authkitDomain: text, name: text,
+    }),
+  ),
   image: any(obj({ kind: oneOf("release") }), obj({ kind: oneOf("custom"), image: text })),
   clientSecret: optional(secret),
 });
