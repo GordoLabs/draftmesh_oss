@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { AppInfo, DeployerApi, DeploymentView, FieldErrors, SettingsInput, SignInSettings, TargetOptions, UserError } from "../../shared/contract";
 import { cleanDomain, matchZone, secretIsStale, sizeText, TARGETS, usableSizes, usd } from "../steps";
-import { Checkbox, CopyRow, LinkButton, Page, Panel, RadioCards, SelectField, TextField, type PageAction, type Runner } from "../ui";
+import { Checkbox, LinkButton, Page, Panel, RadioCards, SelectField, TextField, type PageAction, type Runner } from "../ui";
 import { DnsChoice, useDnsChoice } from "./dns";
 import { SsoPanel, useSso } from "./sso";
 
@@ -174,14 +174,9 @@ function WorkosPanel({ api, runner, view, form, edit, errors, stale, value, chan
   value: WorkosSettings;
   change: (part: Partial<WorkosSettings>) => void;
 }) {
-  const site = `https://${form.domain}`;
   return (
     <Panel title="Your WorkOS account">
-      <p>In the WorkOS dashboard, add these two addresses under Redirects. Then copy the client ID and an API key from the same environment.</p>
-      <dl className="copy-list">
-        <CopyRow api={api} runner={runner} label="Redirect address" value={`${site}/auth/callback`} />
-        <CopyRow api={api} runner={runner} label="Sign-out redirect" value={`${site}/auth/login?signed_out=1`} />
-      </dl>
+      <p>In the WorkOS dashboard, copy the client ID and an API key from the same environment. When you deploy, the app uses the key to add the addresses of {form.domain || "your site"} to WorkOS.</p>
       <LinkButton api={api} link="workos-keys" runner={runner}>Open the API keys page</LinkButton>
       <TextField label="Client ID" value={value.clientId} error={errors.clientId} onChange={(clientId) => change({ clientId })} />
       <TextField
@@ -207,7 +202,7 @@ function WorkosPanel({ api, runner, view, form, edit, errors, stale, value, chan
       )}
       <TextField
         label="AuthKit domain (optional)" placeholder="example.authkit.app" value={value.authkitDomain} error={errors.authkitDomain}
-        hint={`Lets AI tools sign in through WorkOS. In WorkOS, also turn on client registration for MCP and add ${site}/mcp as a resource indicator.`}
+        hint={`Lets AI tools sign in through WorkOS. In WorkOS, also turn on client registration for MCP, under Connect and then Configuration. The app adds the address for AI tools.`}
         onChange={(authkitDomain) => change({ authkitDomain })}
       />
       <TextField

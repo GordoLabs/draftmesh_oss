@@ -67,6 +67,8 @@ export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDep
     lead: "proxy" as ProxyLead,
     /** The answers of opensThroughProxy, in order; then true. */
     opens: [] as boolean[],
+    /** What WorkOS does not have yet, and what the key may not look up, by kind. */
+    workos: { add: ["redirect", "signOut"], byHand: [] } as { add: string[]; byHand: string[] },
   };
 
   const store: DeploymentStore = {
@@ -165,6 +167,13 @@ export function setup(records: DeploymentRecord[] = [], over: Partial<ManagerDep
     store, terraform, finisher, onboarding,
     targets: { digitalocean: adapter("digitalocean"), aws: adapter("aws"), gcp: adapter("gcp"), server: adapter("server") },
     dns: providers,
+    workos: {
+      check: async (key, addresses) => {
+        log.push(`workos check ${key}`);
+        return { add: addresses.filter((a) => state.workos.add.includes(a.kind)), byHand: addresses.filter((a) => state.workos.byHand.includes(a.kind)) };
+      },
+      add: async (_key, addresses) => void log.push(`workos add ${addresses.map((a) => a.uri).join(" ")}`),
+    },
     detectDns: async () => null,
     validateSettings: () => state.fields,
     extraEnv: (s, secret): Record<string, string> => (s.signIn.kind === "oidc" ? { SECRET: secret ?? "none" } : {}),

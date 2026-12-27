@@ -491,7 +491,7 @@ describe("settings", () => {
     await user.type(screen.getByLabelText("Client secret"), "example");
     await user.click(screen.getByRole("radio", { name: "WorkOS" }));
     expect(screen.getByLabelText<HTMLInputElement>("API key").value).toBe("");
-    expect(screen.getByText("https://docs.example.com/auth/login?signed_out=1")).toBeTruthy();
+    expect(wording()).toContain("the app uses the key to add the addresses of docs.example.com to WorkOS");
     expect(screen.queryByLabelText("New people can")).toBeNull();
     await user.type(screen.getByLabelText("Client ID"), "client_example");
     await user.type(screen.getByLabelText("API key"), "sk_example");
@@ -505,6 +505,14 @@ describe("settings", () => {
       signIn: { kind: "workos", clientId: "client_example", organizationId: "org_example", joinRole: "editor", authkitDomain: "example.authkit.app", name: "WorkOS" },
     });
     expect(wording()).toContain("WorkOS");
+  });
+
+  it("shows what it adds to WorkOS, and what the user has to check there", async () => {
+    await openView(preview("review-workos"));
+    expect(screen.getByText("https://docs.example.com/auth/callback")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Copy redirect address" })).toBeNull();
+    expect(screen.getByText("Check WorkOS before you deploy")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Copy resource indicator/ })).toBeTruthy();
   });
 
   it("keeps the plan while a choice is only looked at, and asks for a new one after a change", async () => {

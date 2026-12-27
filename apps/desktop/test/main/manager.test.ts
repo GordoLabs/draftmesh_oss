@@ -936,6 +936,61 @@ describe("leaving changes", () => {
       .toMatchObject({ ok: false, fields: { signIn: expect.stringContaining("Update it first") } });
   });
 
+  describe("WorkOS addresses", () => {
+    const signIn = { kind: "workos" as const, clientId: "x", organizationId: "", joinRole: "commenter" as const, authkitDomain: "", name: "" };
+    const ADDED = `workos add https://${DOMAIN}/auth/callback https://${DOMAIN}/auth/login?signed_out=1`;
+    const switched = async (over: object = {}) => {
+      const s = setup([record()]);
+      Object.assign(s.state, { plan: [change("digitalocean_droplet", "replace")] }, over);
+      await s.manager.saveSettings("one", input({ signIn, clientSecret: "new-fake-secret" }));
+      s.log.length = 0;
+      await s.manager.plan("one");
+      await s.manager.idle("one");
+      return s;
+    };
+
+    it("are shown in the review and added before the server changes", async () => {
+      const s = await switched();
+      expect((await s.view()).review?.workos).toMatchObject({ add: [{ kind: "redirect" }, { kind: "signOut" }], byHand: [] });
+      expect(s.log).toContain("workos check new-fake-secret");
+      expect(s.log).not.toContain(ADDED);
+      await s.manager.apply("one");
+      await s.manager.idle("one");
+      expect(s.log.filter((l) => l === ADDED || l === "apply")).toEqual([ADDED, "apply"]);
+
+      // It has them now: a change of something else asks nothing. Another address does.
+      s.log.length = 0;
+      await s.manager.saveSettings("one", input({ signIn, size: "s-4vcpu-8gb" }));
+      await s.manager.plan("one");
+      await s.manager.idle("one");
+      expect((await s.view()).review?.workos).toBeNull();
+      expect(s.log.join()).not.toContain("workos");
+      await s.manager.saveSettings("one", input({ signIn, domain: "wiki.example.com" }));
+      await s.manager.plan("one");
+      await s.manager.idle("one");
+      expect((await s.view()).review?.workos?.add[0]?.uri).toBe("https://wiki.example.com/auth/callback");
+    });
+
+    it("leave the running server alone when WorkOS refuses them", async () => {
+      const s = await switched();
+      s.deps.workos.add = async () => { throw boom("WorkOS did not accept the API key."); };
+      await s.manager.apply("one");
+      await s.manager.idle("one");
+      expect(s.log).not.toContain("apply");
+      expect(await s.view()).toMatchObject({ stage: "failed", error: { title: "WorkOS did not accept the API key." } });
+      expect(s.saved.get("one")).toMatchObject({ applied: true, ready: true, settings: { signIn: { kind: "builtin" } } });
+    });
+
+    it("do not hold up a deployment whose key may not look them up", async () => {
+      const s = await switched({ workos: { add: [], byHand: ["redirect", "signOut"] } });
+      expect((await s.view()).review?.workos?.byHand).toHaveLength(2);
+      await s.manager.apply("one");
+      await s.manager.idle("one");
+      expect(s.log).toContain("apply");
+      expect(s.log.join()).not.toContain("workos add");
+    });
+  });
+
   it("asks again for a lost client secret whose new value was dropped", async () => {
     const oidc = { signIn: { kind: "oidc" as const, issuer: "https://id.example.com", clientId: "x", name: "" } };
     const s = setup([record({ settings: input(oidc) })]);

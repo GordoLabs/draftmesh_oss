@@ -19,6 +19,7 @@ import { createTargets, extraEnv, listAwsProfiles, validateSettings } from "../t
 import { serveAsset } from "./assets";
 import { CALL_NAMES, CHANGED, REMOVED, channelOf, dispatch, isTrustedSender } from "./ipc";
 import { createManager, type Manager } from "./manager";
+import { createWorkosSetup } from "../signin/workos";
 import { APP_ORIGIN, APP_SCHEME } from "./origin";
 import { createPicker } from "./picker";
 
@@ -142,6 +143,7 @@ function buildManager(): Manager {
     terraform: createTerraform({ toolsDir: join(data, "tools"), fetchFn: (input, init) => net.fetch(input as string, init) }),
     targets: createTargets(),
     dns: createDnsProviders(),
+    workos: createWorkosSetup(),
     detectDns: (domain) => detectDns(resolveNs, domain),
     onboarding: createOnboarding(),
     finisher: createFinisher({ ssh }),
