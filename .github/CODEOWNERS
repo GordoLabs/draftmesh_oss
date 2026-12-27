@@ -6,6 +6,7 @@
 /scripts/ci/                                   @GordoLabs
 /deploy/                                       @GordoLabs
 
+/scripts/release-image.sh                      @GordoLabs
 /scripts/release-npm.sh                        @GordoLabs
 /scripts/npm-release-plan.mjs                  @GordoLabs
 /scripts/npm-package-smoke.mjs                 @GordoLabs

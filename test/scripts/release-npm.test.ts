@@ -246,6 +246,7 @@ describe("release-npm.sh --publish", () => {
     const r = released(env).run(["--publish"], "y\ny\n");
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain('git tag -a v1.0.0 head -m "draftmesh 1.0.0"\n  git push origin v1.0.0\n');
+    expect(r.stdout).toContain("\n  scripts/release-image.sh 1.0.0\n");
     expect(r.calls).not.toMatch(/git (tag|push)/u);
     // A dry run published nothing, so there is nothing to tag.
     expect(released(env).run(["--publish", "--dry-run"], "").stdout).not.toContain("git tag");

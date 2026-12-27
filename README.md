@@ -20,7 +20,8 @@ editor, keeps review threads beside the text, and gives agents the same door thr
 
 Needs Node ≥ 24.11.
 
-- **The image.** Until the image is published, build it from this repo:
+- **The image.** `ghcr.io/gordolabs/draftmesh_oss` runs on x86-64 and ARM computers. `latest` is the newest
+  release; use a version tag such as `:1.0.0` on a server you keep. To build it from this repo instead:
 
   ```sh
   docker build -t ghcr.io/gordolabs/draftmesh_oss .

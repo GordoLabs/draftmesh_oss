@@ -76,6 +76,14 @@ tree at that commit: the build records the commit only then.
 
 Maintainers publish; contributors never run `npm publish`.
 
+A release is made by hand: the npm package with `scripts/release-npm.sh`, then the container image of the same
+version with `scripts/release-image.sh`. To check the image a release would make, without publishing it, build
+and test it from the tarball you packed. This needs a Docker that can run both x86-64 and ARM images:
+
+```sh
+scripts/release-image.sh --rehearse /tmp/packs/draftmesh-<version>.tgz
+```
+
 ## 5. Pull requests
 
 - Branch from `main`.
