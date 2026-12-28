@@ -323,6 +323,24 @@ describe.skipIf(!dockerUp)("oidc against Keycloak (docker)", () => {
     expect(await host!.meta.members.getByEmail("eve@example.com")).toBeNull();
   }, 60_000);
 
+  it("someone refused can switch to another account while Keycloak still has their session", async (ctx) => {
+    if (skipReason !== null) ctx.skip();
+    const browser = new Browser();
+    const login = await browser.fetch(`${origin}/auth/login`);
+    const refused = await browser.fetch(await signInAtKeycloak(browser, login.headers.get("location")!, "eve", "eve-pass"));
+    expect(refused.status, "GET /auth/callback (eve)").toBe(403);
+
+    const again = await browser.fetch(`${origin}/auth/login?switch_account=1`);
+    // Keycloak asks for eve's password again, beside a "Restart login" button that leads to an empty form.
+    const asked = await browser.fetch(again.headers.get("location")!);
+    expect(asked.status, "GET keycloak login page").toBe(200);
+    const restart = /location\.href='(\/realms\/draftmesh\/login-actions\/restart[^']*)'/.exec(await asked.text());
+    expect(restart, "Restart login").not.toBeNull();
+    const landed = await browser.fetch(await signInAtKeycloak(browser, new URL(unescapeHtml(restart![1]!), kcBase).toString(), "ada", "ada-pass"));
+    expect(landed.status, "GET /auth/callback (ada)").toBe(303);
+    expect(browser.cookie(origin, "dm_session"), "dm_session cookie").toBeTruthy();
+  }, 60_000);
+
   it("a Keycloak access token with the configured audience is accepted on /mcp; a non-member's is 403", async (ctx) => {
     if (skipReason !== null) ctx.skip();
     const mint = async (username: string, password: string): Promise<string> => {

@@ -12,7 +12,7 @@ export interface ExternalIdentity {
   /** True only when the IdP explicitly says so (oidc email_verified === true or "true", or Entra's xms_edov; WorkOS user.emailVerified). */
   emailVerified: boolean;
   displayName: string | null;
-  /** Opaque value the upstream needs for RP-initiated sign-out (WorkOS session id `sid`). Never sent to the browser. */
+  /** Opaque value the upstream needs for RP-initiated sign-out (WorkOS session id `sid`). Reaches the browser only inside signOutUrl's answer. */
   sessionRef?: string;
 }
 
@@ -61,6 +61,8 @@ export interface UpstreamAuthorizationRequest {
   nonce: string;             // 43-char base64url (oidc sends it; workos ignores it)
   codeChallenge: string;     // base64url(sha256(verifier)), method S256
   loginHint?: string;        // a bound invite's email
+  /** Ask who is signing in, even when the IdP still has a session (someone who signed out or was refused). */
+  switchAccount?: boolean;
 }
 
 export interface UpstreamCompleteRequest {
@@ -95,8 +97,12 @@ export interface UpstreamIdentityProvider {
   authorizationUrl(input: UpstreamAuthorizationRequest): Promise<string>;
   /** Code exchange + every verification. Throws UpstreamAuthError on any failure. */
   completeSignIn(input: UpstreamCompleteRequest): Promise<ExternalIdentity>;
-  /** RP-initiated sign-out URL, or null (not configured / unsupported / no sessionRef needed but absent). Never throws. */
-  signOutUrl(input: { sessionRef: string | null; postLogoutRedirectUri: string }): Promise<string | null>;
+  /**
+   * RP-initiated sign-out URL, or null (not configured / unsupported / no sessionRef needed but absent). Never throws.
+   * `switchAccount`: for someone refused who wants another account. An upstream whose authorizationUrl can't
+   * ask for one answers even when signing out of DraftMesh is configured to leave its session alone.
+   */
+  signOutUrl(input: { sessionRef: string | null; postLogoutRedirectUri: string; switchAccount?: boolean }): Promise<string | null>;
   /** null → /mcp is bearer-only. May turn non-null after a late discovery success. Never throws. */
   mcpAuthorizationServer(input: { resourceUri: string }): Promise<McpAuthorizationServer | null>;
   /** Absent: people join by invite (or by asking) only, and nobody is removed from here. */
