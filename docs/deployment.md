@@ -53,7 +53,7 @@ is created until you delete it. The app shows a monthly price when the provider 
 4. **Server.** Region, size and disk. A server you already have skips this step. The app builds DraftMesh on
    the server, which needs 4 GB of memory.
 5. **Sign-in.** Email and password, your own identity provider (OpenID Connect), or
-   [WorkOS](configuration.md#workos). For WorkOS, the app adds the server's redirect addresses to your WorkOS
+   [WorkOS](workos.md). For WorkOS, the app adds the server's redirect addresses to your WorkOS
    environment when you deploy. It never removes one, also not when you change the address or delete the server.
 6. **Review.** What will be created, changed or removed. No server has been created or changed up to here,
    and none is until you agree.
@@ -428,7 +428,7 @@ app has the same steps in its sign-in step. The stock image includes PDF
 export and WorkOS sign-in but not the other optional packages, so the `s3://` and `postgres://` stores are
 not available in it.
 
-For [WorkOS](configuration.md#workos), SAML and SCIM included:
+For [WorkOS](workos.md), SAML and SCIM included:
 
 ```sh
 export TF_VAR_extra_env='{"DRAFTMESH_AUTH_PROVIDER":"workos","DRAFTMESH_WORKOS_CLIENT_ID":"client_example","DRAFTMESH_WORKOS_API_KEY":"...","DRAFTMESH_WORKOS_ORGANIZATION_ID":"org_example"}'

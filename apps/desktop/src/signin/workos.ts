@@ -25,7 +25,7 @@ export function createWorkosSetup(fetchFn: typeof fetch = fetch): WorkosSetup {
   /** The body of a 2xx reply, or null when WorkOS does not let this key do it. */
   async function call(apiKey: string, path: string, body?: object): Promise<any> {
     const key = apiKey.trim();
-    const refused = () => fail("WorkOS did not accept the API key.", "Go to the sign-in settings and enter a key from the same environment as the client ID.");
+    const refused = () => fail("WorkOS did not accept the API key.", "Go to the sign-in settings and enter a key of the same application as the client ID.");
     // A character no header can carry would otherwise look like a network failure.
     if (!/^[\x21-\x7e]+$/.test(key)) throw refused();
     const reply = await requestJson(fetchFn, "WorkOS", `${API}/${path}`, {

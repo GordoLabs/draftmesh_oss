@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { AppInfo, DeployerApi, DeploymentView, FieldErrors, SettingsInput, SignInSettings, SourceView, TargetOptions, UserError } from "../../shared/contract";
 import { cleanDomain, matchZone, secretIsStale, sizeText, TARGETS, usableSizes, usd, whatOf } from "../steps";
 import { Checkbox, LinkButton, Page, Panel, RadioCards, SelectField, TextField, type PageAction, type Runner } from "../ui";
+import { Instruction } from "./connect";
 import { DnsChoice, useDnsChoice } from "./dns";
 import { shortRepository } from "./source";
 import { SsoPanel, useSso } from "./sso";
@@ -180,41 +181,59 @@ function WorkosPanel({ api, runner, view, form, edit, errors, stale, value, chan
   const deployer = view.product === "deployer";
   return (
     <Panel title="Your WorkOS account">
-      <p>In the WorkOS dashboard, copy the client ID and an API key from the same environment. When you deploy, the app uses the key to add the addresses of {form.domain || "your site"} to WorkOS.</p>
-      <LinkButton api={api} link="workos-keys" runner={runner}>Open the API keys page</LinkButton>
-      <TextField label="Client ID" value={value.clientId} error={errors.clientId} onChange={(clientId) => change({ clientId })} />
-      <TextField
-        label="API key" secret value={form.clientSecret ?? ""} error={errors.clientSecret}
-        hint={stale
-          ? "The client ID is new, so the saved key does not fit any more. Enter the new one."
-          : view.hasClientSecret ? "A key is saved. Leave this empty to keep it." : undefined}
-        onChange={(clientSecret) => edit({ clientSecret: clientSecret || undefined })}
-      />
-      <TextField
-        label="Organization ID (optional)" placeholder="org_…" value={value.organizationId} error={errors.organizationId}
-        hint="Everyone in this WorkOS organization can sign in without an invitation, and loses access when they are removed from it. This is what SAML and SCIM need. Leave it empty to invite people yourself."
-        onChange={(organizationId) => change({ organizationId })}
-      />
-      <LinkButton api={api} link="workos-organizations" runner={runner}>Open the organizations page</LinkButton>
-      {value.organizationId.trim() !== "" && (
-        <SelectField
-          label="New people can" value={value.joinRole} error={undefined}
-          hint={deployer
-            ? "Whoever may deploy can use every cloud account that is connected there. An owner can let each person in, or take access away, later."
-            : "You can change each person's role later, in DraftMesh."}
-          choices={deployer
-            ? [{ value: "commenter", label: "Wait until an owner lets them in" }, { value: "editor", label: "Deploy right away" }]
-            : [{ value: "commenter", label: "Read and comment" }, { value: "editor", label: "Read, comment and edit" }]}
-          onChange={(role) => change({ joinRole: role === "editor" ? "editor" : "commenter" })}
-        />
-      )}
-      {!deployer && (
-        <TextField
-          label="AuthKit domain (optional)" placeholder="example.authkit.app" value={value.authkitDomain} error={errors.authkitDomain}
-          hint="Lets AI tools sign in through WorkOS. In WorkOS, also turn on client registration for MCP, under Connect and then Configuration. The app adds the address for AI tools."
-          onChange={(authkitDomain) => change({ authkitDomain })}
-        />
-      )}
+      <LinkButton api={api} link="workos-guide" runner={runner}>Read the WorkOS setup guide</LinkButton>
+      <ol className="instructions">
+        <Instruction title="Choose the WorkOS environment">
+          <p>Use <b>Production</b> for a server people work on. WorkOS asks for a payment method before it turns that on. <b>Staging</b> is free, and only for trying things out.</p>
+          <p>If you also use WorkOS for another product, make a project for this server first. An API key can read and change everything in its environment.</p>
+        </Instruction>
+        <Instruction title="Create an API key and paste it here">
+          <p>On the API keys page, create a key and name it after this server. If WorkOS asks for an application, choose the one whose client ID you enter here. WorkOS shows a production key only once.</p>
+          <LinkButton api={api} link="workos-keys" runner={runner}>Open the API keys page</LinkButton>
+          <TextField label="Client ID" value={value.clientId} error={errors.clientId} onChange={(clientId) => change({ clientId })} />
+          <TextField
+            label="API key" secret value={form.clientSecret ?? ""} error={errors.clientSecret}
+            hint={stale
+              ? "The client ID is new, so the saved key does not fit any more. Enter the new one."
+              : view.hasClientSecret ? "A key is saved. Leave this empty to keep it." : "Starts with sk_. Use it only for this server."}
+            onChange={(clientSecret) => edit({ clientSecret: clientSecret || undefined })}
+          />
+          <p>When you deploy, the app uses the key to add the addresses of {form.domain || "your site"} to WorkOS. The server keeps using it, so don't delete it in WorkOS.</p>
+          <details>
+            <summary>Replace the key later</summary>
+            <p>Create a second key in WorkOS, enter it here and deploy. Check that you can sign in, then delete the old key in WorkOS. Do this when somebody who knew the key leaves, or when it may have leaked.</p>
+          </details>
+        </Instruction>
+        <Instruction title="Choose who gets in">
+          <TextField
+            label="Organization ID (optional)" placeholder="org_…" value={value.organizationId} error={errors.organizationId}
+            hint="Everyone in this WorkOS organization can sign in without an invitation, and loses access when they are removed from it. This is what SAML and SCIM need. Leave it empty to invite people yourself."
+            onChange={(organizationId) => change({ organizationId })}
+          />
+          <LinkButton api={api} link="workos-organizations" runner={runner}>Open the organizations page</LinkButton>
+          {value.organizationId.trim() !== "" && (
+            <SelectField
+              label="New people can" value={value.joinRole} error={undefined}
+              hint={deployer
+                ? "Whoever may deploy can use every cloud account that is connected there. An owner can let each person in, or take access away, later."
+                : "You can change each person's role later, in DraftMesh."}
+              choices={deployer
+                ? [{ value: "commenter", label: "Wait until an owner lets them in" }, { value: "editor", label: "Deploy right away" }]
+                : [{ value: "commenter", label: "Read and comment" }, { value: "editor", label: "Read, comment and edit" }]}
+              onChange={(role) => change({ joinRole: role === "editor" ? "editor" : "commenter" })}
+            />
+          )}
+        </Instruction>
+        {!deployer && (
+          <Instruction title="Let AI tools sign in (optional)">
+            <TextField
+              label="AuthKit domain (optional)" placeholder="example.authkit.app" value={value.authkitDomain} error={errors.authkitDomain}
+              hint="Lets AI tools sign in through WorkOS. In WorkOS, also turn on client registration for MCP, under Connect and then Configuration. The app adds the address for AI tools."
+              onChange={(authkitDomain) => change({ authkitDomain })}
+            />
+          </Instruction>
+        )}
+      </ol>
       <TextField
         label="Button name" placeholder="WorkOS" value={value.name} error={errors.oidcName}
         hint="Shown on the sign-in page, such as the name of your organization." onChange={(name) => change({ name })}

@@ -14,6 +14,7 @@ export const LINKS: Record<LinkId, string> = {
   "deployment-guide": "https://github.com/GordoLabs/draftmesh_oss/blob/main/docs/deployment.md",
   "workos-keys": "https://dashboard.workos.com/api-keys",
   "workos-organizations": "https://dashboard.workos.com/organizations",
+  "workos-guide": "https://github.com/GordoLabs/draftmesh_oss/blob/main/docs/workos.md",
   "entra-apps": "https://entra.microsoft.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade",
   "google-clients": "https://console.cloud.google.com/auth/clients",
   "cloudflare-tokens": "https://dash.cloudflare.com/profile/api-tokens",

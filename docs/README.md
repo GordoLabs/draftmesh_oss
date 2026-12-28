@@ -6,6 +6,8 @@ Start with the [project README](../README.md) for installing and running DraftMe
   override it. Read it before you run a server for more than one person.
 - [deployment.md](deployment.md): putting a server on a cloud or on your own Linux machine with the
   desktop app or with Terraform, running the Deployer as a server for your administrators, separate staging and production environments, and deploying from CI. Read it when a team will use your server.
+- [workos.md](workos.md): setting up WorkOS sign-in, and creating, storing and replacing its API key.
+  Read it before you choose WorkOS in the Deployer.
 - [agents.md](agents.md): connecting AI tools, adding agents, and their roles and tokens.
   Read it before you hand an agent access to your documents.
 - [adapters.md](adapters.md): the stores a workspace's documents can live in.
