@@ -561,6 +561,24 @@ describe("external provider: refusal pages", () => {
   }
 });
 
+describe("external provider: trying a different account after a refusal", () => {
+  it("ends the refused account's upstream session, and logs no reference to it", async () => {
+    const signOutUrl = "https://api.workos.test/logout?session_id=session_9&return_to=x";
+    const up = createFakeAuthUpstream({ kind: "workos", subjectNamespace: "workos:client_123", signOutUrl });
+    up.nextSignIn(identity({ subject: "user_09", email: "eve@example.com", sessionRef: "session_9" }));
+    const h = await startHarness({ upstream: up });
+    const res = (await h.browser().follow("/auth/login")).at(-1)!;
+    expect(res.status).toBe(403);
+    expect(res.body).toContain(`href="${escapeForTest(signOutUrl)}"`);
+    expect(methods(up, "signOutUrl")[0]!.detail).toEqual({
+      sessionRef: "session_9",
+      postLogoutRedirectUri: `${h.base}/auth/login?signed_out=1`,
+      switchAccount: true,
+    });
+    expect(h.logs.some((l) => l.includes("session_9"))).toBe(false);
+  });
+});
+
 describe("external provider: callback flow state", () => {
   async function knownAda(h: Harness): Promise<MemberRecord> {
     return h.meta.members.create({
@@ -761,8 +779,17 @@ describe("external provider: login route", () => {
     expect(res.status).toBe(200);
     expect(res.location).toBeNull();
     expect(res.body).toContain("You are signed out of DraftMesh.");
-    expect(linkHref(res.body, "Sign in again")).toBe("/auth/login");
     expect(methods(h.upstream, "authorizationUrl")).toHaveLength(0);
+    // Signing in again asks which account, so a session left at the upstream can't decide.
+    const again = linkHref(res.body, "Sign in again")!;
+    expect((await h.browser().get(again)).status).toBe(302);
+    expect(methods(h.upstream, "authorizationUrl")[0]!.detail).toMatchObject({ switchAccount: true });
+  });
+
+  it("does not ask which account on an ordinary sign-in", async () => {
+    const h = await withAda();
+    await h.browser().get("/auth/login");
+    expect(methods(h.upstream, "authorizationUrl")[0]!.detail).not.toHaveProperty("switchAccount");
   });
 });
 

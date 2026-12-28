@@ -267,6 +267,8 @@ export function createWorkosUpstream(
       const client = await sdk();
       try {
         // nonce is deliberately not sent: AuthKit has no OIDC nonce; state + PKCE bind the flow.
+        // Nor is switchAccount: AuthKit documents no way to ask for another account (max_age
+        // re-authenticates the same person), so that takes ending its session (signOutUrl).
         return client.userManagement.getAuthorizationUrl({
           provider: "authkit",
           clientId,
@@ -311,8 +313,8 @@ export function createWorkosUpstream(
       return identity;
     },
 
-    async signOutUrl({ sessionRef, postLogoutRedirectUri }) {
-      if (!cfg.endSessionOnLogout || !sessionRef) return null;
+    async signOutUrl({ sessionRef, postLogoutRedirectUri, switchAccount }) {
+      if (!sessionRef || !(cfg.endSessionOnLogout || switchAccount)) return null;
       try {
         const client = await sdk();
         return client.userManagement.getLogoutUrl({ sessionId: sessionRef, returnTo: postLogoutRedirectUri });

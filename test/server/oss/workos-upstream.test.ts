@@ -320,6 +320,12 @@ describe("workos upstream", () => {
       expect(calls.getLogoutUrl[0]).toEqual({ sessionId: "session_123", returnTo: input.postLogoutRedirectUri });
     });
 
+    it("ends the session for someone switching accounts, even with endSessionOnLogout off", async () => {
+      const up = createWorkosUpstream(cfg({ endSessionOnLogout: false }), { loadSdk: async () => fakeSdk().sdk });
+      expect(await up.signOutUrl({ ...input, switchAccount: true })).toContain("session_id=session_123");
+      expect(await up.signOutUrl({ ...input, sessionRef: null, switchAccount: true })).toBeNull();
+    });
+
     it("is null without a sessionRef", async () => {
       const up = createWorkosUpstream(cfg(), { loadSdk: async () => fakeSdk().sdk });
       expect(await up.signOutUrl({ ...input, sessionRef: null })).toBeNull();
