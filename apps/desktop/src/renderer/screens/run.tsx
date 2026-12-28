@@ -4,7 +4,7 @@ import { DNS_NAMES, type AppInfo, type DeployerApi, type DeploymentView, type Fi
 import { isClosed, isDeleted, liveDomain, TARGETS, whatOf } from "../steps";
 import { Button, CopyRow, Dialog, ErrorPanel, Page, Panel, Progress, StateMark, TextField, useSay, type PageAction, type Runner } from "../ui";
 import { DnsConnect } from "./dns";
-import { shortRepository } from "./source";
+import { CheckForUpdates, LastCheck, shortRepository } from "./source";
 
 interface Props {
   api: DeployerApi;
@@ -405,9 +405,9 @@ function WebLimit({ runner, view, state, onLimit }: Pick<Props, "runner" | "view
   );
 }
 
-export function Manage({ api, runner, view, info, source, onChange, onDelete, onSsh, onLimit, onUpgrade, onDiscard, onAbandon }: Props & {
+export function Manage({ api, runner, view, info, source, onSource, onChange, onDelete, onSsh, onLimit, onUpgrade, onDiscard, onAbandon }: Props & {
   onChange: () => void; onDelete: () => void; onSsh: (open: boolean) => void; onLimit: (on: boolean) => void; onUpgrade: () => void; onDiscard: () => void;
-  onAbandon: () => void; info: AppInfo | null; source: SourceView | null;
+  onAbandon: () => void; info: AppInfo | null; source: SourceView | null; onSource: (source: SourceView) => void;
 }) {
   const say = useSay();
   const what = whatOf(view);
@@ -446,6 +446,20 @@ export function Manage({ api, runner, view, info, source, onChange, onDelete, on
       )}
       <div className="manage">
         {bypassed && limit}
+        <section>
+          <div>
+            <h2>Updates</h2>
+            {view.settings.image.kind === "custom"
+              ? <p>This server runs an image that you chose. To move to another version, change the image in the settings.</p>
+              : (
+                <LastCheck
+                  source={source}
+                  found={view.upgradeAvailable ? "There is a newer version." : view.releaseCommit === source?.commit ? `${what.Name} is up to date.` : "No update found."}
+                />
+              )}
+          </div>
+          {view.settings.image.kind === "release" && <CheckForUpdates api={api} runner={runner} onSource={onSource} disabled={busy} />}
+        </section>
         <section>
           <div>
             <h2>Owner account</h2>

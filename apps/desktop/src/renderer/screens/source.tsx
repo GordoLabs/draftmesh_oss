@@ -2,12 +2,34 @@
 import { useState } from "react";
 import type { DeployerApi, FieldErrors, SourceView } from "../../shared/contract";
 import { RELEASE_BRANCH, RELEASE_REPOSITORY } from "../../shared/release";
-import { Button, Checkbox, ErrorPanel, Page, Panel, TextField, useFocusInvalid, useRunner } from "../ui";
+import { Button, Checkbox, ErrorPanel, Page, Panel, TextField, useFocusInvalid, useRunner, type Runner } from "../ui";
 
 const PUBLIC = { repository: RELEASE_REPOSITORY, branch: RELEASE_BRANCH };
 
 /** "GordoLabs/draftmesh_oss", with the host in front when it is not github.com. */
 export const shortRepository = (repository: string): string => repository.replace(/^https:\/\/(github\.com\/)?/, "");
+
+/** Reads the branch now, not at the next hourly look. Every deployment hears of a newer version by itself. */
+export function CheckForUpdates({ api, runner, onSource, disabled }: {
+  api: DeployerApi; runner: Runner; onSource: (source: SourceView) => void; disabled?: boolean;
+}) {
+  const check = async () => {
+    onSource(await api.checkSource());
+    return { ok: true as const, value: null };
+  };
+  return (
+    <Button onClick={() => void runner.call("updates", check)} disabled={disabled || runner.busy !== null}>
+      {runner.busy === "updates" ? "Checking…" : "Check for updates"}
+    </Button>
+  );
+}
+
+/** What the last look found: `found`, or why there was no answer, and when that was. */
+export function LastCheck({ source, found }: { source: SourceView | null; found: string }) {
+  const at = source?.checkedAt && new Date(source.checkedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  if (source?.problem) return <p role="status">The last check did not work. {source.problem.title} {source.problem.hint}</p>;
+  return <p role="status">{found}{at && ` Last checked ${at}.`}</p>;
+}
 
 export function Source({ api, source, onSource, onBack }: {
   api: DeployerApi; source: SourceView; onSource: (source: SourceView) => void; onBack: () => void;
@@ -49,9 +71,7 @@ export function Source({ api, source, onSource, onBack }: {
           From {shortRepository(source.repository)}, branch {source.branch}.
           {source.checkedAt ? ` Checked ${new Date(source.checkedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}.` : source.commit ? " This is the one that came with the Deployer." : ""}
         </p>
-        <Button onClick={() => void runner.call("check", async () => { onSource(await api.checkSource()); return { ok: true, value: null }; })} disabled={busy}>
-          {runner.busy === "check" ? "Checking…" : "Check for a new version"}
-        </Button>
+        <CheckForUpdates api={api} runner={runner} onSource={onSource} />
       </Panel>
       <TextField
         label="Repository" value={repository} error={errors.repository} onChange={setRepository}

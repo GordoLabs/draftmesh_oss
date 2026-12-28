@@ -1,7 +1,8 @@
 import { useState } from "react";
-import type { DeployerApi, DeploymentView, ProductId, TargetId } from "../../shared/contract";
+import type { DeployerApi, DeploymentView, ProductId, SourceView, TargetId } from "../../shared/contract";
 import { TARGETS, whatOf } from "../steps";
 import { Button, LinkButton, Page, Panel, RadioCards, type PageAction, type Runner } from "../ui";
+import { CheckForUpdates, LastCheck } from "./source";
 
 /** The way to a Deployer that is not on one person's computer. */
 const DeployerOffer = ({ onStart }: { onStart: () => void }) => (
@@ -61,10 +62,14 @@ export function statusOf(view: DeploymentView): { text: string; tone: "good" | "
   }
 }
 
-export function Home({ api, runner, views, notice, onOpen, onNew, onDeployer }: {
-  api: DeployerApi; runner: Runner; views: DeploymentView[]; notice: string | null;
+/** Its page offers the update. In every other stage something else comes first. */
+const canUpdate = (view: DeploymentView): boolean => view.stage === "ready" && view.upgradeAvailable;
+
+export function Home({ api, runner, views, source, notice, onSource, onOpen, onNew, onDeployer }: {
+  api: DeployerApi; runner: Runner; views: DeploymentView[]; source: SourceView | null; notice: string | null; onSource: (source: SourceView) => void;
   onOpen: (id: string) => void; onNew: () => void; onDeployer?: () => void;
 }) {
+  const updates = views.filter(canUpdate).length;
   return (
     <Page
       title="Your deployments" error={runner.error}
@@ -80,7 +85,7 @@ export function Home({ api, runner, views, notice, onOpen, onNew, onDeployer }: 
               <div>
                 <h2>{name}</h2>
                 <p className="muted">{view.product === "deployer" && "Deployer server, "}{TARGETS[view.target].name}</p>
-                <p className={`status ${status.tone}`}>{status.text}</p>
+                <p className={`status ${status.tone}`}>{status.text}{canUpdate(view) && ", update available"}</p>
                 {view.problem && <p className="deployment-problem"><b>{view.problem.title}</b> {view.problem.hint}</p>}
               </div>
               <div className="deployment-actions">
@@ -98,6 +103,15 @@ export function Home({ api, runner, views, notice, onOpen, onNew, onDeployer }: 
           );
         })}
       </ul>
+      {views.some((view) => view.hasResources) && (
+        <Panel title="Updates">
+          <LastCheck
+            source={source}
+            found={updates === 0 ? "No updates found." : `${updates === 1 ? "1 server" : `${updates} servers`} can be updated. Open a server to update it.`}
+          />
+          <CheckForUpdates api={api} runner={runner} onSource={onSource} />
+        </Panel>
+      )}
       {onDeployer && !views.some((view) => view.product === "deployer") && <DeployerOffer onStart={onDeployer} />}
     </Page>
   );

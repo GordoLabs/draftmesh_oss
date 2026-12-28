@@ -10,6 +10,8 @@ import type { ServerSession } from "./screens/people";
 export interface FakeOptions {
   edition?: AppInfo["edition"];
   source?: Partial<SourceView>;
+  /** What the next look at the source finds: a newer commit, or a problem. */
+  found?: Partial<SourceView>;
   /** Milliseconds between automatic transitions. */
   tick?: number;
   deployments?: DeploymentView[];
@@ -474,6 +476,10 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
     },
     async checkSource() {
       await pause();
+      source = { ...source, problem: null, checkedAt: new Date().toISOString(), ...options.found };
+      for (const view of views.values()) {
+        if (view.hasResources && !source.problem && view.settings.image.kind === "release") patch(view.id, { upgradeAvailable: view.releaseCommit !== source.commit });
+      }
       return source;
     },
     list: async () => [...views.values()],
