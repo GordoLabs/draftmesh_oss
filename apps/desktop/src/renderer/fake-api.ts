@@ -5,7 +5,7 @@ import type {
   AppInfo, Choice, Credentials, DeployerApi, DeploymentSettings, DeploymentView, DnsHost, DnsProviderId, DnsZone, FieldErrors, Finishing, LinkId, ProgressStep,
   Result, SettingsInput, SourceView, Stage, TargetId, TargetOptions, UserError,
 } from "../shared/contract";
-import { DEPLOYER, DRAFTMESH, infoOf, parseProduct, type Product } from "../products";
+import { CATALOG, DEPLOYER, DRAFTMESH, infoOf, parseProduct, type Product } from "../products";
 import type { Me } from "../shared/server-contract";
 import type { ServerSession } from "./screens/people";
 
@@ -490,12 +490,15 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
       edition: options.edition ?? "app", version: "0.1.0", platform: "darwin", canRemember: options.canRemember ?? true,
     }),
     products: async () => [DRAFTMESH, DEPLOYER, ...added].map(infoOf),
+    listedProducts: async () => [...CATALOG],
     async addProduct({ repository }) {
       await pause();
       if (!repository.includes("/")) return fail("The repository could not be saved.", "Correct the marked fields.", { repository: "Enter owner/name." });
       if (repository.includes("missing")) return fail("This repository has no deployer.json.", "Its developers can add the file.");
-      added = [...added, TRACKER];
-      return { ok: true, value: infoOf(TRACKER) };
+      const listed = CATALOG.find((product) => product.repository === repository);
+      const product: Product = listed ? { ...TRACKER, id: listed.id, name: listed.name, summary: listed.summary } : TRACKER;
+      added = [...added, product];
+      return { ok: true, value: infoOf(product) };
     },
     async removeProduct(product) {
       if ([...views.values()].some((view) => view.product === product)) return fail("A deployment still uses this product.", "Delete its servers first.");

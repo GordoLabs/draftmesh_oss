@@ -2,11 +2,15 @@
 // Deployer itself are beside this one. Any other product keeps its own in its repository, as deployer.json, where
 // somebody else writes it: every value is checked here before it reaches a page, a script or a server.
 // The format is described in docs/deployer-products.md.
-import { answerField, type DeploymentSettings, type FieldErrors, type ProductInfo, type Question, type SettingsInput } from "../shared/contract";
+import { answerField, type DeploymentSettings, type FieldErrors, type ListedProduct, type ProductInfo, type Question, type SettingsInput } from "../shared/contract";
+import catalogFile from "./catalog.json";
 import deployerFile from "./deployer.json";
 import draftmeshFile from "./draftmesh.json";
 
 export const MANIFEST = "deployer.json";
+
+/** Offered to everyone without typing a repository. The rest is read from the repository when somebody chooses one. */
+export const CATALOG: readonly ListedProduct[] = catalogFile;
 
 type Env = Record<string, string>;
 

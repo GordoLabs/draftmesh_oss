@@ -4,7 +4,12 @@ The Deployer can set up any web app that runs in containers on one server, not o
 [one of the clouds it knows](deployment.md), or uses a Linux server you have, and takes care of the certificate, updates and
 deletion. The product's repository says the rest in one file, `deployer.json`.
 
-To add one, choose **Products** in the Deployer, then **Add a product**, and enter its GitHub repository and branch.
+The Deployer comes with a list of products. Choose one under **Products** and set it up. To add one that is not in the list,
+choose **Products**, then **Add a product**, and enter its GitHub repository and branch.
+
+To put a product in the list for everybody, add its `id`, `name`, `summary`, `repository` and `branch` to
+[`catalog.json`](../apps/desktop/src/products/catalog.json). The repository has to be public and its branch has to hold a working
+`deployer.json` with the same `id`, which the Deployer reads when somebody chooses the product.
 
 **Only add software you trust.** Its developers decide what runs on the servers you set up for it, with full control over
 those servers. Every update runs what the branch holds then.

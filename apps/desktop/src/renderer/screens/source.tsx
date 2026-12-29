@@ -1,6 +1,6 @@
 // What can be deployed, and where new servers and updates of it come from.
 import { useState } from "react";
-import type { DeployerApi, FieldErrors, ProductId, ProductInfo, Result, SourceInput, SourceView } from "../../shared/contract";
+import type { DeployerApi, FieldErrors, ListedProduct, ProductId, ProductInfo, Result, SourceInput, SourceView } from "../../shared/contract";
 import { RELEASE_BRANCH, RELEASE_REPOSITORY } from "../../shared/release";
 import { Button, Checkbox, ErrorPanel, Page, Panel, TextField, useFocusInvalid, useRunner, type Runner } from "../ui";
 
@@ -113,37 +113,52 @@ export function Source({ api, name, source, onSource, onBack }: {
   );
 }
 
-/** Everything the Deployer can set up. The Deployer itself is offered on the first page. */
-export function Products({ api, products, sources, onSource, onAdd, onStart, onChanged, onBack }: {
-  api: DeployerApi; products: ProductInfo[]; sources: Readonly<Record<ProductId, SourceView>>;
+/** A product somebody can choose. `state`: "listed" comes with the Deployer's list and was not read yet; only "added" can be removed. */
+export interface Offer {
+  id: ProductId;
+  name: string;
+  summary: string;
+  repository?: string;
+  state: "listed" | "known" | "added";
+}
+
+/** DraftMesh, then everything else by name. The Deployer itself is offered on the first page. */
+export function offersOf(products: ProductInfo[], listed: ListedProduct[]): Offer[] {
+  const known = products.filter(({ id }) => id !== "deployer").map(({ id, name, summary }): Offer => (
+    { id, name, summary, state: id === "draftmesh" || listed.some((item) => item.id === id) ? "known" : "added" }));
+  const rest = listed.filter(({ id }) => !products.some((product) => product.id === id))
+    .map(({ id, name, summary, repository }): Offer => ({ id, name, summary, repository, state: "listed" }));
+  return [...known, ...rest].sort((a, b) => Number(b.id === "draftmesh") - Number(a.id === "draftmesh") || a.name.localeCompare(b.name));
+}
+
+/** Everything the Deployer can set up. */
+export function Products({ api, runner, offers, sources, onSource, onAdd, onStart, onChanged, onBack }: {
+  api: DeployerApi; runner: Runner; offers: Offer[]; sources: Readonly<Record<ProductId, SourceView>>;
   onSource: (product: ProductId) => void; onAdd: () => void; onStart: (product: ProductId) => void; onChanged: () => void; onBack: () => void;
 }) {
-  const runner = useRunner();
   const busy = runner.busy !== null;
   const remove = async (product: ProductId) => {
     if ((await runner.call("remove", () => api.removeProduct(product)))?.ok) onChanged();
   };
   return (
-    <Page
-      title="Products" error={runner.error} back={{ label: "Back", onClick: onBack }}
-      lead="What this Deployer can put on a server. Any product whose repository has a deployer.json can be added."
-      primary={{ label: "Add a product", onClick: onAdd, disabled: busy }}
-    >
+    <Page title="Products" error={runner.error} back={{ label: "Back", onClick: onBack, disabled: busy }} lead="Choose what to put on a server.">
+      <AddHere onAdd={onAdd} disabled={busy} />
       <ul className="deployments">
-        {products.filter(({ id }) => id !== "deployer").map(({ id, name, summary }) => {
-          const source = sources[id];
+        {offers.map(({ id, name, summary, repository, state }) => {
+          const source = state === "listed" ? undefined : sources[id];
           return (
             <li key={id} className="panel">
               <div>
                 <h2>{name}</h2>
                 <p>{summary}</p>
-                {source && <p className="muted">{shortRepository(source.repository)}, branch {source.branch}</p>}
+                {source ? <p className="muted">{shortRepository(source.repository)}, branch {source.branch}</p>
+                  : repository && <p className="muted">{shortRepository(repository)}</p>}
                 {source?.problem && <p className="deployment-problem"><b>{source.problem.title}</b> {source.problem.hint}</p>}
               </div>
               <div className="deployment-actions">
-                {id !== "draftmesh" && <Button kind="link" label={`Remove ${name}`} disabled={busy} onClick={() => void remove(id)}>Remove</Button>}
-                <Button label={`${name} source`} onClick={() => onSource(id)} disabled={busy || !source}>Source</Button>
-                <Button label={`Set up ${name}`} onClick={() => onStart(id)} disabled={busy}>Set up</Button>
+                {state === "added" && <Button kind="link" label={`Remove ${name}`} disabled={busy} onClick={() => void remove(id)}>Remove</Button>}
+                {state !== "listed" && <Button label={`${name} source`} onClick={() => onSource(id)} disabled={busy || !source}>Source</Button>}
+                <Button label={`Set up ${name}`} onClick={() => onStart(id)} disabled={busy}>{runner.busy === `add ${id}` ? "Getting it ready…" : "Set up"}</Button>
               </div>
             </li>
           );
@@ -152,6 +167,17 @@ export function Products({ api, products, sources, onSource, onAdd, onStart, onC
     </Page>
   );
 }
+
+/** The way to a product that is not in the list. */
+export const AddHere = ({ onAdd, disabled }: { onAdd: () => void; disabled: boolean }) => (
+  <section className="panel add-here">
+    <div>
+      <h2>Add a product here</h2>
+      <p>Is yours not in the list? Any product whose GitHub repository has a deployer.json works.</p>
+    </div>
+    <Button onClick={onAdd} disabled={disabled}>Add a product</Button>
+  </section>
+);
 
 export function AddProduct({ api, onAdded, onBack }: { api: DeployerApi; onAdded: (product: ProductInfo) => void; onBack: () => void }) {
   const runner = useRunner();

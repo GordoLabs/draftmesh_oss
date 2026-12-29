@@ -264,6 +264,9 @@ fieldset .hint, fieldset .field-error { margin-top: 8px; }
 /* Home and manage */
 .deployments { list-style: none; display: grid; gap: 12px; }
 .deployments .panel { flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; }
+.add-here { flex-direction: row; align-items: center; justify-content: space-between; gap: 16px; border: 2px dashed var(--control-line); background: none; }
+.add-here h2 { font-size: 18px; }
+.add-here .button { flex: none; margin-top: 0; }
 .deployments h2 { font-size: 18px; overflow-wrap: anywhere; }
 .deployment-actions { display: flex; gap: 4px; flex: none; }
 .status { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-weight: 560; }

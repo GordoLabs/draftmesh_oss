@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { DeployerApi, DeploymentView, ProductId, ProductInfo, SourceView, TargetId } from "../../shared/contract";
 import { nameWhat, TARGETS } from "../steps";
 import { Button, LinkButton, Page, Panel, RadioCards, type PageAction, type Runner } from "../ui";
-import { CheckForUpdates, LastCheck } from "./source";
+import { AddHere, CheckForUpdates, LastCheck, type Offer } from "./source";
 
 /** The way to a Deployer that is not on one person's computer. */
 const DeployerOffer = ({ onStart }: { onStart: () => void }) => (
@@ -117,16 +117,21 @@ export function Home({ api, runner, views, source, notice, onSource, onOpen, onN
   );
 }
 
-/** Only asked when there is more than DraftMesh. */
-export function ChooseProduct({ products, onChoose, onBack }: { products: ProductInfo[]; onChoose: (product: ProductId) => void; onBack: () => void }) {
-  const choices = products.filter(({ id }) => id !== "deployer");
-  const [product, setProduct] = useState<ProductId>(choices[0]?.id ?? "draftmesh");
+export function ChooseProduct({ runner, offers, onChoose, onAdd, onBack }: {
+  runner: Runner; offers: Offer[]; onChoose: (product: ProductId) => void; onAdd: () => void; onBack: () => void;
+}) {
+  const [product, setProduct] = useState<ProductId>(offers[0]?.id ?? "draftmesh");
+  const busy = runner.busy !== null;
   return (
-    <Page title="What do you want to set up?" back={{ label: "Back", onClick: onBack }} primary={{ label: "Continue", onClick: () => onChoose(product) }}>
+    <Page
+      title="What do you want to set up?" error={runner.error} back={{ label: "Back", onClick: onBack, disabled: busy }}
+      primary={{ label: runner.busy === `add ${product}` ? "Getting it ready…" : "Continue", onClick: () => onChoose(product), disabled: busy }}
+    >
       <RadioCards
         legend="Product" hideLegend value={product} onChange={setProduct}
-        choices={choices.map(({ id, name, summary }) => ({ value: id, title: name, text: summary }))}
+        choices={offers.map(({ id, name, summary }) => ({ value: id, title: name, text: summary }))}
       />
+      <AddHere onAdd={onAdd} disabled={busy} />
     </Page>
   );
 }

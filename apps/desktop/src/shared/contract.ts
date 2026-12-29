@@ -356,6 +356,15 @@ export interface DeploymentView {
 }
 
 /** Where new servers and updates get a product from: the newest commit of one branch. */
+/** A product the Deployer knows about, whether or not it was added yet. */
+export interface ListedProduct {
+  id: ProductId;
+  name: string;
+  summary: string;
+  repository: string;
+  branch: string;
+}
+
 export interface SourceView {
   product: ProductId;
   /** Without ".git" at the end. */
@@ -408,6 +417,8 @@ export interface DeployerApi {
 
   /** What can be deployed: DraftMesh, the Deployer as a server, then the added products. */
   products(): Promise<ProductInfo[]>;
+  /** The products this Deployer comes with a list of. One is added, like any other, before its first deployment. */
+  listedProducts(): Promise<ListedProduct[]>;
   /** Reads deployer.json at the newest commit of a repository, and adds the product it describes. */
   addProduct(input: SourceInput): Promise<Result<ProductInfo>>;
   /** Refused while a deployment runs it. */

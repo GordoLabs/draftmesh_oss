@@ -56,6 +56,9 @@ describe("setting up on DigitalOcean", () => {
     const api = open();
     await heading(/server of your own/);
     await press("Get started");
+    await heading("What do you want to set up?");
+    expect(screen.getByRole<HTMLInputElement>("radio", { name: "DraftMesh" }).checked).toBe(true);
+    await press("Continue");
     await heading("Where should DraftMesh run?");
     expect(screen.getByRole<HTMLInputElement>("radio", { name: "DigitalOcean" }).checked).toBe(true);
     await press("Continue");
@@ -1224,6 +1227,44 @@ describe("letting only Cloudflare connect", () => {
 });
 
 describe("another product", () => {
+  it("is set up from the list that comes with the Deployer, without typing a repository", async () => {
+    const api = open();
+    await press("Products");
+    expect(await screen.findByText("Add a product here")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Issue tracker source" })).toBeNull();
+    await press("Set up Issue tracker");
+    await heading("Where should Issue tracker run?");
+    expect(called(api, "addProduct")).toEqual([[{ repository: "https://github.com/GordoLabs/issue-tracker", branch: "main" }]]);
+    await press("Back");
+    await press("Get started");
+    await user.click(await screen.findByRole("radio", { name: "Issue tracker" }));
+    await press("Continue");
+    await heading("Where should Issue tracker run?");
+    expect(called(api, "addProduct")).toHaveLength(1);
+    await press("Back");
+    await press("Products");
+    await screen.findByRole("button", { name: "Issue tracker source" });
+    expect(screen.queryByRole("button", { name: "Remove Issue tracker" })).toBeNull();
+  });
+
+  it("can be added on the way to a new server, and goes on with it", async () => {
+    open();
+    await press("Get started");
+    await press("Add a product");
+    await user.type(await screen.findByLabelText("Repository"), "example-org/tracker");
+    await press("Add");
+    await heading("Where should Example Tracker run?");
+  });
+
+  it("stays on the page when a listed one can't be read", async () => {
+    const api = open();
+    api.addProduct = async () => ({ ok: false, error: { title: "GitHub could not be reached.", hint: "Try again." } });
+    await press("Products");
+    await press("Set up Issue tracker");
+    expect(await screen.findByText("GitHub could not be reached.")).toBeTruthy();
+    await heading("Products");
+  });
+
   it("is added from its repository, and then offered beside DraftMesh", async () => {
     const api = open();
     await press("Products");

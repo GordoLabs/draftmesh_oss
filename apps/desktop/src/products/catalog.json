@@ -1,0 +1,9 @@
+[
+  {
+    "id": "issue-tracker",
+    "name": "Issue tracker",
+    "summary": "Report issues, set their priority, assign them and follow them to done.",
+    "repository": "https://github.com/GordoLabs/issue-tracker",
+    "branch": "main"
+  }
+]

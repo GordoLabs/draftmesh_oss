@@ -130,6 +130,7 @@ const ARGUMENTS: { [K in CallName]: Check<unknown>[] } = {
   appInfo: [],
   list: [],
   products: [],
+  listedProducts: [],
   addProduct: [sourceInput],
   removeProduct: [product],
   source: [optional(product)],
@@ -163,7 +164,7 @@ const ARGUMENTS: { [K in CallName]: Check<unknown>[] } = {
 };
 
 /** The calls that answer with a Result rather than a bare value. */
-const PLAIN: ReadonlySet<CallName> = new Set(["appInfo", "list", "products", "source", "checkSource", "pickFile", "awsProfiles", "copyText", "openLink", "revealFolder", "detectDns"]);
+const PLAIN: ReadonlySet<CallName> = new Set(["appInfo", "list", "products", "listedProducts", "source", "checkSource", "pickFile", "awsProfiles", "copyText", "openLink", "revealFolder", "detectDns"]);
 
 export const CALL_NAMES = Object.keys(ARGUMENTS) as CallName[];
 
