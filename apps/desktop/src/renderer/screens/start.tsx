@@ -18,7 +18,7 @@ export function Welcome({ api, runner, notice, onStart, onDeployer }: {
 }) {
   return (
     <Page
-      title="Put DraftMesh on a server of your own"
+      title="Put software on a server of your own"
       lead="The Deployer sets up everything for you. You answer a few questions, check the plan, and it does the rest."
       error={runner.error}
       primary={{ label: "Get started", onClick: onStart }}
@@ -28,9 +28,9 @@ export function Welcome({ api, runner, notice, onStart, onDeployer }: {
         <section>
           <h2>What you will have</h2>
           <ul className="plain-list">
-            <li>A DraftMesh site at your own web address, with a secure connection</li>
-            <li>Documents kept on a server that you control</li>
-            <li>A link to create the owner account and invite your team</li>
+            <li>A site at your own web address, with a secure connection</li>
+            <li>Your data kept on a server that you control</li>
+            <li>An owner account to sign in with</li>
           </ul>
         </section>
         <section>

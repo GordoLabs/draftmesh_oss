@@ -258,7 +258,7 @@ describe("a Deployer server", () => {
     const ada = await owner(origin);
     const { value } = await ada.post("admin/invite", ["bo@example.com"]);
     const page = await (await new Person(origin).fetch(value.value.link)).text();
-    expect(page).toContain("Join DraftMesh Deployer");
+    expect(page).toContain("Join GordoLabs Deployer");
     expect(page).toContain("an administrator (can deploy");
     expect(page).not.toMatch(/editor|document/);
   });

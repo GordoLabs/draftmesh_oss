@@ -11,7 +11,7 @@ const roles: Record<InviteRole, string> = {
   editor: "an administrator (can deploy, update and delete servers)",
   commenter: "someone who waits for an owner to let them in",
 };
-export const PRODUCT: AuthProduct = { name: "DraftMesh Deployer", roles };
+export const PRODUCT: AuthProduct = { name: "GordoLabs Deployer", roles };
 
 const ROLE = { owner: "owner", admin: "editor" } as const;
 

@@ -23,7 +23,7 @@ export function Rail({ target, current, view, failed, canOpen, onOpen, onHome, l
   const showSteps = (current !== null || view !== null) && view?.stage !== "removing" && !view?.removalFailed && !(view && isDeleted(view));
   return (
     <aside className="rail">
-      <div className="brand"><Logo /><span>DraftMesh Deployer</span></div>
+      <div className="brand"><Logo /><span>GordoLabs Deployer</span></div>
       {onHome && <button type="button" className="rail-home" onClick={onHome}>All deployments</button>}
       {links.map((link) => <button key={link.label} type="button" className="rail-home" onClick={link.onClick}>{link.label}</button>)}
       {showSteps && (
