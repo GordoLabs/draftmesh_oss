@@ -1,15 +1,21 @@
 // An in-memory DeployerApi for tests and for looking at the screens in a browser (?preview=1). It
 // keeps the contract's rules: stages move on their own, and calls are refused in the wrong stage.
+import { answerField } from "../shared/contract";
 import type {
   AppInfo, Choice, Credentials, DeployerApi, DeploymentSettings, DeploymentView, DnsHost, DnsProviderId, DnsZone, FieldErrors, Finishing, LinkId, ProgressStep,
   Result, SettingsInput, SourceView, Stage, TargetId, TargetOptions, UserError,
 } from "../shared/contract";
+import { DEPLOYER, DRAFTMESH, infoOf, parseProduct, type Product } from "../products";
 import type { Me } from "../shared/server-contract";
 import type { ServerSession } from "./screens/people";
 
 export interface FakeOptions {
   edition?: AppInfo["edition"];
   source?: Partial<SourceView>;
+  /** Products that were added before. */
+  products?: Product[];
+  /** What the next look at the source finds: a newer commit, or a problem. */
+  found?: Partial<SourceView>;
   /** Milliseconds between automatic transitions. */
   tick?: number;
   deployments?: DeploymentView[];
@@ -132,19 +138,31 @@ const finishing = (change: Partial<Finishing> = {}): Finishing => ({
   ...change,
 });
 
+/** An added product that asks questions and leaves sign-in alone. */
+export const TRACKER = parseProduct({
+  format: 1, id: "tracker", name: "Example Tracker", summary: "Keeps a list of what is broken.", exampleDomain: "issues.example.com", health: "/healthz",
+  install: { compose: "deploy/server.yaml", service: "api", port: 8080, generate: ["DB_PASSWORD"] },
+  questions: [
+    { id: "email", env: "OWNER_EMAIL", label: "Your email address", type: "email", hint: "You sign in with it." },
+    { id: "password", env: "OWNER_PASSWORD", label: "Your password", type: "password", minLength: 12 },
+  ],
+});
+const INFO = new Map([DRAFTMESH, DEPLOYER, TRACKER].map((product) => [product.id, infoOf(product)]));
+
 const PUBLIC_SOURCE: SourceView = {
+  product: "draftmesh",
   repository: "https://github.com/GordoLabs/draftmesh_oss", branch: "main", isDefault: true, token: "none", commit: COMMIT,
   checkedAt: "2026-01-15T10:00:00.000Z", problem: null,
 };
 
 const BLANK: DeploymentSettings = {
   domain: "", name: "draftmesh", region: "", zone: "", size: "", diskGb: 20, dnsZone: "", dnsHost: null, onlyCloudflare: true,
-  signIn: { kind: "builtin" }, image: { kind: "release" }, allowedNetworks: [],
+  signIn: { kind: "builtin" }, image: { kind: "release" }, allowedNetworks: [], answers: {},
 };
 
 export function fakeView(change: Partial<DeploymentView> = {}): DeploymentView {
   return {
-    id: "d1", product: "draftmesh", target: "digitalocean", stage: "draft", createdAt: "2026-01-15T10:00:00.000Z",
+    id: "d1", product: "draftmesh", about: INFO.get(change.product ?? "draftmesh")!, answered: [], target: "digitalocean", stage: "draft", createdAt: "2026-01-15T10:00:00.000Z",
     settings: BLANK, hasClientSecret: false, credentials: "missing", accountLabel: null, hasResources: false,
     dnsConnected: [], ownsDnsRecord: false, dnsLeft: [],
     url: "", progress: [], review: null, finishing: null, error: null, problem: null, removalFailed: false,
@@ -188,16 +206,21 @@ const finished = finishing({
 });
 
 /** The states ?stage= can open. */
-const DEPLOYER: Partial<DeploymentView> = {
+const DEPLOYER_SERVER: Partial<DeploymentView> = {
   product: "deployer", url: "https://deploy.example.com",
   settings: { ...settled.settings!, domain: "deploy.example.com", name: "draftmesh-deployer", allowedNetworks: ["203.0.113.0/24"] },
 };
 
 export const PREVIEWS: Record<string, () => DeploymentView[]> = {
   "deployer-address": () => [fakeView({ product: "deployer", credentials: "session", accountLabel: "Example team" })],
-  "deployer-review": () => [fakeView({ ...settled, ...DEPLOYER, stage: "review", canDiscard: true, review: reviewFor("digitalocean", true) })],
-  "deployer-finishing": () => [fakeView({ ...created("session"), ...DEPLOYER, stage: "finishing", diskFixed: true, finishing: finishing() })],
-  "deployer-ready": () => [fakeView({ ...created("session"), ...DEPLOYER, stage: "ready", diskFixed: true, finishing: finished, upgradeAvailable: true })],
+  "deployer-review": () => [fakeView({ ...settled, ...DEPLOYER_SERVER, stage: "review", canDiscard: true, review: reviewFor("digitalocean", true) })],
+  "deployer-finishing": () => [fakeView({ ...created("session"), ...DEPLOYER_SERVER, stage: "finishing", diskFixed: true, finishing: finishing() })],
+  "deployer-ready": () => [fakeView({ ...created("session"), ...DEPLOYER_SERVER, stage: "ready", diskFixed: true, finishing: finished, upgradeAvailable: true })],
+  "tracker-questions": () => [fakeView({ product: "tracker", ...settled, stage: "draft", settings: { ...settled.settings!, domain: "issues.example.com" } })],
+  "tracker-ready": () => [fakeView({
+    ...created("session"), product: "tracker", url: "https://issues.example.com", stage: "ready", diskFixed: true, answered: ["password"],
+    settings: { ...settled.settings!, domain: "issues.example.com", name: "tracker", answers: { email: "you@example.com" } }, finishing: { ...finished, setupLinkReady: false },
+  })],
   welcome: () => [],
   home: () => [
     fakeView({ ...created("missing"), stage: "ready", diskFixed: true }),
@@ -325,6 +348,9 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
   const dnsZones = options.dnsZones ?? [CLOUDFLARE.zone];
   let nextId = views.size + 1;
   let source: SourceView = { ...PUBLIC_SOURCE, ...options.source };
+  let added = options.products ?? [];
+  const addedSource = (product: string): SourceView =>
+    ({ ...source, product, repository: `https://github.com/example-org/${product}`, branch: "main", isDefault: false });
   let { applyError, destroyError, dnsError, gone: missing } = options;
   /** Deployments whose site has been up: what a dropped plan goes back to. */
   const sound = new Set([...views.values()].filter((v) => v.stage === "ready").map((v) => v.id));
@@ -463,7 +489,20 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
     appInfo: async () => ({
       edition: options.edition ?? "app", version: "0.1.0", platform: "darwin", canRemember: options.canRemember ?? true,
     }),
-    source: async () => source,
+    products: async () => [DRAFTMESH, DEPLOYER, ...added].map(infoOf),
+    async addProduct({ repository }) {
+      await pause();
+      if (!repository.includes("/")) return fail("The repository could not be saved.", "Correct the marked fields.", { repository: "Enter owner/name." });
+      if (repository.includes("missing")) return fail("This repository has no deployer.json.", "Its developers can add the file.");
+      added = [...added, TRACKER];
+      return { ok: true, value: infoOf(TRACKER) };
+    },
+    async removeProduct(product) {
+      if ([...views.values()].some((view) => view.product === product)) return fail("A deployment still uses this product.", "Delete its servers first.");
+      added = added.filter(({ id }) => id !== product);
+      return done;
+    },
+    source: async (product = "draftmesh") => (product === "draftmesh" ? source : addedSource(product)),
     async saveSource({ repository, branch, token }) {
       await pause();
       if (repository.includes("missing")) return fail("There is no such branch, or the repository is private.", "Check both names.");
@@ -472,8 +511,13 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
       source = { ...source, repository, branch, isDefault, token: token ? "saved" : token === undefined ? source.token : "none", problem: null };
       return { ok: true, value: source };
     },
-    async checkSource() {
+    async checkSource(product = "draftmesh") {
       await pause();
+      if (product !== "draftmesh") return addedSource(product);
+      source = { ...source, problem: null, checkedAt: new Date().toISOString(), ...options.found };
+      for (const view of views.values()) {
+        if (view.hasResources && !source.problem && view.settings.image.kind === "release") patch(view.id, { upgradeAvailable: view.releaseCommit !== source.commit });
+      }
       return source;
     },
     list: async () => [...views.values()],
@@ -518,11 +562,15 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
       const view = views.get(id);
       if (!view) return gone;
       const fields = validate(view.target, input);
+      for (const { id: question, type } of view.about.questions) {
+        const answer = type === "password" ? input.secretAnswers?.[question] ?? (view.answered.includes(question) ? "saved" : "") : input.answers[question];
+        if (!answer) fields[answerField(question)] = "This needs an answer.";
+      }
       if (view.diskFixed && input.diskGb !== view.settings.diskGb) fields.diskGb = "The disk can't be changed any more.";
       if (Object.keys(fields).length > 0) return fail("Some settings need attention.", "Check the marked fields.", fields);
-      const { clientSecret, ...settings } = input;
+      const { clientSecret, secretAnswers = {}, ...settings } = input;
       patch(id, {
-        settings, canDiscard: view.canDiscard || deployed.has(id), ...(view.hasResources ? {} : { url: `https://${settings.domain}` }),
+        settings, answered: [...new Set([...view.answered, ...Object.keys(secretAnswers)])], canDiscard: view.canDiscard || deployed.has(id), ...(view.hasResources ? {} : { url: `https://${settings.domain}` }),
         ...(clientSecret === undefined ? {} : { hasClientSecret: clientSecret !== "" }),
       });
       if (during(id, "review")) settle(id);

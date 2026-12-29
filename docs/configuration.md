@@ -100,7 +100,7 @@ server:
 | `auth.workos.clientId` | `DRAFTMESH_WORKOS_CLIENT_ID` | (required for `workos`) | The WorkOS client id. |
 | `auth.workos.apiKey` | `DRAFTMESH_WORKOS_API_KEY` | (required for `workos`) | The WorkOS API key. Prefer the environment variable to the file. |
 | `auth.workos.authkitDomain` | `DRAFTMESH_WORKOS_AUTHKIT_DOMAIN` | none | The AuthKit host name, such as `example.authkit.app`, without `https://` or a path. |
-| `auth.workos.endSessionOnLogout` | `DRAFTMESH_WORKOS_END_SESSION_ON_LOGOUT` | `true` | Also end the WorkOS session when someone signs out. |
+| `auth.workos.endSessionOnLogout` | `DRAFTMESH_WORKOS_END_SESSION_ON_LOGOUT` | `true` | Also end the WorkOS session when someone signs out. **Try a different account**, shown to someone who isn't a member, always ends it. |
 | `auth.workos.name` | `DRAFTMESH_WORKOS_NAME` | `WorkOS` | The provider name shown on the sign-in button, up to 60 characters. |
 | `auth.workos.organizationId` | `DRAFTMESH_WORKOS_ORGANIZATION_ID` | none | The WorkOS organization whose people belong on this server, such as `org_example` (see [WorkOS](#workos)). With none, people join by invite. |
 | `auth.workos.joinRole` | `DRAFTMESH_WORKOS_JOIN_ROLE` | `commenter` | The role people of that organization join with: `commenter` or `editor`. |
@@ -225,6 +225,10 @@ their userinfo endpoint. People join by invite, by [asking to join](#requests-to
 [directory sync](#directory-sync). Without directory sync, DraftMesh does not hear about it when somebody
 leaves the company: they can't sign in again, but stay signed in and keep their tokens until an owner
 disables them under **Settings** → **Members**.
+
+**Using another account.** After signing out, or when DraftMesh turns an account away, signing in again
+asks the provider which account to use, even if it still has a session. Keycloak asks for the same
+person's password; **Restart login** beside the name takes another account.
 
 **Moving a running server from `builtin`.** Passwords stop working. Someone keeps their account when the
 provider vouches for the same email address they have in DraftMesh, so check the owner's address before you

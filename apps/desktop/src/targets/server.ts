@@ -36,7 +36,7 @@ export function serverTarget(): TargetAdapter {
     secretsOf: () => [],
     async cleanup() {},
     ssh: serverOf,
-    resourceLabels: { terraform_data: "DraftMesh on your server" },
+    resourceLabels: { terraform_data: "Installation on your server" },
     pricingUrl: null,
     bootLogCommand: null,
   };

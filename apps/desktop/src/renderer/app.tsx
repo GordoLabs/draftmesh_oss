@@ -1,20 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AppInfo, DeployerApi, DeploymentView, FieldErrors, ProductId, Result, SettingsInput, SourceView, TargetId, TargetOptions, UserError } from "../shared/contract";
+import type { AppInfo, DeployerApi, DeploymentView, FieldErrors, ProductId, ProductInfo, Result, SettingsInput, SourceView, TargetId, TargetOptions, UserError } from "../shared/contract";
 import { Rail } from "./rail";
 import { Connect } from "./screens/connect";
 import { People, type ServerSession } from "./screens/people";
 import { Review } from "./screens/review";
 import { AbandonDialog, DeleteDialog, Deploying, Failed, Finish, Manage, Removing } from "./screens/run";
 import { Address, Server, SignIn, type OptionsState, type SettingsProps } from "./screens/settings";
-import { Source } from "./screens/source";
-import { Home, Welcome, Where } from "./screens/start";
+import { AddProduct, Products, Source, sourceKey } from "./screens/source";
+import { ChooseProduct, Home, Welcome, Where } from "./screens/start";
 import {
   firstIncomplete, isBefore, mergeSettings, neighbour, numberErrors, railStep, screenFor, sortErrors, stepsFor, whatOf, withClientSecret,
   type ConfigStep, type StepId, type Visit,
 } from "./steps";
 import { Edition, Page, useFocusInvalid, useRunner, type Runner } from "./ui";
 
-type Route = { at: "home" } | { at: "new"; product: ProductId } | { at: "source" } | { at: "people" } | { at: "open"; id: string };
+type Route = { at: "home" } | { at: "choose" } | { at: "new"; product: ProductId } | { at: "products" } | { at: "add" } | { at: "source"; product: ProductId } | { at: "people" } | { at: "open"; id: string };
 
 interface AppProps {
   api: DeployerApi;
@@ -28,7 +28,8 @@ export const App = (props: AppProps) => <Edition value={props.server ? "server" 
 function Start({ api, server, initialRoute = { at: "home" } }: AppProps) {
   const [views, setViews] = useState<ReadonlyMap<string, DeploymentView> | null>(null);
   const [info, setInfo] = useState<AppInfo | null>(null);
-  const [source, setSource] = useState<SourceView | null>(null);
+  const [products, setProducts] = useState<ProductInfo[]>([]);
+  const [sources, setSources] = useState<Readonly<Record<ProductId, SourceView>>>({});
   const [route, setRoute] = useState<Route>(initialRoute);
   const [notice, setNotice] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -78,7 +79,13 @@ function Start({ api, server, initialRoute = { at: "home" } }: AppProps) {
 
   // The newest version changes with the hour, and with what other administrators do.
   const at = route.at === "open" ? route.id : route.at;
-  useEffect(() => { quiet(api.source().then(setSource)); }, [api, quiet, at, attempt]);
+  const setSource = useCallback((source: SourceView) => setSources((all) => ({ ...all, [source.product]: source })), []);
+  const loadProducts = useCallback(async () => {
+    const all = await api.products();
+    setProducts(all);
+    for (const source of await Promise.all([...new Set(all.map(({ id }) => sourceKey(id)))].map((id) => api.source(id)))) setSource(source);
+  }, [api, setSource]);
+  useEffect(() => { quiet(loadProducts()); }, [loadProducts, quiet, at, attempt]);
 
   const create = async (target: TargetId, product: ProductId, replaces?: string) => {
     const result = await runner.call("create", () => api.create(target, product));
@@ -93,6 +100,7 @@ function Start({ api, server, initialRoute = { at: "home" } }: AppProps) {
   const version = info?.version ?? "";
   const who = server && { name: server.me.name, onSignOut: server.signOut };
   const start = (product: ProductId) => () => go({ at: "new", product });
+  const startAny = () => go(products.some(({ id }) => sourceKey(id) !== "draftmesh") ? { at: "choose" } : { at: "new", product: "draftmesh" });
   const open = route.at === "open" ? views?.get(route.id) : undefined;
 
   if (!views) {
@@ -107,45 +115,67 @@ function Start({ api, server, initialRoute = { at: "home" } }: AppProps) {
   if (open) {
     return (
       <Deployment
-        key={open.id} api={api} view={open} info={info} source={source} who={who} onHome={() => go({ at: "home" })}
+        key={open.id} api={api} view={open} info={info} source={sources[sourceKey(open.product)] ?? null} onSource={setSource} who={who} onHome={() => go({ at: "home" })}
         onReplace={(target) => create(target, open.product, open.id)} replacing={runner}
       />
     );
   }
   const home = views.size > 0;
-  if (route.at === "new") {
+  const chosen = route.at === "new" ? products.find(({ id }) => id === route.product) : undefined;
+  if (chosen) {
     return (
       <Shell rail={<Rail target={null} current="where" view={null} canOpen={never} onOpen={noop} onHome={home ? () => go({ at: "home" }) : null} who={who} version={version} />}>
         <Where
-          runner={runner} product={route.product} initial="digitalocean" onChoose={(target) => void create(target, route.product)}
+          runner={runner} product={chosen} initial="digitalocean" onChoose={(target) => void create(target, chosen.id)}
           back={{ label: "Back", onClick: () => go({ at: "home" }) }}
         />
       </Shell>
     );
   }
   const links = [
-    { label: "DraftMesh source", onClick: () => go({ at: "source" }) },
+    { label: "Products", onClick: () => go({ at: "products" }) },
     ...(server ? [{ label: server.me.access === "owner" ? "Administrators" : "Activity", onClick: () => go({ at: "people" }) }] : []),
   ];
   const back = () => go({ at: "home" });
-  const elsewhere = route.at === "source" || (route.at === "people" && server);
+  const toProducts = () => go({ at: "products" });
+  const page = route.at === "source" ? sources[route.product] : undefined;
+  const elsewhere = ["new", "choose", "products", "add", "source"].includes(route.at) || (route.at === "people" && server);
   const onDeployer = server ? undefined : start("deployer");
   return (
     <Shell rail={<Rail target={null} current={null} view={null} canOpen={never} onOpen={noop} onHome={elsewhere ? back : null} links={links} who={who} version={version} />}>
       {route.at === "source" ? (
-        source ? <Source key="source" api={api} source={source} onSource={setSource} onBack={back} /> : <p className="loading" role="status">Loading…</p>
+        page
+          ? <Source key="source" api={api} name={products.find(({ id }) => id === page.product)?.name ?? ""} source={page} onSource={setSource} onBack={toProducts} />
+          : <p className="loading" role="status">Loading…</p>
+      ) : route.at === "new" ? (
+        <p className="loading" role="status">Loading…</p>
+      ) : route.at === "choose" ? (
+        <ChooseProduct key="choose" products={products} onChoose={(product) => start(product)()} onBack={back} />
+      ) : route.at === "products" ? (
+        <Products
+          key="products" api={api} products={products} sources={sources} onAdd={() => go({ at: "add" })} onBack={back}
+          onSource={(product) => go({ at: "source", product })} onStart={(product) => start(product)()} onChanged={() => quiet(loadProducts())}
+        />
+      ) : route.at === "add" ? (
+        <AddProduct key="add" api={api} onAdded={toProducts} onBack={toProducts} />
       ) : route.at === "people" && server ? (
         <People key="people" api={api} session={server} onBack={back} />
       ) : home ? (
         <Home
-          api={api} runner={runner} notice={notice} onOpen={(id) => go({ at: "open", id })} onNew={start("draftmesh")} onDeployer={onDeployer}
+          api={api} runner={runner} source={homeSource(views, sources)} onSource={setSource} notice={notice} onOpen={(id) => go({ at: "open", id })} onNew={startAny} onDeployer={onDeployer}
           views={[...views.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id))}
         />
       ) : (
-        <Welcome api={api} runner={runner} notice={notice} onStart={start("draftmesh")} onDeployer={onDeployer} />
+        <Welcome api={api} runner={runner} notice={notice} onStart={startAny} onDeployer={onDeployer} />
       )}
     </Shell>
   );
+}
+
+/** The one to tell about when a page speaks for all: a problem first, then the look that is longest ago. */
+function homeSource(views: ReadonlyMap<string, DeploymentView>, sources: Readonly<Record<ProductId, SourceView>>): SourceView | null {
+  const used = [...new Set([...views.values()].map((view) => sourceKey(view.product)))].flatMap((product) => sources[product] ?? []);
+  return used.find((source) => source.problem) ?? used.sort((a, b) => (a.checkedAt ?? "").localeCompare(b.checkedAt ?? ""))[0] ?? null;
 }
 
 const never = () => false;
@@ -209,8 +239,9 @@ function useOptions(api: DeployerApi, id: string, wanted: boolean, region: strin
   return { value, current, loading: need && state.error === null, error: need ? state.error : null, retry: () => setAttempt((n) => n + 1) };
 }
 
-function Deployment({ api, view, info, source, who, onHome, onReplace, replacing }: {
-  api: DeployerApi; view: DeploymentView; info: AppInfo | null; source: SourceView | null; who?: { name: string; onSignOut: () => void }; onHome: () => void;
+function Deployment({ api, view, info, source, onSource, who, onHome, onReplace, replacing }: {
+  api: DeployerApi; view: DeploymentView; info: AppInfo | null; source: SourceView | null; onSource: (source: SourceView) => void;
+  who?: { name: string; onSignOut: () => void }; onHome: () => void;
   onReplace: (target: TargetId) => Promise<void>; replacing: Runner;
 }) {
   const { id, target, stage } = view;
@@ -350,7 +381,7 @@ function Deployment({ api, view, info, source, who, onHome, onReplace, replacing
       case "where":
         return (
           <Where
-            runner={replacing} product={view.product} initial={target} back={previous("where")}
+            runner={replacing} product={view.about} initial={target} back={previous("where")}
             onChoose={(chosen) => (chosen === target ? leave("where") : void onReplace(chosen))}
           />
         );
@@ -383,7 +414,7 @@ function Deployment({ api, view, info, source, who, onHome, onReplace, replacing
       case "manage":
         return (
           <Manage
-            {...shared} info={info} source={source} onChange={() => go({ step: "review" })} onDelete={askDelete} onAbandon={askAbandon}
+            {...shared} info={info} source={source} onSource={onSource} onChange={() => go({ step: "review" })} onDelete={askDelete} onAbandon={askAbandon}
             onSsh={(on) => void setSsh(on)} onLimit={(on) => void setLimit(on)} onUpgrade={() => void act("upgrade", () => api.upgrade(id))}
             onDiscard={() => void discard()}
           />

@@ -1,3 +1,4 @@
+import { DEPLOYER } from "../../src/products";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,7 +12,7 @@ const oidc = (over: Partial<Extract<SignInSettings, { kind: "oidc" }>> = {}): Si
 });
 
 const env = (of: SettingsInput, secret: string) =>
-  extraEnv({ product: "draftmesh", repository: "https://github.com/GordoLabs/draftmesh_oss", branch: "main", settings: of }, secret);
+  extraEnv({ product: "draftmesh", definition: null, repository: "https://github.com/GordoLabs/draftmesh_oss", branch: "main", settings: of }, secret);
 
 describe("validateSettings", () => {
   it.each<[string, Partial<SettingsInput>]>([
@@ -129,7 +130,7 @@ describe("WorkOS sign-in", () => {
 });
 
 describe("a Deployer", () => {
-  const networks = (...allowedNetworks: string[]) => validateSettings("server", settings({ allowedNetworks }), "deployer").allowedNetworks;
+  const networks = (...allowedNetworks: string[]) => validateSettings("server", settings({ allowedNetworks }), DEPLOYER).allowedNetworks;
 
   it("takes addresses and ranges, and names the one that is wrong", () => {
     expect(networks()).toBeUndefined();
@@ -140,7 +141,7 @@ describe("a Deployer", () => {
   });
 
   it("gets its networks, and the source of the Deployer that sets it up", () => {
-    const deployer = { product: "deployer", repository: "https://github.example.com/team/draftmesh", branch: "stable" } as const;
+    const deployer = { product: "deployer", definition: null, repository: "https://github.example.com/team/draftmesh", branch: "stable" } as const;
     expect(extraEnv({ ...deployer, settings: settings({ allowedNetworks: ["203.0.113.0/24", "2001:db8::/32"] }) }, undefined)).toEqual({
       DRAFTMESH_DEPLOYER_ALLOWED_NETWORKS: "203.0.113.0/24,2001:db8::/32",
       DRAFTMESH_DEPLOYER_REPOSITORY: "https://github.example.com/team/draftmesh",

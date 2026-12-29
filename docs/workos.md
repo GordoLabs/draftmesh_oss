@@ -7,6 +7,9 @@ DraftMesh. This page is for whoever deploys the server. It covers what to set up
 [configuration.md](configuration.md#workos) describes the settings themselves, and how DraftMesh follows an
 organization once it runs.
 
+The advice on environments and keys also holds for [other products](deployer-products.md) you set up with the
+Deployer.
+
 ## In short
 
 - **Use the Production environment** for a server people work on, and Staging only for trying things out.

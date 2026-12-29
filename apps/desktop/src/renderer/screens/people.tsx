@@ -44,7 +44,7 @@ const ACCESS_TEXT: Record<Access, string> = {
 };
 
 const ACTIONS: Record<string, string> = {
-  saveSource: "Changed the DraftMesh source", create: "Started a deployment", connect: "Connected an account", saveSettings: "Saved settings",
+  saveSource: "Changed a product's source", addProduct: "Added a product", removeProduct: "Removed a product", create: "Started a deployment", connect: "Connected an account", saveSettings: "Saved settings",
   connectDns: "Connected a DNS provider", plan: "Checked the plan", apply: "Deployed", discardPlan: "Dropped changes", resume: "Tried again",
   updateDns: "Wrote the address record", openSetupLink: "Opened the setup link", renewSetupLink: "Got a new setup link", setSsh: "Changed remote access",
   setWebLimit: "Changed who can connect", upgrade: "Checked the plan of an update", destroy: "Deleted", forget: "Removed from the list",

@@ -126,7 +126,7 @@ export function SsoPanel({ api, runner, view, form, edit, errors, stale, sso, va
           <Instruction title={`Create an application ${sso.provider === "other" ? "at your provider" : `in ${guide.title}`}`}>
             {guide.create}
             <dl className="copy-list">
-              <CopyRow api={api} runner={runner} label="Redirect address" value={`https://${form.domain}/auth/callback`} />
+              <CopyRow api={api} runner={runner} label="Redirect address" value={`https://${form.domain}${view.about.signIn.oidc ?? ""}`} />
             </dl>
             {guide.link && <LinkButton api={api} link={guide.link.id} runner={runner}>{guide.link.text}</LinkButton>}
           </Instruction>
@@ -171,7 +171,7 @@ export function SsoPanel({ api, runner, view, form, edit, errors, stale, sso, va
       {guide && view.product === "deployer" && (
         <p>When somebody leaves your organization, also take their access away in the Deployer, under <b>Administrators</b>. That signs them out at once.</p>
       )}
-      {view.product !== "deployer" && (sso.provider === "entra" || sso.provider === "okta" || sso.provider === "other") && (
+      {view.product === "draftmesh" && (sso.provider === "entra" || sso.provider === "okta" || sso.provider === "other") && (
         <p>To remove people from DraftMesh when they leave your organization, turn on <b>Directory sync</b> in DraftMesh after you deploy. It is under <b>Settings</b>, then <b>Members</b>.</p>
       )}
       {view.hasResources && view.settings.signIn.kind === "builtin" && (

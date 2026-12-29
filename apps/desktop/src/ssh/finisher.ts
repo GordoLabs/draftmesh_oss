@@ -3,10 +3,11 @@ import { lookup, Resolver } from "node:dns/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { isBehindCloudflare } from "../dns/cloudflare-ranges";
 import { isPublicIpv4 } from "../dns/public-ip";
+import { sentence, type Product } from "../products";
 import { DeployError, type ExecResult, type Finisher, type FinishUpdate, type ProxyLead, type Site, type Ssh, type SshTarget } from "../shared/internal";
 import {
-  bootCommand, certificateCommand, holdsCertificate, readBoot, readSetupLink, RERUN_INSTALL, rerunLogCommand, rerunState, RESTART,
-  RESTART_CADDY, restartedAt, setupLogCommand,
+  bootCommand, certificateCommand, holdsCertificate, readBoot, readSetupLink, rerunInstall as rerunInstallCommand, rerunLogCommand, rerunState,
+  restartCaddy, restartCommand, restartedAt, setupLogCommand,
 } from "./boot-log";
 import { SshError } from "./client";
 import { requestAt } from "./request-at";
@@ -89,12 +90,12 @@ export function createFinisher({
 
   /**
    * A cloud server must answer at its own address: this computer may still remember the name's old one,
-   * where another DraftMesh answers, or the name leads to a proxy with another server behind it. Its
+   * where another installation answers, or the name leads to a proxy with another server behind it. Its
    * certificate must fit the name, and it gets one only when the name leads to it. It must answer here too, or the user could not open it yet.
    */
-  async function healthy({ domain, publicIp, exactAddress }: Site, signal?: AbortSignal, seen: Seen = unseen()): Promise<boolean> {
+  async function healthy({ product, domain, publicIp, exactAddress }: Site, signal?: AbortSignal, seen: Seen = unseen()): Promise<boolean> {
     const works = async (address?: string): Promise<boolean> => {
-      const response = await get(`https://${domain}/v1/health`, signal, address, seen);
+      const response = await get(`https://${domain}${product.health}`, signal, address, seen);
       await response?.body?.cancel().catch(() => undefined);
       return response?.status === 200;
     };
@@ -106,22 +107,22 @@ export function createFinisher({
   }
 
   /** The setup page sends everyone to sign-in once there is an owner; the log still has the old link. */
-  async function ownerExists({ domain, publicIp, exactAddress }: Site, signal?: AbortSignal): Promise<boolean> {
-    const response = await get(`https://${domain}/auth/setup`, signal, exactAddress ? publicIp : undefined);
+  async function ownerExists({ path, signIn }: NonNullable<Product["ownerLink"]>, { domain, publicIp, exactAddress }: Site, signal?: AbortSignal): Promise<boolean> {
+    const response = await get(`https://${domain}${path}`, signal, exactAddress ? publicIp : undefined);
     // Single sign-on answers with a page instead (apps/server/src/auth/providers/external.ts).
     if (response?.status === 200) return (await response.text().catch(() => "")).includes("<h1>Already set up</h1>");
     await response?.body?.cancel().catch(() => undefined);
-    return response?.status === 302 && (response.headers.get("location") ?? "").endsWith("/auth/login");
+    return response?.status === 302 && (response.headers.get("location") ?? "").endsWith(signIn);
   }
 
   /**
    * Whether the site's name leads to this server, so that what answers there is not another host: an
    * older server at the same address, or a site that answers for every name.
    */
-  async function leadsHere({ domain, publicIp, exactAddress }: Site, exec: (command: string) => Promise<ExecResult>): Promise<boolean> {
+  async function leadsHere({ product, domain, publicIp, exactAddress }: Site, exec: (command: string) => Promise<ExecResult>): Promise<boolean> {
     const found: string[] = await resolve4(domain).catch(() => []);
     if (found.includes(publicIp)) return true;
-    return (!exactAddress || isBehindCloudflare(found)) && holdsCertificate((await exec(certificateCommand(domain))).stdout);
+    return (!exactAddress || isBehindCloudflare(found)) && holdsCertificate((await exec(certificateCommand(product, domain))).stdout);
   }
 
   async function proxyLead(domain: string): Promise<{ lead: ProxyLead; address?: string }> {
@@ -131,11 +132,11 @@ export function createFinisher({
   }
 
   /** One look. Asks Cloudflare itself: this computer may remember the server's own address, or be let in there. */
-  async function opensNow(domain: string, signal?: AbortSignal): Promise<boolean> {
+  async function opensNow({ domain, product }: Pick<Site, "domain" | "product">, signal?: AbortSignal): Promise<boolean> {
     const { address } = await proxyLead(domain);
     if (address === undefined) return false;
     // A new query each time, so that no cache answers for the server.
-    const response = await get(`https://${domain}/v1/health?check=${randomUUID()}`, signal, address);
+    const response = await get(`https://${domain}${product.health}${product.health.includes("?") ? "&" : "?"}check=${randomUUID()}`, signal, address);
     await response?.body?.cancel().catch(() => undefined);
     return response?.status === 200;
   }
@@ -151,9 +152,9 @@ export function createFinisher({
   }
 
   return {
-    async follow({ domain, publicIp, exactAddress, limited, ssh: target, bootLogCommand, rerunInstall, signal, onUpdate }) {
+    async follow({ product, domain, publicIp, exactAddress, limited, ssh: target, bootLogCommand, rerunInstall, signal, onUpdate }) {
       signal.throwIfAborted();
-      const here: Site = { domain, publicIp, exactAddress };
+      const here: Site = { product, domain, publicIp, exactAddress };
       const stop = new AbortController();
       const live = AbortSignal.any([signal, stop.signal]);
       const installed = bootLogCommand === null && !rerunInstall;
@@ -233,13 +234,13 @@ export function createFinisher({
           update({ installState: "failed" });
           throw new DeployError({ title, hint, detail });
         };
-        const bootLog = bootCommand(bootLogCommand ?? ":");
+        const bootLog = bootCommand(product, bootLogCommand ?? ":");
         /** null until the server said that the new run has started. */
         let command = rerunInstall ? null : bootLog;
         let lastContact = now();
         let firstContact: number | null = null;
         for (;;) {
-          const result = await attempt(command ?? RERUN_INSTALL);
+          const result = await attempt(command ?? rerunInstallCommand(product));
           if ("error" in result) {
             // The site may still come up: many office networks block SSH, not https.
             if (sshLost === null && now() - lastContact >= SSH_PATIENCE) {
@@ -263,11 +264,11 @@ export function createFinisher({
               if (run === null) {
                 fail("The installation could not be started again", "Wait a minute, then try again.", (result.stderr || result.stdout).trim().slice(-2000));
               }
-              command = run === "started" ? rerunLogCommand : bootLog;
+              command = run === "started" ? rerunLogCommand(product) : bootLog;
               continue;
             }
             firstContact ??= lastContact;
-            const boot = readBoot(result.stdout);
+            const boot = readBoot(product, result.stdout);
             update({ installLines: boot.lines });
             if (boot.verdict === "done") {
               installAt = now();
@@ -277,7 +278,7 @@ export function createFinisher({
               return;
             }
             if (boot.imageMissing) {
-              fail("The server could not download the DraftMesh image", "Check the image name in the settings and that anyone may download it, then try again.");
+              fail(`The server could not download the ${product.name} image`, "Check the image name in the settings and that anyone may download it, then try again.");
             }
             if (boot.verdict === "failed") {
               fail("The installation on the server failed", "This is often a temporary download problem. Try again. If it fails the same way, the details show the last messages from the server.");
@@ -292,9 +293,11 @@ export function createFinisher({
       };
 
       const readLink = async (): Promise<"known" | "not yet" | "no ssh"> => {
-        const result = await attempt(setupLogCommand());
+        const { ownerLink } = product;
+        if (!ownerLink) return "known";
+        const result = await attempt(setupLogCommand(product, ownerLink));
         if ("error" in result) return "no ssh";
-        const { link, started } = readSetupLink(result.stdout, domain);
+        const { link, started } = readSetupLink(ownerLink, result.stdout, domain);
         update({ setupUrl: link });
         return link !== null || started ? "known" : "not yet";
       };
@@ -311,7 +314,7 @@ export function createFinisher({
       /** Since when the server has not let this computer in to look at its certificate. */
       let lookLost: { at: number; error: unknown } | null = null;
       const holdsOwnCertificate = async (): Promise<boolean> => {
-        const certificate = await attempt(certificateCommand(domain));
+        const certificate = await attempt(certificateCommand(product, domain));
         lookLost = "error" in certificate ? { at: lookLost?.at ?? now(), error: certificate.error } : null;
         return !("error" in certificate) && holdsCertificate(certificate.stdout);
       };
@@ -371,7 +374,7 @@ export function createFinisher({
                 update({ siteState: "active" });
                 if (now() - restartedBehind >= 30 * MINUTE) {
                   restartedBehind = now();
-                  await attempt(RESTART_CADDY, 2 * MINUTE);
+                  await attempt(restartCaddy(product), 2 * MINUTE);
                 }
               }
               await pause(10 * SECOND);
@@ -384,7 +387,7 @@ export function createFinisher({
             if (!restarted) {
               // Caddy waits longer after each failed certificate request; a restart asks again now.
               restarted = true;
-              await attempt(RESTART_CADDY, 2 * MINUTE);
+              await attempt(restartCaddy(product), 2 * MINUTE);
             } else if (now() - Math.max(since, installAt) >= SITE_LIMIT) {
               update({ siteState: "failed" });
               if (proxied && !seen.nameUnknown) {
@@ -415,7 +418,7 @@ export function createFinisher({
         update({ dnsState: "resolved", installState: "done", siteState: "done" });
         // The first answer can come a moment before the link is printed.
         for (let tries = 0; tries < 3 && (await readLink()) === "not yet"; tries++) await pause(3 * SECOND);
-        if (state.setupUrl !== null && (await ownerExists(here, live))) update({ setupUrl: null });
+        if (product.ownerLink && state.setupUrl !== null && (await ownerExists(product.ownerLink, here, live))) update({ setupUrl: null });
       };
       const site = followSite();
 
@@ -434,30 +437,32 @@ export function createFinisher({
     },
 
     async setupLink(target, site, restart) {
-      const { domain } = site;
+      const { domain, product } = site;
+      const { ownerLink } = product;
+      if (!ownerLink) return null;
       const exec = pinned(target);
       if (!restart) {
-        const { link } = readSetupLink((await exec(setupLogCommand())).stdout, domain);
-        return link !== null && (await leadsHere(site, exec)) && (await ownerExists(site)) ? null : link;
+        const { link } = readSetupLink(ownerLink, (await exec(setupLogCommand(product, ownerLink))).stdout, domain);
+        return link !== null && (await leadsHere(site, exec)) && (await ownerExists(ownerLink, site)) ? null : link;
       }
-      const restarted = await exec(RESTART, 2 * MINUTE);
+      const restarted = await exec(restartCommand(product), 2 * MINUTE);
       const since = restartedAt(restarted.stdout);
       if (restarted.code !== 0 || since === null) {
         throw new DeployError({
-          title: "DraftMesh could not be restarted",
+          title: `${sentence(product.name)} could not be restarted`,
           hint: "Check that the installation finished, then try again.",
           detail: (restarted.stderr || restarted.stdout).trim().slice(-2000),
         });
       }
       const from = now();
       for (;;) {
-        const { link, started } = readSetupLink((await exec(setupLogCommand(since))).stdout, domain);
+        const { link, started } = readSetupLink(ownerLink, (await exec(setupLogCommand(product, ownerLink, since))).stdout, domain);
         if (link !== null || started) return link;
         if (now() - from >= RESTART_LIMIT) break;
         await sleep(3 * SECOND);
       }
       if ((await leadsHere(site, exec)) && (await healthy(site))) return null;
-      throw new DeployError({ title: "DraftMesh did not start again", hint: "Wait a minute, then try again." });
+      throw new DeployError({ title: `${sentence(product.name)} did not start again`, hint: "Wait a minute, then try again." });
     },
 
     async serverIpv4(target) {
@@ -476,24 +481,24 @@ export function createFinisher({
 
     proxyLead: async (domain) => (await proxyLead(domain)).lead,
 
-    async opensThroughProxy(domain, signal) {
+    async opensThroughProxy(site, signal) {
       const from = now();
       for (;;) {
-        if (await opensNow(domain, signal)) return true;
+        if (await opensNow(site, signal)) return true;
         if (now() - from >= MINUTE) return false;
         await sleep(5 * SECOND, signal);
       }
     },
 
-    async settledBehindProxy(domain, signal) {
+    async settledBehindProxy(site, signal) {
       const from = now();
       let since: number | null = null;
       for (;;) {
         signal.throwIfAborted();
-        const { lead } = await proxyLead(domain);
+        const { lead } = await proxyLead(site.domain);
         if (lead === "elsewhere") since = null;
         else if (lead === "proxy") since ??= now();
-        if (since !== null && now() - since >= OLD_ANSWERS && (await opensNow(domain, signal))) return;
+        if (since !== null && now() - since >= OLD_ANSWERS && (await opensNow(site, signal))) return;
         await sleep(now() - from < 30 * MINUTE ? 30 * SECOND : 5 * MINUTE, signal);
       }
     },

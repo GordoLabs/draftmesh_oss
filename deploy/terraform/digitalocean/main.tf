@@ -2,6 +2,9 @@
 # reserved IP. Changing the image or a setting replaces the Droplet; the volume and the address stay.
 
 locals {
+  # The name in descriptions. A new description replaces some of the resources, so it never changes for DraftMesh.
+  what = var.product == null ? "DraftMesh" : var.product.id
+
   # Everyone may connect, not only the ranges of a proxy in front of the site.
   web_open = contains(var.web_allowed_cidrs, "0.0.0.0/0")
 }
@@ -14,7 +17,7 @@ resource "digitalocean_volume" "data" {
   name        = "${var.name}-data"
   region      = var.region
   size        = var.data_disk_gb
-  description = "DraftMesh documents, meta database and certificates"
+  description = var.product == null ? "DraftMesh documents, meta database and certificates" : "${local.what} data and certificates"
 }
 
 module "bootstrap" {
@@ -24,6 +27,7 @@ module "bootstrap" {
   image          = var.image
   build_from_git = var.build_from_git
   build_target   = var.build_target
+  product        = var.product
   git_token      = var.git_token
   extra_env      = var.extra_env
   data_device    = "/dev/disk/by-id/scsi-0DO_Volume_${digitalocean_volume.data.name}"

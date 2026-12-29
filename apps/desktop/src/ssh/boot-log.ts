@@ -1,42 +1,46 @@
 // Reads what the server printed: the first-boot log of deploy/terraform/modules/bootstrap, and the
-// DraftMesh container's own log.
-import { COMPOSE, INSTALL_DIR, quote, rootSh } from "./shell";
+// product's own log. What a server runs decides where to look, so everything here takes the product.
+import { foldersOf, type Product } from "../products";
+import { composeOf, quote, rootSh } from "./shell";
 
 const STATE_MARK = "@@draftmesh-deployer-state";
-const SCRIPT = `${INSTALL_DIR}/bootstrap.sh`;
-const RERUN_LOG = `${INSTALL_DIR}/install-again.log`;
+const scriptOf = (product: Product): string => `${foldersOf(product).install}/bootstrap.sh`;
+const rerunLogOf = (product: Product): string => `${foldersOf(product).install}/install-again.log`;
 /** Matches the script itself, started by the first boot or by rerunInstall, and no shell that only mentions it. */
-const INSTALLING = `pgrep -fx "bash ${SCRIPT}" >/dev/null 2>&1`;
+const installing = (product: Product): string => `pgrep -fx "bash ${scriptOf(product)}" >/dev/null 2>&1`;
 
 /** The target's boot log, followed by whether the containers run and what cloud-init says. */
-export const bootCommand = (bootLogCommand: string): string => `{ ${bootLogCommand}
+export const bootCommand = (product: Product, bootLogCommand: string): string => `{ ${bootLogCommand}
 } 2>&1; ${rootSh(
-  `echo; echo "${STATE_MARK}"; ${INSTALLING} && echo "installing=yes"; echo "running="$(${COMPOSE} ps --services --status running 2>/dev/null); cloud-init status 2>/dev/null; exit 0`,
+  `echo; echo "${STATE_MARK}"; ${installing(product)} && echo "installing=yes"; echo "running="$(${composeOf(product)} ps --services --status running 2>/dev/null); cloud-init status 2>/dev/null; exit 0`,
 )}`;
 
 /**
  * Runs the installed script again, detached, with its output in a file only root can read. The file is
  * emptied before the answer, so rerunLogCommand never shows an earlier run.
  */
-export const RERUN_INSTALL = rootSh(`$S sh -c ${quote([
-  `[ -f ${SCRIPT} ] || { echo "rerun=missing"; exit 0; }`,
-  // The first boot unpacks the script before it runs it, so a log older than the script is not that run's.
-  `if ${INSTALLING}; then if [ ${RERUN_LOG} -nt ${SCRIPT} ]; then echo "rerun=started"; else echo "rerun=booting"; fi; exit 0; fi`,
-  `umask 077`,
-  `rm -f ${RERUN_LOG}`,
-  `: > ${RERUN_LOG} || exit 1`,
-  // Closing the connection must not end it.
-  `trap "" HUP`,
-  // Most failures inside the script end it without a message.
-  `setsid sh -c ${quote(`bash ${SCRIPT} || echo "exit status $?"`)} >> ${RERUN_LOG} 2>&1 < /dev/null & echo "rerun=started"`,
-].join("; "))}`);
+export const rerunInstall = (product: Product): string => {
+  const [script, log] = [scriptOf(product), rerunLogOf(product)];
+  return rootSh(`$S sh -c ${quote([
+    `[ -f ${script} ] || { echo "rerun=missing"; exit 0; }`,
+    // The first boot unpacks the script before it runs it, so a log older than the script is not that run's.
+    `if ${installing(product)}; then if [ ${log} -nt ${script} ]; then echo "rerun=started"; else echo "rerun=booting"; fi; exit 0; fi`,
+    `umask 077`,
+    `rm -f ${log}`,
+    `: > ${log} || exit 1`,
+    // Closing the connection must not end it.
+    `trap "" HUP`,
+    // Most failures inside the script end it without a message.
+    `setsid sh -c ${quote(`bash ${script} || echo "exit status $?"`)} >> ${log} 2>&1 < /dev/null & echo "rerun=started"`,
+  ].join("; "))}`);
+};
 
 /** `booting`: the first boot's own run is still going, so its log is the one to follow. */
 export const rerunState = (stdout: string): "started" | "booting" | "missing" | null =>
   (/^rerun=(started|booting|missing)\s*$/m.exec(stdout)?.[1] as "started" | "booting" | "missing" | undefined) ?? null;
 
 /** Without the containers and cloud-init: both still tell of the first boot. */
-export const rerunLogCommand = rootSh(`$S tail -n 40 ${RERUN_LOG} 2>&1; exit 0`);
+export const rerunLogCommand = (product: Product): string => rootSh(`$S tail -n 40 ${rerunLogOf(product)} 2>&1; exit 0`);
 
 export interface BootState {
   verdict: "running" | "done" | "failed";
@@ -55,6 +59,7 @@ const FATAL = [
   /^install (curl|git)\b/,
   /^Docker is installed but not running/,
   /^could not pull [^;]*$/,
+  /^could not (download|prepare|build|start) /,
 ];
 
 function clean(raw: string): string[] {
@@ -69,7 +74,7 @@ function clean(raw: string): string[] {
     .filter((line) => line.trim() !== "");
 }
 
-export function readBoot(output: string): BootState {
+export function readBoot(product: Product, output: string): BootState {
   const [log = "", state = ""] = output.split(STATE_MARK);
   const all = clean(log);
   let verdict: BootState["verdict"] = "running";
@@ -88,7 +93,7 @@ export function readBoot(output: string): BootState {
     break;
   }
   const running = /^running=(.*)$/m.exec(state)?.[1]?.split(/\s+/) ?? [];
-  if (running.includes("draftmesh") && running.includes("caddy")) verdict = "done";
+  if (running.includes(product.install.service) && running.includes("caddy")) verdict = "done";
   // Most failures inside the script end it without a message of its own; cloud-init reports those.
   else if (verdict === "running" && /^status: error/m.test(state)) verdict = "failed";
   // The script is running right now, so whatever failed was an earlier run.
@@ -105,13 +110,15 @@ export function readBoot(output: string): BootState {
   return { verdict, lines, imageMissing };
 }
 
-/** The lines readSetupLink needs. `since` is the server's own time, as printed by RESTART. */
-export const setupLogCommand = (since?: string): string => rootSh(
-  `${COMPOSE} logs --no-color --no-log-prefix ${since ? `--since ${since} ` : ""}draftmesh 2>&1 | grep -E "/auth/setup\\?token=|DraftMesh is running at" | tail -n 50`,
+type OwnerLink = NonNullable<Product["ownerLink"]>;
+
+/** The lines readSetupLink needs. `since` is the server's own time, as printed by restartCommand. */
+export const setupLogCommand = (product: Product, link: OwnerLink, since?: string): string => rootSh(
+  `${composeOf(product)} logs --no-color --no-log-prefix ${since ? `--since ${since} ` : ""}${product.install.service} 2>&1 | grep -E "${link.path}\\?token=|${link.started}" | tail -n 50`,
 );
 
-export const RESTART = rootSh(
-  `since=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ); ${COMPOSE} restart draftmesh || exit 1; echo "since=$since"`,
+export const restartCommand = (product: Product): string => rootSh(
+  `since=$(date -u +%Y-%m-%dT%H:%M:%S.%NZ); ${composeOf(product)} restart ${product.install.service} || exit 1; echo "since=$since"`,
 );
 export const restartedAt = (stdout: string): string | null =>
   /^since=(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)\s*$/m.exec(stdout)?.[1] ?? null;
@@ -120,30 +127,30 @@ export const restartedAt = (stdout: string): string | null =>
  * Whether Caddy holds a certificate for exactly this name, which it gets only when the name reaches
  * it. The folder is root's, so the pattern has to be expanded as root.
  */
-export const certificateCommand = (domain: string): string => rootSh(`$S sh -c ${quote(
-  `for f in /var/lib/draftmesh/caddy/data/caddy/certificates/*/${quote(domain)}/*.crt; do [ -s "$f" ] && echo "certificate=yes" && break; done; exit 0`,
+export const certificateCommand = (product: Product, domain: string): string => rootSh(`$S sh -c ${quote(
+  `for f in ${foldersOf(product).data}/caddy/data/caddy/certificates/*/${quote(domain)}/*.crt; do [ -s "$f" ] && echo "certificate=yes" && break; done; exit 0`,
 )}`);
 export const holdsCertificate = (stdout: string): boolean => /^certificate=yes\s*$/m.test(stdout);
 
-export const RESTART_CADDY = rootSh(`${COMPOSE} restart caddy`);
+export const restartCaddy = (product: Product): string => rootSh(`${composeOf(product)} restart caddy`);
 
 /**
- * The newest setup link. DraftMesh prints one on each start while there is no owner, and then
- * "DraftMesh is running at", so a start that printed only the latter needs no setup.
+ * The newest setup link. The product prints one on each start while there is no owner, and then
+ * its `started` line, so a start that printed only the latter needs no setup.
  * `started`: a start has been seen, so a missing link is not going to come.
  */
-export function readSetupLink(output: string, domain: string): { link: string | null; started: boolean } {
+export function readSetupLink({ path, started: startedLine }: OwnerLink, output: string, domain: string): { link: string | null; started: boolean } {
   let link: string | null = null;
   let started = false;
   let afterStart = false;
   for (const raw of output.split("\n")) {
     const line = raw.trim();
-    if (line.startsWith("DraftMesh is running at")) {
+    if (line.startsWith(startedLine)) {
       if (afterStart) link = null;
       started = afterStart = true;
     } else if (/^https?:\/\/\S+$/.test(line) && URL.canParse(line)) {
       const url = new URL(line);
-      if (url.pathname !== "/auth/setup" || !url.searchParams.get("token")) continue;
+      if (url.pathname !== path || !url.searchParams.get("token")) continue;
       link = url.origin === `https://${domain}` ? url.href : null;
       afterStart = false;
     }

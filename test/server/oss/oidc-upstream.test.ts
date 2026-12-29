@@ -582,6 +582,44 @@ describe("oidc upstream", () => {
     });
   });
 
+  describe("switching accounts", () => {
+    const request = { redirectUri: REDIRECT_URI, state: "s", nonce: "n", codeChallenge: "c" };
+    const promptFor = async (up: UpstreamIdentityProvider, switchAccount: boolean) =>
+      new URL(await up.authorizationUrl({ ...request, ...(switchAccount ? { switchAccount } : {}) })).searchParams.get("prompt");
+
+    it("sends no prompt on an ordinary sign-in, and login by default when switching", async () => {
+      const up = upstreamFor(cfgFor(await issuerWith()));
+      expect(await promptFor(up, false)).toBeNull();
+      expect(await promptFor(up, true)).toBe("login");
+    });
+
+    it.each([
+      [["none", "login", "select_account"], "select_account"],
+      [["none", "login", "consent"], "login"],
+    ])("follows the values discovery lists: %j", async (listed, expected) => {
+      const iss = await issuerWith();
+      iss.overrideDiscovery({ prompt_values_supported: listed });
+      expect(await promptFor(upstreamFor(cfgFor(iss)), true)).toBe(expected);
+    });
+
+    it.each(["https://accounts.google.com", "https://login.microsoftonline.com/11111111-2222-3333-4444-555555555555/v2.0"])(
+      "asks %s for its account chooser",
+      async (issuer) => {
+        const discovery = {
+          issuer,
+          authorization_endpoint: "https://idp.example.com/authorize",
+          token_endpoint: "https://idp.example.com/token",
+          jwks_uri: "https://idp.example.com/keys",
+        };
+        const up = upstreamFor(
+          { ...cfgFor(await issuerWith()), issuer },
+          { fetch: interceptingFetch(() => true, () => Response.json(discovery)) },
+        );
+        expect(await promptFor(up, true)).toBe("select_account");
+      },
+    );
+  });
+
   describe("12. signOutUrl", () => {
     it("endSessionOnLogout false → null", async () => {
       const iss = await issuerWith();

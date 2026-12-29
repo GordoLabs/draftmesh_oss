@@ -1,7 +1,8 @@
 import { useState } from "react";
-import type { DeployerApi, DeploymentView, ProductId, TargetId } from "../../shared/contract";
-import { TARGETS, whatOf } from "../steps";
+import type { DeployerApi, DeploymentView, ProductId, ProductInfo, SourceView, TargetId } from "../../shared/contract";
+import { nameWhat, TARGETS } from "../steps";
 import { Button, LinkButton, Page, Panel, RadioCards, type PageAction, type Runner } from "../ui";
+import { CheckForUpdates, LastCheck } from "./source";
 
 /** The way to a Deployer that is not on one person's computer. */
 const DeployerOffer = ({ onStart }: { onStart: () => void }) => (
@@ -61,10 +62,14 @@ export function statusOf(view: DeploymentView): { text: string; tone: "good" | "
   }
 }
 
-export function Home({ api, runner, views, notice, onOpen, onNew, onDeployer }: {
-  api: DeployerApi; runner: Runner; views: DeploymentView[]; notice: string | null;
+/** Its page offers the update. In every other stage something else comes first. */
+const canUpdate = (view: DeploymentView): boolean => view.stage === "ready" && view.upgradeAvailable;
+
+export function Home({ api, runner, views, source, notice, onSource, onOpen, onNew, onDeployer }: {
+  api: DeployerApi; runner: Runner; views: DeploymentView[]; source: SourceView | null; notice: string | null; onSource: (source: SourceView) => void;
   onOpen: (id: string) => void; onNew: () => void; onDeployer?: () => void;
 }) {
+  const updates = views.filter(canUpdate).length;
   return (
     <Page
       title="Your deployments" error={runner.error}
@@ -79,8 +84,8 @@ export function Home({ api, runner, views, notice, onOpen, onNew, onDeployer }: 
             <li key={view.id} className="panel">
               <div>
                 <h2>{name}</h2>
-                <p className="muted">{view.product === "deployer" && "Deployer server, "}{TARGETS[view.target].name}</p>
-                <p className={`status ${status.tone}`}>{status.text}</p>
+                <p className="muted">{view.product === "deployer" ? "Deployer server, " : view.product !== "draftmesh" && `${view.about.name}, `}{TARGETS[view.target].name}</p>
+                <p className={`status ${status.tone}`}>{status.text}{canUpdate(view) && ", update available"}</p>
                 {view.problem && <p className="deployment-problem"><b>{view.problem.title}</b> {view.problem.hint}</p>}
               </div>
               <div className="deployment-actions">
@@ -98,26 +103,49 @@ export function Home({ api, runner, views, notice, onOpen, onNew, onDeployer }: 
           );
         })}
       </ul>
+      {views.some((view) => view.hasResources) && (
+        <Panel title="Updates">
+          <LastCheck
+            source={source}
+            found={updates === 0 ? "No updates found." : `${updates === 1 ? "1 server" : `${updates} servers`} can be updated. Open a server to update it.`}
+          />
+          <CheckForUpdates api={api} runner={runner} products={views.map((view) => view.product)} onSource={onSource} />
+        </Panel>
+      )}
       {onDeployer && !views.some((view) => view.product === "deployer") && <DeployerOffer onStart={onDeployer} />}
     </Page>
   );
 }
 
+/** Only asked when there is more than DraftMesh. */
+export function ChooseProduct({ products, onChoose, onBack }: { products: ProductInfo[]; onChoose: (product: ProductId) => void; onBack: () => void }) {
+  const choices = products.filter(({ id }) => id !== "deployer");
+  const [product, setProduct] = useState<ProductId>(choices[0]?.id ?? "draftmesh");
+  return (
+    <Page title="What do you want to set up?" back={{ label: "Back", onClick: onBack }} primary={{ label: "Continue", onClick: () => onChoose(product) }}>
+      <RadioCards
+        legend="Product" hideLegend value={product} onChange={setProduct}
+        choices={choices.map(({ id, name, summary }) => ({ value: id, title: name, text: summary }))}
+      />
+    </Page>
+  );
+}
+
 export function Where({ runner, product, initial, back, onChoose }: {
-  runner: Runner; product: ProductId; initial: TargetId; back?: PageAction; onChoose: (target: TargetId) => void;
+  runner: Runner; product: ProductInfo; initial: TargetId; back?: PageAction; onChoose: (target: TargetId) => void;
 }) {
   const [target, setTarget] = useState<TargetId>(initial);
   return (
     <Page
-      title={`Where should ${whatOf({ product }).name} run?`}
-      lead={product === "deployer"
+      title={`Where should ${nameWhat(product).name} run?`}
+      lead={product.id === "deployer"
         ? "It gets a server of its own, with its own address. It can then deploy to any of these places."
         : "You can't move a deployment later, but you can set up another one."}
       error={runner.error} back={back}
       primary={{ label: "Continue", onClick: () => onChoose(target), disabled: runner.busy !== null }}
     >
       <RadioCards
-        legend={`Where ${whatOf({ product }).name} runs`} hideLegend value={target} onChange={setTarget}
+        legend={`Where ${nameWhat(product).name} runs`} hideLegend value={target} onChange={setTarget}
         choices={(Object.keys(TARGETS) as TargetId[]).map((id) => ({
           value: id,
           title: TARGETS[id].name,

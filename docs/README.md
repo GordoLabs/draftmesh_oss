@@ -8,6 +8,8 @@ Start with the [project README](../README.md) for installing and running DraftMe
   desktop app or with Terraform, running the Deployer as a server for your administrators, separate staging and production environments, and deploying from CI. Read it when a team will use your server.
 - [workos.md](workos.md): setting up WorkOS sign-in, and creating, storing and replacing its API key.
   Read it before you choose WorkOS in the Deployer.
+- [deployer-products.md](deployer-products.md): setting up other products than DraftMesh with the Deployer, and the
+  settings file such a product needs. Read it when you want to deploy software of your own the same way.
 - [agents.md](agents.md): connecting AI tools, adding agents, and their roles and tokens.
   Read it before you hand an agent access to your documents.
 - [adapters.md](adapters.md): the stores a workspace's documents can live in.

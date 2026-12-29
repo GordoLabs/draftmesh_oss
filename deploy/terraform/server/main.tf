@@ -12,6 +12,7 @@ module "bootstrap" {
   image          = var.image
   build_from_git = var.build_from_git
   build_target   = var.build_target
+  product        = var.product
   git_token      = var.git_token
   extra_env      = var.extra_env
   data_dir       = var.data_dir

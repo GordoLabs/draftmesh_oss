@@ -6,9 +6,49 @@
 export const TARGET_IDS = ["digitalocean", "aws", "gcp", "server"] as const;
 export type TargetId = (typeof TARGET_IDS)[number];
 
-/** What a deployment runs: DraftMesh itself, or this Deployer as a server that admins open in a browser. */
-export const PRODUCT_IDS = ["draftmesh", "deployer"] as const;
-export type ProductId = (typeof PRODUCT_IDS)[number];
+/**
+ * What a deployment runs: "draftmesh", "deployer" (this Deployer as a server that admins open in a
+ * browser), or a product that was added from its own repository.
+ */
+export type ProductId = string;
+
+/** Something a product asks during setup. A password is never shown again after it was sent. */
+export interface Question {
+  id: string;
+  /** The setting on the server that gets the answer. */
+  env: string;
+  label: string;
+  hint?: string;
+  type: "text" | "email" | "password";
+  minLength?: number;
+  optional?: boolean;
+}
+/** Where FieldErrors has the error of an answer. */
+export const ANSWER_FIELD = "answer.";
+export const answerField = (id: string): string => `${ANSWER_FIELD}${id}`;
+
+/** What the pages know about a product. */
+export interface ProductInfo {
+  id: ProductId;
+  /** In the middle of a sentence. */
+  name: string;
+  summary: string;
+  /** What a server holds, such as "Your documents". */
+  data: string;
+  exampleDomain: string;
+  memoryGb: number;
+  /** It prints a one-time link to create the owner account. */
+  ownerLink: boolean;
+  /** It can limit which networks its pages open from (DeploymentSettings.allowedNetworks). */
+  networks: boolean;
+  /** An image somebody else publishes can be installed instead. */
+  customImage: boolean;
+  /** `oidc`: the path of the redirect address, or null without single sign-on. `workosAi`: AI tools can sign in through WorkOS. */
+  signIn: { builtin: boolean; oidc: string | null; workos: boolean; workosAi: boolean };
+  questions: Question[];
+  /** The folder on the server that holds everything worth a backup. */
+  dataFolder: string;
+}
 
 /** A file the user picked in a dialog main opened. Main keeps the path; the renderer gets a handle. */
 export interface PickedFile {
@@ -126,14 +166,20 @@ export interface DeploymentSettings {
   image: ImageSettings;
   /** A Deployer only: the address ranges its pages open from. Empty lets any address try to sign in. */
   allowedNetworks: string[];
+  /** What the user answered to the product's questions, by their id. Never a password. */
+  answers: Record<string, string>;
 }
 
-/** `clientSecret`: undefined keeps the stored one, "" clears it. For WorkOS it is the API key. */
+/**
+ * `clientSecret`: undefined keeps the stored one, "" clears it. For WorkOS it is the API key.
+ * `secretAnswers`: the answers that are passwords; one that is left out stays as it is.
+ */
 export interface SettingsInput extends DeploymentSettings {
   clientSecret?: string;
+  secretAnswers?: Record<string, string>;
 }
 
-/** Field name (a key of SettingsInput, or "issuer" | "clientId" | "oidcName" | "organizationId" | "authkitDomain" | "image") to message. */
+/** Field name (a key of SettingsInput, answerField(), or "issuer" | "clientId" | "oidcName" | "organizationId" | "authkitDomain" | "image") to message. */
 export type FieldErrors = Record<string, string>;
 
 export interface UserError {
@@ -254,11 +300,15 @@ export type WebLimitState =
 export interface DeploymentView {
   id: string;
   product: ProductId;
+  /** The product, as the next deployment installs it. */
+  about: ProductInfo;
   target: TargetId;
   stage: Stage;
   createdAt: string;
   settings: DeploymentSettings;
   hasClientSecret: boolean;
+  /** The ids of the questions with a saved password. */
+  answered: string[];
   /** "missing": the user must reconnect before a cloud action. */
   credentials: "missing" | "session" | "remembered";
   accountLabel: string | null;
@@ -305,12 +355,13 @@ export interface DeploymentView {
   upgradeAvailable: boolean;
 }
 
-/** Where new servers and updates get DraftMesh from: the newest commit of one branch. */
+/** Where new servers and updates get a product from: the newest commit of one branch. */
 export interface SourceView {
+  product: ProductId;
   /** Without ".git" at the end. */
   repository: string;
   branch: string;
-  /** The public DraftMesh repository and its main branch. */
+  /** The public DraftMesh repository and its main branch. Always false for an added product. */
   isDefault: boolean;
   /** For a private repository. "missing": it was not kept, and has to be entered again. */
   token: "none" | "saved" | "missing";
@@ -355,12 +406,19 @@ export interface DeployerApi {
   /** Called with the id after a deployment is removed from the list. */
   onRemoved(listener: (id: string) => void): () => void;
 
-  /** Where new servers and updates come from. One setting for all deployments. */
-  source(): Promise<SourceView>;
+  /** What can be deployed: DraftMesh, the Deployer as a server, then the added products. */
+  products(): Promise<ProductInfo[]>;
+  /** Reads deployer.json at the newest commit of a repository, and adds the product it describes. */
+  addProduct(input: SourceInput): Promise<Result<ProductInfo>>;
+  /** Refused while a deployment runs it. */
+  removeProduct(product: ProductId): Promise<Result<null>>;
+
+  /** Where new servers and updates come from. One setting for all deployments of a product; DraftMesh when left out. */
+  source(product?: ProductId): Promise<SourceView>;
   /** Changes it, once the branch could be read there. Running servers follow with their next update. */
-  saveSource(input: SourceInput): Promise<Result<SourceView>>;
+  saveSource(input: SourceInput, product?: ProductId): Promise<Result<SourceView>>;
   /** Looks for a newer commit now. */
-  checkSource(): Promise<SourceView>;
+  checkSource(product?: ProductId): Promise<SourceView>;
 
   create(target: TargetId, product?: ProductId): Promise<Result<DeploymentView>>;
   pickFile(purpose: "gcp-key" | "ssh-key"): Promise<PickedFile | null>;
@@ -390,7 +448,7 @@ export interface DeployerApi {
   openSite(id: string): Promise<Result<null>>;
   /** Opens the one-time setup link in the browser. */
   openSetupLink(id: string): Promise<Result<null>>;
-  /** Restarts DraftMesh on the server so that it prints a new link, and reads it. */
+  /** Restarts the product on the server so that it prints a new link, and reads it. */
   renewSetupLink(id: string): Promise<Result<null>>;
   /** Clouds only: opens SSH to this computer's current address, or closes it. */
   setSsh(id: string, open: boolean): Promise<Result<null>>;

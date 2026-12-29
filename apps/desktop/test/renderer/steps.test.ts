@@ -107,8 +107,8 @@ describe("steps", () => {
   });
 
   it("offers only sizes that can build the release", () => {
-    expect(usableSizes(options.sizes, { kind: "release" }).map((s) => s.value)).toEqual(["medium"]);
-    expect(usableSizes(options.sizes, { kind: "custom", image: "x" })).toHaveLength(2);
+    expect(usableSizes(options.sizes, { kind: "release" }, 4).map((s) => s.value)).toEqual(["medium"]);
+    expect(usableSizes(options.sizes, { kind: "custom", image: "x" }, 4)).toHaveLength(2);
   });
 
   it("fills blanks from the defaults, keeps edits, and never picks a size that is too small", () => {

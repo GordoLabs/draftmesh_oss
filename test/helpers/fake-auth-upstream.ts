@@ -87,6 +87,7 @@ export function createFakeAuthUpstream(opts: {
     async authorizationUrl(input): Promise<string> {
       const detail: Record<string, unknown> = { redirectUri: input.redirectUri };
       if (input.loginHint !== undefined) detail["loginHint"] = input.loginHint;
+      if (input.switchAccount !== undefined) detail["switchAccount"] = input.switchAccount;
       calls.push({ method: "authorizationUrl", detail });
       takeFailure("authorizationUrl");
       const url = new URL(input.redirectUri);
@@ -123,7 +124,7 @@ export function createFakeAuthUpstream(opts: {
     async signOutUrl(input): Promise<string | null> {
       calls.push({
         method: "signOutUrl",
-        detail: { sessionRef: input.sessionRef, postLogoutRedirectUri: input.postLogoutRedirectUri },
+        detail: { ...input },
       });
       return opts.signOutUrl ?? null;
     },

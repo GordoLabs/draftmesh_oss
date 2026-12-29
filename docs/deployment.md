@@ -170,7 +170,7 @@ other, so don't use both for one server.
 ### Choosing where DraftMesh comes from
 
 The app builds DraftMesh on the server, from the newest commit on one branch of a GitHub repository. That is the
-`main` branch of the public repository until you choose another under **DraftMesh source**: your organization's own copy
+`main` branch of the public repository until you choose another under **Products**, **Source**: your organization's own copy
 on github.com, or one on your GitHub Enterprise server. Then nothing is deployed that is not in that copy, and
 updates come when you bring your copy up to date.
 
@@ -180,8 +180,8 @@ updates come when you bring your copy up to date.
   When the token expires, enter a new one: the servers get it with their next update.
 - **GitHub Enterprise** must be reachable from the app and from every server you deploy, over https, with a certificate that
   computers trust by default.
-- A deployment stays on the commit it was deployed with. The app says when the branch has a newer one, and installs it when you
-  choose to update. Changing the source changes nothing on a server until then.
+- A deployment stays on the commit it was deployed with. The app looks for a newer one when it starts and every hour, and
+  **Check for updates** looks right away. It installs the newer one when you choose to update. Changing the source changes nothing on a server until then.
 
 ### Run it from source
 
@@ -194,6 +194,10 @@ pnpm --filter @draftmesh/desktop start
 
 The first start downloads Electron. [apps/desktop](../apps/desktop/README.md) explains how to build an
 installer.
+
+### Deploying other products
+
+The app can also set up other web apps, from their own repositories: see [deployer-products.md](deployer-products.md).
 
 ## Deploy the Deployer as a server
 

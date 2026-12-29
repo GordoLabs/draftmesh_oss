@@ -17,6 +17,9 @@ data "aws_ami" "ubuntu" {
 }
 
 locals {
+  # The name in descriptions. A new description replaces some of the resources, so it never changes for DraftMesh.
+  what = var.product == null ? "DraftMesh" : var.product.id
+
   az = data.aws_availability_zones.available.names[0]
 
   # Everyone may connect, not only the ranges of a proxy in front of the site.
@@ -62,7 +65,7 @@ resource "aws_route_table_association" "public" {
 resource "aws_security_group" "this" {
   name_prefix = "${var.name}-"
   # Never change this text: AWS would replace the group, also of servers that run.
-  description = "DraftMesh: HTTP and HTTPS from anywhere, SSH from the allowed ranges"
+  description = "${local.what}: HTTP and HTTPS from anywhere, SSH from the allowed ranges"
   vpc_id      = aws_vpc.this.id
   tags        = { Name = var.name }
 
@@ -138,6 +141,7 @@ module "bootstrap" {
   image          = var.image
   build_from_git = var.build_from_git
   build_target   = var.build_target
+  product        = var.product
   git_token      = var.git_token
   extra_env      = var.extra_env
   # A Nitro instance shows an EBS volume as an NVMe disk named after the volume id.

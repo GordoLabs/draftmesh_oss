@@ -145,6 +145,8 @@ const MAX_DRAIN_BYTES = 1024 * 1024;
 const KV_SESSION_REF = "auth_session_ref";
 const IDP_ERROR_CODE = /^[a-z_]{1,64}$/;
 const SIGNED_OUT_PATH = "/auth/login?signed_out=1";
+/** Starts a sign-in that asks the upstream which account to use, instead of reusing its session. */
+const SWITCH_ACCOUNT_PATH = "/auth/login?switch_account=1";
 
 /** The external provider's routes, "METHOD /path". `ownsRoute` is true for exactly these. */
 export const EXTERNAL_ROUTES: readonly string[] = Object.freeze([
@@ -350,6 +352,20 @@ export function createExternalAuthProvider(
     }
   };
 
+  /** Where signing out continues: at the upstream, when it has a session to end, or on the signed-out page. */
+  const signOutLocation = async (sessionRef: string | null, switchAccount = false): Promise<string> => {
+    try {
+      const url = await upstream.signOutUrl({
+        sessionRef,
+        postLogoutRedirectUri: `${origin()}${SIGNED_OUT_PATH}`,
+        ...(switchAccount ? { switchAccount } : {}),
+      });
+      return url ?? SIGNED_OUT_PATH;
+    } catch {
+      return SIGNED_OUT_PATH;
+    }
+  };
+
   // ---- starting a flow ---------------------------------------------------
 
   const startFlow = async (
@@ -357,7 +373,7 @@ export function createExternalAuthProvider(
     res: Res,
     intent: ExternalSignInIntent,
     returnTo: string,
-    loginHint?: string,
+    hints: { loginHint?: string; switchAccount?: boolean } = {},
   ): Promise<void> => {
     // Per client key first, so one key at its limit spends none of the shared budget. Never on a
     // shared (proxy) key: there one caller's 60 requests would refuse every sign-in, invite and the
@@ -379,7 +395,7 @@ export function createExternalAuthProvider(
         state,
         nonce,
         codeChallenge: codeChallengeS256(verifier),
-        ...(loginHint !== undefined ? { loginHint } : {}),
+        ...hints,
       });
     } catch (err) {
       if (!(err instanceof UpstreamAuthError)) throw err;
@@ -421,10 +437,11 @@ export function createExternalAuthProvider(
       return;
     }
     if (url.searchParams.get("signed_out") === "1") {
-      page(req, res, 200, "Signed out", "You are signed out of DraftMesh.", { href: "/auth/login", text: "Sign in again" });
+      page(req, res, 200, "Signed out", "You are signed out of DraftMesh.", { href: SWITCH_ACCOUNT_PATH, text: "Sign in again" });
       return;
     }
-    await startFlow(req, res, { kind: "login" }, returnTo);
+    const switchAccount = url.searchParams.get("switch_account") === "1";
+    await startFlow(req, res, { kind: "login" }, returnTo, switchAccount ? { switchAccount } : {});
   };
 
   // ---- GET /auth/callback ------------------------------------------------
@@ -526,6 +543,7 @@ export function createExternalAuthProvider(
     exchangeLimiter.hit(GLOBAL);
 
     let result: ExternalSignInResult;
+    let sessionRef: string | null = null;
     try {
       const identity = await upstream.completeSignIn({
         code,
@@ -533,6 +551,7 @@ export function createExternalAuthProvider(
         nonce: flow.nonce,
         redirectUri: redirectUri(),
       });
+      sessionRef = identity.sessionRef || null;
       const belongs = opts.directory !== undefined && (await opts.directory.settle(identity));
       const signIn = (): Promise<ExternalSignInResult> =>
         signInExternal({
@@ -555,9 +574,9 @@ export function createExternalAuthProvider(
         await opts.directory?.admit(identity);
         result = await signIn();
       }
-      if (result.ok && typeof identity.sessionRef === "string" && identity.sessionRef !== "") {
+      if (result.ok && sessionRef !== null) {
         try {
-          await meta.kv.put(KV_SESSION_REF, result.issued.session.id, identity.sessionRef, null);
+          await meta.kv.put(KV_SESSION_REF, result.issued.session.id, sessionRef, null);
         } catch (err) {
           // The session stands; only the upstream sign-out hop is lost.
           ctx.log(`auth: could not record the ${kind} sign-out reference (${err instanceof Error ? err.name : "error"})`);
@@ -584,6 +603,9 @@ export function createExternalAuthProvider(
       return;
     }
     ctx.log(`auth: ${kind} sign-in refused (${result.error})`);
+    // The upstream signed this account in and still has its session. DraftMesh keeps no record of a
+    // refused person, so this page is the only place that can end it.
+    const elsewhere = await signOutLocation(sessionRef, true);
     const refusal = refusalFor(result.error, result.email, upstream.label, result.code);
     page(
       req,
@@ -592,7 +614,7 @@ export function createExternalAuthProvider(
       refusal.title,
       refusal.message,
       // Never bare /auth/login: an IdP with a live session would sign the same account straight back in.
-      { href: SIGNED_OUT_PATH, text: "Try a different account" },
+      { href: elsewhere, text: "Try a different account" },
       clear,
     );
   };
@@ -649,7 +671,7 @@ export function createExternalAuthProvider(
       );
       return;
     }
-    await startFlow(req, res, { kind: "invite", inviteTokenHash: check.tokenHash }, "/", invite.email ?? undefined);
+    await startFlow(req, res, { kind: "invite", inviteTokenHash: check.tokenHash }, "/", invite.email !== null ? { loginHint: invite.email } : {});
   };
 
   // ---- POST /auth/logout -------------------------------------------------
@@ -695,13 +717,7 @@ export function createExternalAuthProvider(
     } catch {
       // Best effort: the session is already revoked, so a stale reference is never read again.
     }
-    let location: string | null = null;
-    try {
-      location = await upstream.signOutUrl({ sessionRef, postLogoutRedirectUri: `${origin()}${SIGNED_OUT_PATH}` });
-    } catch {
-      location = null;
-    }
-    sendRedirect(req, res, 303, location ?? SIGNED_OUT_PATH, policy.clear());
+    sendRedirect(req, res, 303, await signOutLocation(sessionRef), policy.clear());
   };
 
   // ---- dispatch ----------------------------------------------------------

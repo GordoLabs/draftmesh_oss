@@ -1,7 +1,8 @@
 // The settings checks. They mirror deploy/terraform/modules/bootstrap/variables.tf and the server's
 // own reading of the oidc and workos settings (apps/daemon/src/oss/auth-config.ts): a value either one refuses
 // would otherwise fail only after the machine has been paid for.
-import type { DeploymentSettings, FieldErrors, SettingsInput } from "../shared/contract";
+import type { FieldErrors, SettingsInput } from "../shared/contract";
+import { envFor, productOf } from "../products";
 import type { DeploymentRecord } from "../shared/internal";
 import { isNetwork } from "../shared/networks";
 import { inZone } from "./common";
@@ -136,42 +137,8 @@ export function networksError(networks: string[]): string | null {
   return wrong === undefined ? null : `"${wrong}" is not an address range. Enter one like 203.0.113.0/24, or a single address.`;
 }
 
-/** The server's settings beyond the ones Terraform sets itself. Holds the client secret or API key. */
-export function extraEnv(
-  { product, settings, repository, branch }: Pick<DeploymentRecord, "product" | "settings" | "repository" | "branch">, clientSecret: string | undefined,
-): Record<string, string> {
-  return { ...(product === "deployer" ? deployerEnv(settings, repository, branch) : {}), ...signInEnv(settings, clientSecret) };
-}
-
-/** A new Deployer gets DraftMesh from the same place as the one that set it up, until its admins choose another. */
-function deployerEnv({ allowedNetworks }: DeploymentSettings, repository: string, branch: string): Record<string, string> {
-  return {
-    ...(allowedNetworks.length > 0 ? { DRAFTMESH_DEPLOYER_ALLOWED_NETWORKS: allowedNetworks.join(",") } : {}),
-    DRAFTMESH_DEPLOYER_REPOSITORY: repository,
-    DRAFTMESH_DEPLOYER_BRANCH: branch,
-  };
-}
-
-function signInEnv(settings: DeploymentSettings, clientSecret: string | undefined): Record<string, string> {
-  const { signIn } = settings;
-  if (signIn.kind === "builtin") return {};
-  const name = signIn.name.trim();
-  if (signIn.kind === "workos") {
-    const { clientId, organizationId, joinRole, authkitDomain } = signIn;
-    return {
-      DRAFTMESH_AUTH_PROVIDER: "workos",
-      DRAFTMESH_WORKOS_CLIENT_ID: clientId,
-      ...(clientSecret ? { DRAFTMESH_WORKOS_API_KEY: clientSecret } : {}),
-      ...(organizationId ? { DRAFTMESH_WORKOS_ORGANIZATION_ID: organizationId, DRAFTMESH_WORKOS_JOIN_ROLE: joinRole } : {}),
-      ...(authkitDomain ? { DRAFTMESH_WORKOS_AUTHKIT_DOMAIN: authkitDomain } : {}),
-      ...(name ? { DRAFTMESH_WORKOS_NAME: name } : {}),
-    };
-  }
-  return {
-    DRAFTMESH_AUTH_PROVIDER: "oidc",
-    DRAFTMESH_OIDC_ISSUER: signIn.issuer,
-    DRAFTMESH_OIDC_CLIENT_ID: signIn.clientId,
-    ...(clientSecret ? { DRAFTMESH_OIDC_CLIENT_SECRET: clientSecret } : {}),
-    ...(name ? { DRAFTMESH_OIDC_NAME: name } : {}),
-  };
-}
+/** The server's settings beyond the ones Terraform sets itself. Holds the client secret or API key, and passwords. */
+export const extraEnv = (
+  record: Pick<DeploymentRecord, "product" | "definition" | "settings" | "repository" | "branch">, clientSecret: string | undefined, secretAnswers: Record<string, string> = {},
+): Record<string, string> =>
+  envFor(productOf(record), record, clientSecret, secretAnswers);

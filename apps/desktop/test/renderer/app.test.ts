@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { DeployerApi, DeploymentView, DnsHost, SettingsInput } from "../../src/shared/contract";
 import { App } from "../../src/renderer/app";
 import { Gate } from "../../src/renderer/screens/people";
-import { createFakeApi, createFakeServer, FAKE_FINGERPRINT, fakeView, PREVIEWS, type FakeApi, type FakeOptions } from "../../src/renderer/fake-api";
+import { createFakeApi, createFakeServer, FAKE_FINGERPRINT, fakeView, PREVIEWS, TRACKER, type FakeApi, type FakeOptions } from "../../src/renderer/fake-api";
 
 // Many test files run at once, and the default second is short then.
 configure({ asyncUtilTimeout: 5000 });
@@ -90,7 +90,7 @@ describe("setting up on DigitalOcean", () => {
 
     await screen.findByText("Will be created");
     const price = screen.getByRole("heading", { name: "About $24 a month for the server" }).closest("section")!;
-    expect(price.textContent).toContain("the documents disk, taxes and extra traffic are not included");
+    expect(price.textContent).toContain("the data disk, taxes and extra traffic are not included");
     expect(called(api, "apply")).toEqual([]);
     await press("Deploy");
 
@@ -612,7 +612,8 @@ describe("after the deployment", () => {
   });
 
   it("goes through connect and back when an action needs the account", async () => {
-    const api = await openView({ ...preview("ready"), credentials: "missing" });
+    // Slow enough to see the page in between.
+    const api = await openView({ ...preview("ready"), credentials: "missing" }, { tick: 50 });
     await press("Turn off remote access");
     await user.type(await screen.findByLabelText("API token"), "example");
     await press("Connect");
@@ -1222,9 +1223,67 @@ describe("letting only Cloudflare connect", () => {
   });
 });
 
+describe("another product", () => {
+  it("is added from its repository, and then offered beside DraftMesh", async () => {
+    const api = open();
+    await press("Products");
+    await press("Add a product");
+    await heading("Add a product");
+    expect(screen.getByRole("heading", { name: "Only add software you trust" })).toBeTruthy();
+    const repository = screen.getByLabelText("Repository");
+    await user.type(repository, "example-org/missing");
+    await press("Add");
+    expect(await screen.findByText("This repository has no deployer.json.")).toBeTruthy();
+    await user.clear(repository);
+    await user.type(repository, "example-org/tracker");
+    await press("Add");
+    await heading("Products");
+    expect(called(api, "addProduct").at(-1)).toEqual([{ repository: "example-org/tracker", branch: "main" }]);
+    await press("Example Tracker source");
+    await heading("Where Example Tracker comes from");
+    await press("Back");
+    await press("Back");
+    await press("Get started");
+    await heading("What do you want to set up?");
+    await user.click(screen.getByRole("radio", { name: "Example Tracker" }));
+    await press("Continue");
+    await heading("Where should Example Tracker run?");
+    await press("Continue");
+    await heading("Connect your DigitalOcean account");
+    expect(called(api, "create")).toEqual([["digitalocean", "tracker"]]);
+  });
+
+  it("asks its own questions where DraftMesh asks for the sign-in", async () => {
+    const api = await openView(preview("tracker-questions"), { products: [TRACKER] });
+    await heading("Review your choices");
+    expect(screen.getAllByText("Not answered")).toHaveLength(2);
+    await press("Edit your password");
+    await heading("Set up Example Tracker");
+    expect(screen.queryByRole("radio", { name: /WorkOS|company/ })).toBeNull();
+    expect(screen.queryByText(/version$/)).toBeNull();
+    await press("Save");
+    expect(await screen.findAllByText("This needs an answer.")).toHaveLength(2);
+    await user.type(screen.getByLabelText("Your email address"), "you@example.com");
+    await user.type(screen.getByLabelText("Your password"), "example password");
+    await press("Save");
+    await heading("Review your choices");
+    expect(called(api, "saveSettings").at(-1)?.[1]).toMatchObject({ answers: { email: "you@example.com" }, secretAnswers: { password: "example password" } });
+    expect(document.body.textContent).toContain("you@example.com");
+    expect(document.body.textContent).not.toContain("example password");
+  });
+
+  it("has no owner link where it makes none, and names its own folder and data", async () => {
+    await openView(preview("tracker-ready"), { products: [TRACKER] });
+    await heading("Your server is ready");
+    expect(screen.queryByRole("heading", { name: "Owner account" })).toBeNull();
+    expect(document.querySelector("main")!.textContent).not.toContain("DraftMesh");
+  });
+});
+
 describe("where DraftMesh comes from", () => {
   it("changes the repository, and keeps a wrong one in the form", async () => {
     const api = open();
+    await press("Products");
     await press("DraftMesh source");
     await heading("Where DraftMesh comes from");
     const repository = screen.getByLabelText("Repository");
@@ -1237,15 +1296,56 @@ describe("where DraftMesh comes from", () => {
     await user.type(screen.getByLabelText(/^Access token/), "example");
     await press("Save");
     await screen.findByText(/^Saved\./);
-    expect(called(api, "saveSource").at(-1)).toEqual([{ repository: "https://github.example.com/tools/draftmesh", branch: "main", token: "example" }]);
+    expect(called(api, "saveSource").at(-1)).toEqual([{ repository: "https://github.example.com/tools/draftmesh", branch: "main", token: "example" }, "draftmesh"]);
     expect(document.body.textContent).toContain("github.example.com/tools/draftmesh, branch main");
     await press("Use the public DraftMesh repository");
-    await waitFor(() => expect(called(api, "saveSource").at(-1)).toEqual([{ repository: "https://github.com/GordoLabs/draftmesh_oss", branch: "main", token: "" }]));
+    await waitFor(() => expect(called(api, "saveSource").at(-1)).toEqual([{ repository: "https://github.com/GordoLabs/draftmesh_oss", branch: "main", token: "" }, "draftmesh"]));
   });
 
   it("says what an update brings", async () => {
     await openView({ ...preview("ready"), repository: "https://github.com/GordoLabs/draftmesh_oss" }, { source: { repository: "https://github.example.com/tools/draftmesh", isDefault: false } });
     await waitFor(() => expect(document.body.textContent).toContain("The update brings it to the newest version in github.example.com/tools/draftmesh."));
+  });
+});
+
+describe("checking for updates", () => {
+  const NEWER = "b".repeat(40);
+  const current = { ...preview("ready"), upgradeAvailable: false };
+
+  it("finds an update from the list of deployments", async () => {
+    const api = open({ deployments: [current], found: { commit: NEWER } });
+    await screen.findByText(/^No updates found\. Last checked /);
+    await press("Check for updates");
+    await screen.findByText(/^1 server can be updated\. Open a server to update it\. Last checked /);
+    expect(called(api, "checkSource")).toHaveLength(1);
+    expect(screen.getByText("Ready, update available")).toBeTruthy();
+  });
+
+  it("finds an update on the page of a server, and offers it there", async () => {
+    const api = await openView(current, { found: { commit: NEWER } });
+    await screen.findByText(/^DraftMesh is up to date\./);
+    expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
+    await press("Check for updates");
+    await screen.findByText(/^There is a newer version\./);
+    await press("Update");
+    await waitFor(() => expect(called(api, "upgrade")).toEqual([["d1"]]));
+  });
+
+  it("says why a check did not work, and does not claim the server is up to date", async () => {
+    await openView(current, { found: { problem: { title: "Could not reach github.com.", hint: "Check the internet connection." } } });
+    await press("Check for updates");
+    await screen.findByText("The last check did not work. Could not reach github.com. Check the internet connection.");
+    expect(document.body.textContent).not.toContain("up to date");
+  });
+
+  it("is not offered for an image of one's own, or before there is a server", async () => {
+    await openView({ ...current, settings: { ...current.settings, image: { kind: "custom", image: "registry.example.com/draftmesh:1" } } });
+    await screen.findByText(/^This server runs an image that you chose/);
+    expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
+    cleanup();
+    open({ deployments: [preview("draft")] });
+    await heading("Your deployments");
+    expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
   });
 });
 

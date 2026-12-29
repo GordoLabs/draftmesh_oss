@@ -3,6 +3,8 @@ import type {
   Choice, ConnectOutcome, Credentials, DeploymentSettings, DnsCredentials, DnsProviderId, DnsZone, FieldErrors, ProductId, SettingsInput, SourceInput, SourceView, TargetId, TargetOptions, UserError, WorkosAddress,
 } from "./contract";
 
+import type { Product } from "../products";
+
 /** Thrown by any module for a failure the user can act on; the manager turns it into a UserError. */
 export class DeployError extends Error {
   readonly user: UserError;
@@ -82,6 +84,8 @@ export interface DeploymentRecord {
   version: 1;
   id: string;
   product: ProductId;
+  /** What its settings file said at `releaseCommit`; null for DraftMesh and the Deployer, which this app knows. Read it with productOf(). */
+  definition: Product | null;
   target: TargetId;
   createdAt: string;
   settings: DeploymentSettings;
@@ -137,6 +141,8 @@ export interface DeploymentRecord {
 export interface DeploymentSecrets {
   credentials?: StoredCredentials;
   oidcClientSecret?: string;
+  /** The passwords among the answers to the product's questions, by the question's id. */
+  answers?: Record<string, string>;
   /** The one the server was set up with. Another one would change its configuration. */
   gitToken?: string;
   /** Kept for each provider, so that a record can still be deleted after the domain has moved to another. */
@@ -182,6 +188,8 @@ export interface DeploymentStore {
   secretsKind(id: string): Promise<"missing" | "session" | "remembered">;
   setCredentials(id: string, credentials: StoredCredentials, remember: boolean): Promise<void>;
   setClientSecret(id: string, secret: string): Promise<void>;
+  /** Adds to the saved ones. "" clears one. */
+  setAnswers(id: string, answers: Record<string, string>): Promise<void>;
   /** "" clears it. */
   setGitToken(id: string, token: string): Promise<void>;
   setDnsCredentials(id: string, credentials: DnsCredentials, remember: boolean): Promise<void>;
@@ -196,7 +204,7 @@ export interface SecretBox {
   decrypt(sealed: Buffer): string;
 }
 
-// --- Where DraftMesh comes from ----------------------------------------------
+// --- Where products come from ------------------------------------------------
 
 /** What a server builds: one commit of one repository. */
 export interface Release {
@@ -205,12 +213,14 @@ export interface Release {
   commit: string;
   /** For a private repository. */
   token?: string;
+  /** For an added product: its settings file at this commit. */
+  definition?: Product;
 }
 
 export interface Source {
-  view(): SourceView;
+  view(): Omit<SourceView, "product">;
   /** The newest known commit, without asking anyone. */
-  latest(): { repository: string; branch: string; commit: string | null };
+  latest(): { repository: string; branch: string; commit: string | null; definition?: Product };
   /** The same, ready to install. Throws DeployError when there is no commit, or its token has to be entered again. */
   release(): Release;
   /** Throws DeployError, and changes nothing, when the branch can't be read. */
@@ -219,6 +229,16 @@ export interface Source {
   check(): Promise<void>;
   /** The Deployer can be installed from this commit. null when that could not be found out. */
   hasDeployer(release: Release): Promise<boolean | null>;
+}
+
+/** The products that were added, each with a source of its own. */
+export interface Shelf {
+  /** By name. */
+  products(): Product[];
+  source(product: ProductId): Source | null;
+  /** Throws DeployError when the repository has no usable settings file, or its product is there already. */
+  add(input: SourceInput): Promise<Product>;
+  remove(product: ProductId): void;
 }
 
 // --- Terraform -------------------------------------------------------------
@@ -338,12 +358,13 @@ export interface ServerOnboarding {
     /** Contents of the picked key file, when that is the auth. */
     privateKey?: string;
     appKey: KeyPair;
+    product: Product;
   }): Promise<ConnectOutcome & { hostKey?: string }>;
   /**
-   * Stops the DraftMesh containers and leaves the documents, then takes the app's public key off the
+   * Stops the product's containers and leaves its data, then takes the app's public key off the
    * server again. Awaits `beforeChange` once signed in, before anything is stopped.
    */
-  stopServer(target: SshTarget, publicKey: string, beforeChange: () => Promise<void>): Promise<void>;
+  stopServer(target: SshTarget, product: Product, publicKey: string, beforeChange: () => Promise<void>): Promise<void>;
 }
 
 export interface FinishUpdate {
@@ -356,8 +377,10 @@ export interface FinishUpdate {
   setupUrl: string | null;
 }
 
-/** Where the site is, and so whose answers at its name count. */
+/** What the site is and where, and so whose answers at its name count. */
 export interface Site {
+  /** What answers there. */
+  product: Product;
   domain: string;
   publicIp: string;
   /**
@@ -373,7 +396,7 @@ export type ProxyLead = "proxy" | "elsewhere" | "unknown";
 export interface Finisher {
   /**
    * Follows a new machine until the site answers: DNS, boot log, setup link, certificate, health.
-   * Calls onUpdate on every change. Resolves when https://<domain>/v1/health answers 200 and the name
+   * Calls onUpdate on every change. Resolves when the product's health address answers 200 and the name
    * leads to this machine (see Site); throws DeployError when the install failed or a wait ran out;
    * stops on `signal`.
    */
@@ -387,7 +410,7 @@ export interface Finisher {
     signal: AbortSignal;
     onUpdate: (u: FinishUpdate) => void;
   }): Promise<void>;
-  /** Reads the newest setup link; with `restart`, restarts DraftMesh first. null: owner exists. */
+  /** Reads the newest setup link; with `restart`, restarts the product first. null: owner exists. */
   setupLink(ssh: SshTarget, site: Site, restart: boolean): Promise<string | null>;
   /** The public IPv4 address a server is reached at, asked from the server itself; null when unknown. */
   serverIpv4(ssh: SshTarget): Promise<string | null>;
@@ -396,12 +419,12 @@ export interface Finisher {
   /** Whether the public name leads to Cloudflare's proxy and nowhere else. */
   proxyLead(domain: string): Promise<ProxyLead>;
   /** Whether the site answers at Cloudflare, whatever address this computer remembers. Tries for about a minute. */
-  opensThroughProxy(domain: string, signal?: AbortSignal): Promise<boolean>;
+  opensThroughProxy(site: Pick<Site, "domain" | "product">, signal?: AbortSignal): Promise<boolean>;
   /**
    * Waits, for as long as it takes, until the site has opened through Cloudflare for so long that nobody
    * should remember an older address any more.
    */
-  settledBehindProxy(domain: string, signal: AbortSignal): Promise<void>;
+  settledBehindProxy(site: Pick<Site, "domain" | "product">, signal: AbortSignal): Promise<void>;
 }
 
 export type { Choice, WorkosAddress };

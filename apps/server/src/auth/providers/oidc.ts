@@ -69,6 +69,17 @@ interface Discovery {
 
 class BodyTooLarge extends Error {}
 
+/** Google and Microsoft take `select_account` without listing it in discovery; Google has no `login`. */
+const ACCOUNT_CHOOSER_HOSTS: ReadonlySet<string> = new Set(["accounts.google.com"]);
+
+/** The `prompt` that lets someone use another account. `login` is the one Okta and Keycloak document;
+ *  Keycloak then asks for the same person's password, next to a button that starts over with an empty form. */
+function switchAccountPrompt(d: Discovery): "select_account" | "login" {
+  const listed = d.raw.prompt_values_supported;
+  if (Array.isArray(listed)) return listed.includes("select_account") ? "select_account" : "login";
+  return isEntraIssuer(d.issuer) || ACCOUNT_CHOOSER_HOSTS.has(new URL(d.issuer).hostname) ? "select_account" : "login";
+}
+
 function isLoopbackHost(hostname: string): boolean {
   return LOOPBACK_HOSTS.has(hostname.toLowerCase());
 }
@@ -526,6 +537,7 @@ export function createOidcUpstream(cfg: OidcProviderConfig, deps: OidcUpstreamDe
       u.searchParams.set("code_challenge", input.codeChallenge);
       u.searchParams.set("code_challenge_method", "S256");
       if (input.loginHint) u.searchParams.set("login_hint", input.loginHint);
+      if (input.switchAccount) u.searchParams.set("prompt", switchAccountPrompt(d));
       return u.toString();
     },
 
