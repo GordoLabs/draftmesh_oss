@@ -98,6 +98,7 @@ export async function bundleServer({ srcDir = path.join(APP_DIR, "src"), outDir 
     nodeProgram(path.join(srcDir, "web/main.ts"), path.join(outDir, "server.cjs"), { __APP_VERSION__: JSON.stringify(VERSION) }),
     pages(path.join(srcDir, "renderer/web.tsx"), path.join(srcDir, "../static/server.html"), path.join(outDir, "web"), ["chrome120", "firefox121", "safari17"]),
   ]);
+  await fs.cp(path.join(srcDir, "../static/icons"), path.join(outDir, "web"), { recursive: true });
   return { outDir };
 }
 

@@ -92,7 +92,9 @@ This builds for the platform it runs on: a dmg and a zip for each Mac processor,
 Windows, an AppImage and a deb on Linux. It never publishes. Package from a clean checkout: everything under
 `deploy/terraform` goes into the installer, except settings, state and provider downloads.
 
-The icons are made from `apps/web/public/icon.svg`. `icon-mac.png` has the margin macOS icons need.
+The icons are GordoLabs' own, and so is the artwork in `src/shared/brand.ts`: black and orange on light surfaces, white and a
+lighter orange on dark ones. `icon.png` and `icon-mac.png` are made from `icon.svg`; `icon-mac.png` has the margin macOS icons need.
+White text on the orange is too faint to read, so text on it is black.
 
 ## Signing
 

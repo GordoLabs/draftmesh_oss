@@ -378,14 +378,3 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
     </dialog>
   );
 }
-
-export function Logo() {
-  return (
-    <svg className="logo" viewBox="0 0 32 32" aria-hidden="true">
-      <rect width="32" height="32" rx="7" fill="#315CF5" />
-      <g transform="translate(2 2) scale(.29167)" fill="none" stroke="#fff" strokeWidth="10" strokeLinecap="square" strokeLinejoin="round">
-        <path d="M20 16H48C67 16 80 29 80 48S67 80 48 80H20Z" /><path d="M20 35H41L54 48L41 61H20" />
-      </g>
-    </svg>
-  );
-}

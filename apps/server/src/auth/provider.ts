@@ -13,6 +13,8 @@ export interface AuthProduct {
   name: string;
   /** What an invitation makes someone, such as "an administrator". */
   roles: Record<InviteRole, string>;
+  /** Trusted markup and CSS of its own: `logo` goes above the heading of each page, `style` after the usual rules. */
+  look?: { logo: string; style: string };
 }
 
 export interface AuthProviderContext {

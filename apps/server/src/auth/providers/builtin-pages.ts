@@ -469,7 +469,13 @@ export function sendPage(
 /** sendPage for one product. Applied to the finished page, so no text can be missed. */
 export function pageSender(product: AuthProduct | undefined): typeof sendPage {
   if (product === undefined) return sendPage;
-  return (req, res, status, html, setCookie) => sendPage(req, res, status, html.replaceAll("DraftMesh", product.name), setCookie);
+  const { name, look } = product;
+  const dress = (html: string): string => {
+    const named = html.replaceAll("DraftMesh", name);
+    // Functions, because a "$" in a replacement string means something.
+    return look ? named.replace("</style>", () => `${look.style}</style>`).replace("<main>", () => `<main>${look.logo}`) : named;
+  };
+  return (req, res, status, html, setCookie) => sendPage(req, res, status, dress(html), setCookie);
 }
 
 export function sendRedirect(
