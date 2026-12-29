@@ -1,8 +1,10 @@
 # Installers for the desktop app. Run through scripts/package.mjs, which bundles first.
 appId: org.draftmesh.deployer
-productName: DraftMesh Deployer
+# What people see. package.json keeps the first name, which decides where the app finds its data (src/main/main.ts).
+# appId and the Linux names stay too, so that a new version replaces an old one.
+productName: GordoLabs Deployer
 copyright: Copyright DraftMesh contributors
-artifactName: DraftMesh-Deployer-${version}-${os}-${arch}.${ext}
+artifactName: GordoLabs-Deployer-${version}-${os}-${arch}.${ext}
 publish: null
 npmRebuild: false
 
@@ -71,7 +73,7 @@ linux:
   executableName: draftmesh-deployer
   category: Development
   maintainer: DraftMesh contributors
-  synopsis: Sets up a DraftMesh server
+  synopsis: Sets up software on a server of your own
   target:
     - target: AppImage
       arch: [x64]

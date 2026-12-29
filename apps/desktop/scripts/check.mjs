@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const READY = "Put DraftMesh on a server of your own";
+const READY = "Put software on a server of your own";
 const TIMEOUT_MS = 60_000;
 
 /** The text of the app's page, over the debugging port of this one run. */

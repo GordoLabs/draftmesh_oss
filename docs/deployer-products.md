@@ -1,4 +1,4 @@
-# Deploying other products with the DraftMesh Deployer
+# Deploying other products with the GordoLabs Deployer
 
 The Deployer can set up any web app that runs in containers on one server, not only DraftMesh. It creates the server in
 [one of the clouds it knows](deployment.md), or uses a Linux server you have, and takes care of the certificate, updates and

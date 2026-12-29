@@ -1,6 +1,6 @@
-# DraftMesh Deployer
+# GordoLabs Deployer
 
-An Electron app that sets up a DraftMesh server for somebody who does not use a command line. It drives
+An Electron app that sets up a server with DraftMesh, or another product, for somebody who does not use a command line. It drives
 the Terraform in [`deploy/terraform`](../../deploy/terraform/README.md). What it does for its user is in
 [docs/deployment.md](../../docs/deployment.md#deploy-with-the-desktop-app); this page is for working on it.
 
@@ -56,6 +56,9 @@ your own and waits for its first page. `package` does the same with the app it b
 
 `start` downloads the Electron binary the first time. `pnpm install` does not, and `electron` must stay out of
 pnpm's approved build scripts, because the container image installs this whole workspace on small servers.
+
+The app was called DraftMesh Deployer first. Its data folder and its entry in the operating system's keychain keep that name
+(`STORED_NAME` in `src/main/main.ts`, `productName` in `package.json`): with another one, people lose sight of their servers.
 
 The app keeps its deployments in Electron's `userData` folder. To work beside a real installation, set
 `DRAFTMESH_DEPLOYER_USER_DATA` to the absolute path of another folder.

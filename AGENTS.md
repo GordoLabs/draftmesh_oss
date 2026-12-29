@@ -16,7 +16,7 @@ runs from source; the published npm package is one esbuild bundle of the CLI plu
 | `apps/daemon` | The `draftmesh` CLI, the server it starts (`apps/daemon/src/oss/`), the HTTP routes, and the package build (`apps/daemon/build.mjs`). |
 | `apps/server` | Library code the host consumes: auth providers, doc access, the version-backed doc store. Not a second deployable. |
 | `apps/web` | The web app (Vite + React SPA). A separate TypeScript island with its own tsconfig. |
-| `apps/desktop` | The DraftMesh Deployer: an Electron app that walks a user through setting up a server, by driving `deploy/terraform`. The same code also runs as a server for administrators. Its developer guide is `apps/desktop/README.md`. |
+| `apps/desktop` | The GordoLabs Deployer: an Electron app that walks a user through setting up a server, by driving `deploy/terraform`. The same code also runs as a server for administrators. Its developer guide is `apps/desktop/README.md`. |
 | `packages/contracts` | Wire shapes shared by every surface: markers, error codes, paths. |
 | `packages/engine` | The surface-agnostic document core: doc stores, markers, policy, export, the versioning interface. No HTTP, no auth. |
 | `packages/mcp` | The MCP tool surface (and the CLI's tool verbs). |

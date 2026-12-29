@@ -25,5 +25,5 @@ if (api) {
     />,
   );
 } else {
-  root.render(<p className="loading">This page only works inside the DraftMesh Deployer app.</p>);
+  root.render(<p className="loading">This page only works inside the GordoLabs Deployer app.</p>);
 }

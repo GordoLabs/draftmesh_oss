@@ -15,7 +15,7 @@
 # `build` compiles the publishable package (pnpm build:package) and packs it; `runtime` installs that tarball, plus pdfkit for PDF export and
 # @workos-inc/node for WorkOS sign-in at the versions the package's own manifest
 # names, so the final image holds installed packages and not the source tree.
-# `deployer` is another program, the DraftMesh Deployer as a server
+# `deployer` is another program, the GordoLabs Deployer as a server
 # (docs/deployment.md): one bundle, and the Terraform configuration it applies.
 # No build secrets, no credential ARGs, and --ignore-scripts on every npm install.
 # ---------------------------------------------------------------------------
@@ -42,7 +42,7 @@ RUN pnpm install --offline --frozen-lockfile \
 FROM ${NODE_IMAGE} AS deployer
 LABEL org.opencontainers.image.source="https://github.com/GordoLabs/draftmesh_oss" \
       org.opencontainers.image.licenses="Apache-2.0" \
-      org.opencontainers.image.title="DraftMesh Deployer"
+      org.opencontainers.image.title="GordoLabs Deployer"
 # Terraform and its providers check certificates against the system's own list.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends ca-certificates \

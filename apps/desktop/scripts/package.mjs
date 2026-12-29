@@ -57,8 +57,8 @@ process.exit(result.status ?? 1);
 /** Starts the unpacked app for this computer's processor. */
 async function checkBuilt(folder) {
   const built = {
-    darwin: [`mac-${process.arch}`, "mac"].map((name) => join(folder, name, "DraftMesh Deployer.app/Contents/MacOS/DraftMesh Deployer")),
-    win32: [join(folder, "win-unpacked/DraftMesh Deployer.exe")],
+    darwin: [`mac-${process.arch}`, "mac"].map((name) => join(folder, name, "GordoLabs Deployer.app/Contents/MacOS/GordoLabs Deployer")),
+    win32: [join(folder, "win-unpacked/GordoLabs Deployer.exe")],
     linux: [join(folder, "linux-unpacked/draftmesh-deployer")],
   }[process.platform].find((file) => existsSync(file));
   if (!built) throw new Error(`Found no app to check in ${folder}.`);

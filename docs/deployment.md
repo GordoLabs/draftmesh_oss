@@ -20,7 +20,7 @@ DraftMesh runs as one server, not a cluster. To handle more load, use a bigger m
 
 ## Deploy with the desktop app
 
-DraftMesh Deployer is an app for macOS, Windows and Linux that sets up one server for you. It asks for
+GordoLabs Deployer is an app for macOS, Windows and Linux that sets up one server for you. It asks for
 the settings in a window, shows what it is about to create, creates it, and stays with you until the site
 answers. You never type a command into a server or install Terraform: the app fetches its own copy.
 
@@ -143,7 +143,7 @@ Each deployment has a folder on your computer, inside the app's data folder:
 | Windows | `%APPDATA%\DraftMesh Deployer` |
 | Linux | `~/.config/DraftMesh Deployer` |
 
-It holds the settings, the Terraform state, an SSH key made for that server, and a copy of the Terraform
+The folder has the app's earlier name. It holds the settings, the Terraform state, an SSH key made for that server, and a copy of the Terraform
 templates it was created with.
 
 - **Keep the folder, and back it up.** Without it the app no longer knows the server. The server keeps

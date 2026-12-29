@@ -13,7 +13,12 @@ import type { Manager } from "./manager";
 import { APP_ORIGIN, APP_SCHEME } from "./origin";
 import { createPicker } from "./picker";
 
-const NAME = "DraftMesh Deployer";
+const NAME = "GordoLabs Deployer";
+/**
+ * The app's first name. macOS and Linux file the key to saved secrets under it, and the data folder is called this.
+ * With another one the app would open without its servers and their secrets, so it stays, and people only see NAME.
+ */
+const STORED_NAME = "DraftMesh Deployer";
 /** How long quitting waits for work to stop. */
 const SHUTDOWN_MS = 30_000;
 /**
@@ -22,7 +27,9 @@ const SHUTDOWN_MS = 30_000;
  */
 const SHUTDOWN_CRITICAL_MS = 15 * 60_000;
 
-app.setName(NAME);
+app.setName(STORED_NAME);
+app.setPath("userData", join(app.getPath("appData"), STORED_NAME));
+app.setAboutPanelOptions({ applicationName: NAME });
 // Before the lock and before anything reads the folder: tests run beside a real installation.
 const userData = process.env.DRAFTMESH_DEPLOYER_USER_DATA;
 if (userData && isAbsolute(userData)) {
@@ -96,7 +103,15 @@ function openWindow(): void {
 function buildMenu(): Menu {
   const mac = process.platform === "darwin";
   return Menu.buildFromTemplate([
-    ...(mac ? [{ role: "appMenu" as const }] : [{ label: "File", submenu: [{ role: "quit" as const }] }]),
+    // Spelled out: the ready-made one would show STORED_NAME.
+    ...(mac ? [{
+      label: NAME,
+      submenu: [
+        { role: "about" as const, label: `About ${NAME}` }, { type: "separator" as const }, { role: "services" as const }, { type: "separator" as const },
+        { role: "hide" as const, label: `Hide ${NAME}` }, { role: "hideOthers" as const }, { role: "unhide" as const }, { type: "separator" as const },
+        { role: "quit" as const, label: `Quit ${NAME}` },
+      ],
+    }] : [{ label: "File", submenu: [{ role: "quit" as const }] }]),
     { role: "editMenu" }, // Copy and paste shortcuts do not work on macOS without it.
     ...(app.isPackaged ? [] : [{ role: "viewMenu" as const }]),
     { role: "windowMenu" },

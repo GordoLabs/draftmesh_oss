@@ -1,7 +1,7 @@
 {
   "name": "@draftmesh/desktop",
   "productName": "DraftMesh Deployer",
-  "description": "A desktop app that sets up a DraftMesh server without a command line.",
+  "description": "A desktop app that sets up software on a server without a command line.",
   "version": "0.1.0",
   "author": "DraftMesh contributors",
   "license": "Apache-2.0",

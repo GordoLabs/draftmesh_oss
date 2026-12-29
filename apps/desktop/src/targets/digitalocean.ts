@@ -182,7 +182,7 @@ export function digitalOceanTarget(fetchFn: typeof fetch): TargetAdapter {
       const keyPath = `/account/keys/${fingerprint}`;
       const existing = await call(keyPath);
       if (existing.status === 404) {
-        const added = await call("/account/keys", "POST", { name: `DraftMesh Deployer (${domain})`, public_key: keyPair.publicKey.trim() });
+        const added = await call("/account/keys", "POST", { name: `GordoLabs Deployer (${domain})`, public_key: keyPair.publicKey.trim() });
         // 422 also means "already in use": another run registered it a moment ago.
         if (added.status === 422) await ok(keyPath);
         else if (added.status >= 300) throw error(added);
