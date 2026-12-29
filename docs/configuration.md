@@ -326,12 +326,13 @@ Turning directory sync off changes nobody's access.
 ### WorkOS
 
 [WorkOS](https://workos.com/docs/authkit) connects a company's own sign-in (SAML or OpenID Connect) and
-its directory (SCIM) to DraftMesh. In the WorkOS dashboard (the [desktop app](deployment.md#deploy-with-the-desktop-app)
+its directory (SCIM) to DraftMesh. [workos.md](workos.md) is a guide to setting it up, with
+recommendations for the API key. In the WorkOS dashboard (the [desktop app](deployment.md#deploy-with-the-desktop-app)
 adds the addresses of step 1 and the resource indicator below for you):
 
 1. Under **Redirects**, add `<publicOrigin>/auth/callback` as a redirect URI and
    `<publicOrigin>/auth/login?signed_out=1` as a sign-out redirect.
-2. Copy the client ID and an API key of the same environment.
+2. Copy the client ID and an API key of the same application.
 3. Create an organization for the company, with its email domain verified, and set up its SSO connection
    and directory there. Copy the organization's ID.
 
