@@ -1246,6 +1246,47 @@ describe("where DraftMesh comes from", () => {
   });
 });
 
+describe("checking for updates", () => {
+  const NEWER = "b".repeat(40);
+  const current = { ...preview("ready"), upgradeAvailable: false };
+
+  it("finds an update from the list of deployments", async () => {
+    const api = open({ deployments: [current], found: { commit: NEWER } });
+    await screen.findByText(/^No updates found\. Last checked /);
+    await press("Check for updates");
+    await screen.findByText(/^1 server can be updated\. Open a server to update it\. Last checked /);
+    expect(called(api, "checkSource")).toHaveLength(1);
+    expect(screen.getByText("Ready, update available")).toBeTruthy();
+  });
+
+  it("finds an update on the page of a server, and offers it there", async () => {
+    const api = await openView(current, { found: { commit: NEWER } });
+    await screen.findByText(/^DraftMesh is up to date\./);
+    expect(screen.queryByRole("button", { name: "Update" })).toBeNull();
+    await press("Check for updates");
+    await screen.findByText(/^There is a newer version\./);
+    await press("Update");
+    await waitFor(() => expect(called(api, "upgrade")).toEqual([["d1"]]));
+  });
+
+  it("says why a check did not work, and does not claim the server is up to date", async () => {
+    await openView(current, { found: { problem: { title: "Could not reach github.com.", hint: "Check the internet connection." } } });
+    await press("Check for updates");
+    await screen.findByText("The last check did not work. Could not reach github.com. Check the internet connection.");
+    expect(document.body.textContent).not.toContain("up to date");
+  });
+
+  it("is not offered for an image of one's own, or before there is a server", async () => {
+    await openView({ ...current, settings: { ...current.settings, image: { kind: "custom", image: "registry.example.com/draftmesh:1" } } });
+    await screen.findByText(/^This server runs an image that you chose/);
+    expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
+    cleanup();
+    open({ deployments: [preview("draft")] });
+    await heading("Your deployments");
+    expect(screen.queryByRole("button", { name: "Check for updates" })).toBeNull();
+  });
+});
+
 describe("deploying the Deployer", () => {
   it("asks for its place, address, networks and sign-in", async () => {
     const api = open();

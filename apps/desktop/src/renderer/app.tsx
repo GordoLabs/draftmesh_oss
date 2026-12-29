@@ -107,7 +107,7 @@ function Start({ api, server, initialRoute = { at: "home" } }: AppProps) {
   if (open) {
     return (
       <Deployment
-        key={open.id} api={api} view={open} info={info} source={source} who={who} onHome={() => go({ at: "home" })}
+        key={open.id} api={api} view={open} info={info} source={source} onSource={setSource} who={who} onHome={() => go({ at: "home" })}
         onReplace={(target) => create(target, open.product, open.id)} replacing={runner}
       />
     );
@@ -138,7 +138,7 @@ function Start({ api, server, initialRoute = { at: "home" } }: AppProps) {
         <People key="people" api={api} session={server} onBack={back} />
       ) : home ? (
         <Home
-          api={api} runner={runner} notice={notice} onOpen={(id) => go({ at: "open", id })} onNew={start("draftmesh")} onDeployer={onDeployer}
+          api={api} runner={runner} source={source} onSource={setSource} notice={notice} onOpen={(id) => go({ at: "open", id })} onNew={start("draftmesh")} onDeployer={onDeployer}
           views={[...views.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id))}
         />
       ) : (
@@ -209,8 +209,9 @@ function useOptions(api: DeployerApi, id: string, wanted: boolean, region: strin
   return { value, current, loading: need && state.error === null, error: need ? state.error : null, retry: () => setAttempt((n) => n + 1) };
 }
 
-function Deployment({ api, view, info, source, who, onHome, onReplace, replacing }: {
-  api: DeployerApi; view: DeploymentView; info: AppInfo | null; source: SourceView | null; who?: { name: string; onSignOut: () => void }; onHome: () => void;
+function Deployment({ api, view, info, source, onSource, who, onHome, onReplace, replacing }: {
+  api: DeployerApi; view: DeploymentView; info: AppInfo | null; source: SourceView | null; onSource: (source: SourceView) => void;
+  who?: { name: string; onSignOut: () => void }; onHome: () => void;
   onReplace: (target: TargetId) => Promise<void>; replacing: Runner;
 }) {
   const { id, target, stage } = view;
@@ -383,7 +384,7 @@ function Deployment({ api, view, info, source, who, onHome, onReplace, replacing
       case "manage":
         return (
           <Manage
-            {...shared} info={info} source={source} onChange={() => go({ step: "review" })} onDelete={askDelete} onAbandon={askAbandon}
+            {...shared} info={info} source={source} onSource={onSource} onChange={() => go({ step: "review" })} onDelete={askDelete} onAbandon={askAbandon}
             onSsh={(on) => void setSsh(on)} onLimit={(on) => void setLimit(on)} onUpgrade={() => void act("upgrade", () => api.upgrade(id))}
             onDiscard={() => void discard()}
           />

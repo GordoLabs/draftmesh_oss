@@ -180,8 +180,8 @@ updates come when you bring your copy up to date.
   When the token expires, enter a new one: the servers get it with their next update.
 - **GitHub Enterprise** must be reachable from the app and from every server you deploy, over https, with a certificate that
   computers trust by default.
-- A deployment stays on the commit it was deployed with. The app says when the branch has a newer one, and installs it when you
-  choose to update. Changing the source changes nothing on a server until then.
+- A deployment stays on the commit it was deployed with. The app looks for a newer one when it starts and every hour, and
+  **Check for updates** looks right away. It installs the newer one when you choose to update. Changing the source changes nothing on a server until then.
 
 ### Run it from source
 
