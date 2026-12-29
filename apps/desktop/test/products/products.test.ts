@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEPLOYER, DRAFTMESH, answerErrors, envFor, foldersOf, infoOf, missingAnswers, parseProduct, productOf, readManifest } from "../../src/products";
+import { CATALOG, DEPLOYER, DRAFTMESH, answerErrors, envFor, foldersOf, infoOf, missingAnswers, parseProduct, productOf, readManifest } from "../../src/products";
 import { input, record, TRACKER, TRACKER_FILE } from "../main/fakes";
 
 const changed = (over: object, install: object = {}) => ({ ...TRACKER_FILE, ...over, install: { ...TRACKER_FILE.install, ...install } });
@@ -79,4 +79,14 @@ describe("answers", () => {
     expect(missingAnswers(TRACKER, {})).toEqual(["password"]);
     expect(missingAnswers(TRACKER, good.secretAnswers)).toEqual([]);
   });
+});
+
+it("lists products that anyone can find", () => {
+  const ids = CATALOG.map(({ id }) => id);
+  expect(new Set([...ids, DRAFTMESH.id, DEPLOYER.id]).size).toBe(ids.length + 2);
+  for (const { id, name, summary, repository, branch } of CATALOG) {
+    expect(id).toMatch(/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/);
+    expect(repository).toMatch(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/);
+    expect([name, summary, branch].every((text) => text.length > 0)).toBe(true);
+  }
 });

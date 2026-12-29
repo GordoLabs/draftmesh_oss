@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AppInfo, DeployerApi, DeploymentView, FieldErrors, ProductId, ProductInfo, Result, SettingsInput, SourceView, TargetId, TargetOptions, UserError } from "../shared/contract";
+import type { AppInfo, DeployerApi, DeploymentView, FieldErrors, ListedProduct, ProductId, ProductInfo, Result, SettingsInput, SourceView, TargetId, TargetOptions, UserError } from "../shared/contract";
 import { Rail } from "./rail";
 import { Connect } from "./screens/connect";
 import { People, type ServerSession } from "./screens/people";
 import { Review } from "./screens/review";
 import { AbandonDialog, DeleteDialog, Deploying, Failed, Finish, Manage, Removing } from "./screens/run";
 import { Address, Server, SignIn, type OptionsState, type SettingsProps } from "./screens/settings";
-import { AddProduct, Products, Source, sourceKey } from "./screens/source";
+import { AddProduct, offersOf, Products, Source, sourceKey } from "./screens/source";
 import { ChooseProduct, Home, Welcome, Where } from "./screens/start";
 import {
   firstIncomplete, isBefore, mergeSettings, neighbour, numberErrors, railStep, screenFor, sortErrors, stepsFor, whatOf, withClientSecret,
@@ -14,7 +14,7 @@ import {
 } from "./steps";
 import { Edition, Page, useFocusInvalid, useRunner, type Runner } from "./ui";
 
-type Route = { at: "home" } | { at: "choose" } | { at: "new"; product: ProductId } | { at: "products" } | { at: "add" } | { at: "source"; product: ProductId } | { at: "people" } | { at: "open"; id: string };
+type Route = { at: "home" } | { at: "choose" } | { at: "new"; product: ProductId } | { at: "products" } | { at: "add"; from?: "choose" } | { at: "source"; product: ProductId } | { at: "people" } | { at: "open"; id: string };
 
 interface AppProps {
   api: DeployerApi;
@@ -29,6 +29,7 @@ function Start({ api, server, initialRoute = { at: "home" } }: AppProps) {
   const [views, setViews] = useState<ReadonlyMap<string, DeploymentView> | null>(null);
   const [info, setInfo] = useState<AppInfo | null>(null);
   const [products, setProducts] = useState<ProductInfo[]>([]);
+  const [listed, setListed] = useState<ListedProduct[]>([]);
   const [sources, setSources] = useState<Readonly<Record<ProductId, SourceView>>>({});
   const [route, setRoute] = useState<Route>(initialRoute);
   const [notice, setNotice] = useState<string | null>(null);
@@ -81,8 +82,9 @@ function Start({ api, server, initialRoute = { at: "home" } }: AppProps) {
   const at = route.at === "open" ? route.id : route.at;
   const setSource = useCallback((source: SourceView) => setSources((all) => ({ ...all, [source.product]: source })), []);
   const loadProducts = useCallback(async () => {
-    const all = await api.products();
+    const [all, known] = await Promise.all([api.products(), api.listedProducts()]);
     setProducts(all);
+    setListed(known);
     for (const source of await Promise.all([...new Set(all.map(({ id }) => sourceKey(id)))].map((id) => api.source(id)))) setSource(source);
   }, [api, setSource]);
   useEffect(() => { quiet(loadProducts()); }, [loadProducts, quiet, at, attempt]);
@@ -100,7 +102,15 @@ function Start({ api, server, initialRoute = { at: "home" } }: AppProps) {
   const version = info?.version ?? "";
   const who = server && { name: server.me.name, onSignOut: server.signOut };
   const start = (product: ProductId) => () => go({ at: "new", product });
-  const startAny = () => go(products.some(({ id }) => sourceKey(id) !== "draftmesh") ? { at: "choose" } : { at: "new", product: "draftmesh" });
+  /** A listed product is only read from its repository now, so that nobody waits for the ones they don't use. */
+  const choose = async (product: ProductId) => {
+    const listing = products.some(({ id }) => id === product) ? undefined : listed.find(({ id }) => id === product);
+    if (!listing) return go({ at: "new", product });
+    const result = await runner.call(`add ${product}`, () => api.addProduct({ repository: listing.repository, branch: listing.branch }));
+    if (result?.ok) go({ at: "new", product: result.value.id });
+  };
+  const offers = offersOf(products, listed);
+  const startAny = () => go({ at: "choose" });
   const open = route.at === "open" ? views?.get(route.id) : undefined;
 
   if (!views) {
@@ -147,17 +157,20 @@ function Start({ api, server, initialRoute = { at: "home" } }: AppProps) {
         page
           ? <Source key="source" api={api} name={products.find(({ id }) => id === page.product)?.name ?? ""} source={page} onSource={setSource} onBack={toProducts} />
           : <p className="loading" role="status">Loading…</p>
-      ) : route.at === "new" ? (
+      ) : route.at === "new" || (route.at === "choose" && products.length === 0) ? (
         <p className="loading" role="status">Loading…</p>
       ) : route.at === "choose" ? (
-        <ChooseProduct key="choose" products={products} onChoose={(product) => start(product)()} onBack={back} />
+        <ChooseProduct key="choose" runner={runner} offers={offers} onChoose={(product) => void choose(product)} onAdd={() => go({ at: "add", from: "choose" })} onBack={back} />
       ) : route.at === "products" ? (
         <Products
-          key="products" api={api} products={products} sources={sources} onAdd={() => go({ at: "add" })} onBack={back}
-          onSource={(product) => go({ at: "source", product })} onStart={(product) => start(product)()} onChanged={() => quiet(loadProducts())}
+          key="products" api={api} runner={runner} offers={offers} sources={sources} onAdd={() => go({ at: "add" })} onBack={back}
+          onSource={(product) => go({ at: "source", product })} onStart={(product) => void choose(product)} onChanged={() => quiet(loadProducts())}
         />
       ) : route.at === "add" ? (
-        <AddProduct key="add" api={api} onAdded={toProducts} onBack={toProducts} />
+        <AddProduct
+          key="add" api={api}
+          {...(route.from ? { onAdded: ({ id }: ProductInfo) => start(id)(), onBack: startAny } : { onAdded: toProducts, onBack: toProducts })}
+        />
       ) : route.at === "people" && server ? (
         <People key="people" api={api} session={server} onBack={back} />
       ) : home ? (

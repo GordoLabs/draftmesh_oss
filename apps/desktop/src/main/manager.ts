@@ -26,7 +26,7 @@ import { CLOUDFLARE_IPV4 } from "../dns/cloudflare-ranges";
 import { secretsOf as dnsSecretsOf } from "../dns/common";
 import { isPublicIpv4 } from "../dns/public-ip";
 import { nextStep, removeOwn, sameName } from "../dns/record";
-import { DEPLOYER, DRAFTMESH, infoOf, isBuiltIn, missingAnswers, productOf, type Product } from "../products";
+import { CATALOG, DEPLOYER, DRAFTMESH, infoOf, isBuiltIn, missingAnswers, productOf, type Product } from "../products";
 import { InvalidSource } from "../engine/source";
 import {
   DeployError, NothingFoundError,
@@ -1235,6 +1235,7 @@ export function createManager(deps: ManagerDeps): Manager {
     },
 
     products: async () => [DRAFTMESH, DEPLOYER, ...shelf.products()].map(infoOf),
+    listedProducts: async () => [...CATALOG],
 
     async addProduct(input) {
       try {

@@ -12,7 +12,7 @@ The same code also runs as a server that administrators open in a browser:
 | Path | What it holds |
 |---|---|
 | `src/shared/contract.ts` | The one contract between the window and the main process. |
-| `src/products/` | What the app knows about each product, from a settings file: DraftMesh and the Deployer here, others from their repositories ([the format](../../docs/deployer-products.md)). |
+| `src/products/` | What the app knows about each product, from a settings file: DraftMesh and the Deployer here, others from their repositories ([the format](../../docs/deployer-products.md)). `catalog.json` lists the ones it offers from the start. |
 | `src/shared/internal.ts` | The interfaces between the main-process modules. |
 | `src/main/` | The Electron main process, the preload script and the deployment manager. |
 | `src/engine/` | The deployment folders and the Terraform runner. |
