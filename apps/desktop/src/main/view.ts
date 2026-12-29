@@ -1,6 +1,7 @@
 // What the renderer is shown, computed from what main knows.
 import { isDeepStrictEqual } from "node:util";
 import type { DeploymentSettings, DeploymentView, DnsProviderId, Finishing, PlanReview, ProgressStep, Stage, TargetOptions, UserError, WebLimitState } from "../shared/contract";
+import { infoOf, productOf, type Product } from "../products";
 import type { DeploymentRecord, PlannedChange, Release, Source, TargetAdapter, TerraformRun } from "../shared/internal";
 import { OTHER_LABEL } from "./progress";
 
@@ -19,6 +20,8 @@ export interface Pending {
   release?: Release;
   /** With these edits, the user has said what the client secret is (Entry.secretKnown). */
   secretKnown?: boolean;
+  /** New passwords for the product's questions. "" clears one. */
+  answers?: Record<string, string>;
 }
 
 /** A reviewed plan and what it was made from. */
@@ -48,6 +51,8 @@ export interface Runtime {
   credentials: DeploymentView["credentials"];
   dnsConnected: DnsProviderId[];
   hasClientSecret: boolean;
+  /** The ids of the questions with a saved password. */
+  answered: string[];
   options: TargetOptions | null;
   setupUrl: string | null;
   /** The last delete, in this run of the app, failed in a way that allows giving the deployment up. */
@@ -75,10 +80,16 @@ function webLimitState({ record, limitable, web, credentials }: Runtime): WebLim
   return web === "stuck" ? web : credentials === "missing" ? "connect" : "waiting";
 }
 
+/** What the next deployment installs. Nothing runs a draft's yet, so it follows the source. */
+export function nextProduct({ record, pending }: Pick<Runtime, "record" | "pending">, newest: ReturnType<Source["latest"]>): Product {
+  return productOf({ product: record.product, definition: pending?.release?.definition ?? (record.hasResources ? null : newest.definition) ?? record.definition });
+}
+
 /** Saving a form without changing anything is not an edit. */
 function hasEdits({ record, pending, hasClientSecret }: Runtime): boolean {
   if (!pending) return false;
   return (pending.settings !== undefined && !isDeepStrictEqual(pending.settings, record.settings)) ||
+    Object.keys(pending.answers ?? {}).length > 0 ||
     (pending.clientSecret !== undefined && (pending.clientSecret !== "" || hasClientSecret)) ||
     (pending.release !== undefined && pending.release.commit !== record.releaseCommit);
 }
@@ -114,11 +125,13 @@ export function toView(rt: Runtime, newest: ReturnType<Source["latest"]>): Deplo
   return structuredClone({
     id: record.id,
     product: record.product,
+    about: infoOf(nextProduct(rt, newest)),
     target: record.target,
     stage: rt.stage,
     createdAt: record.createdAt,
     settings: pending?.settings ?? record.settings,
     hasClientSecret: pending?.clientSecret === undefined ? rt.hasClientSecret : pending.clientSecret !== "",
+    answered: [...new Set([...rt.answered, ...Object.keys(pending?.answers ?? {})])].filter((id) => pending?.answers?.[id] !== ""),
     credentials: rt.credentials,
     accountLabel: record.accountLabel,
     dnsConnected: rt.dnsConnected,
@@ -150,7 +163,7 @@ export const canUpgrade = (record: DeploymentRecord, newest: string | null): boo
 
 export const labeller = (record: DeploymentRecord, adapter: TargetAdapter) => (type: string): string =>
   record.target === "server" && type === "terraform_data"
-    ? `Install ${record.product === "deployer" ? "the Deployer" : "DraftMesh"} on ${record.server?.host ?? "your server"}`
+    ? `Install ${productOf(record).name} on ${record.server?.host ?? "your server"}`
     : adapter.resourceLabels[type] ?? OTHER_LABEL;
 
 export function toReview(changes: PlannedChange[], labelOf: (type: string) => string, monthlyUsd: number | null, pricingUrl: string | null, dns: PlanReview["dns"], workos: PlanReview["workos"]): PlanReview {

@@ -12,6 +12,7 @@ The same code also runs as a server that administrators open in a browser:
 | Path | What it holds |
 |---|---|
 | `src/shared/contract.ts` | The one contract between the window and the main process. |
+| `src/products/` | What the app knows about each product, from a settings file: DraftMesh and the Deployer here, others from their repositories ([the format](../../docs/deployer-products.md)). |
 | `src/shared/internal.ts` | The interfaces between the main-process modules. |
 | `src/main/` | The Electron main process, the preload script and the deployment manager. |
 | `src/engine/` | The deployment folders and the Terraform runner. |
@@ -34,6 +35,10 @@ Rules that hold everywhere:
 - The server edition checks every call on the server: who asks, from where, and the arguments (the checks in `src/main/ipc.ts`).
 - A dialog with a form goes outside `Page`, which is a form. Browsers drop the submit of a nested one; jsdom does not.
 - Tests use fakes and temporary folders: no network, no Docker, no Terraform, no cloud account.
+
+- A name, path or setting of one product belongs in its settings file, not in the code. A page asks `view.about`, the main process `productOf(record)`.
+- A deployment keeps the settings file of the release it runs. It changes with an update only.
+- With no `product` variable, `deploy/terraform` must render the same script as before, to the byte: another one replaces running servers.
 
 ## Run and test
 

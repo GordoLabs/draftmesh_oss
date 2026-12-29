@@ -21,6 +21,19 @@ variable "build_target" {
   default     = ""
 }
 
+variable "product" {
+  description = "Another product to install instead of DraftMesh, from the repository in build_from_git. The Deployer fills this in from the product's deployer.json (docs/deployer-products.md)."
+  type = object({
+    id      = string
+    compose = string
+    service = string
+    port    = number
+    prepare = string
+    secrets = list(string)
+  })
+  default = null
+}
+
 variable "git_token" {
   description = "With build_from_git: an access token that may read a private repository. It is stored on the server, readable by root only."
   type        = string

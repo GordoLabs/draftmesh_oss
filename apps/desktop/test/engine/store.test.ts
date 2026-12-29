@@ -22,10 +22,10 @@ const make = () => createStore({ root: join(dir, "deployments"), templatesDir: j
 
 function record(id: string, extra: Partial<DeploymentRecord> = {}): DeploymentRecord {
   return {
-    version: 1, id, product: "draftmesh", target: "digitalocean", createdAt: "2026-01-01T00:00:00.000Z", accountLabel: null, accountId: null,
+    version: 1, id, product: "draftmesh", definition: null, target: "digitalocean", createdAt: "2026-01-01T00:00:00.000Z", accountLabel: null, accountId: null,
     settings: {
       domain: "docs.example.com", name: "draftmesh", region: "nyc3", zone: "", size: "s", diskGb: 20, dnsZone: "", dnsHost: null, onlyCloudflare: true,
-      signIn: { kind: "builtin" }, image: { kind: "release" }, allowedNetworks: [],
+      signIn: { kind: "builtin" }, image: { kind: "release" }, allowedNetworks: [], answers: {},
     },
     releaseCommit: "0".repeat(40), repository: "https://github.com/GordoLabs/draftmesh_oss", branch: "main", privateRepository: false, hasResources: false, applied: false, everApplied: false, deployedDns: null, attemptedDns: null, dnsRecords: [], dnsReplaces: null, dnsProxyAgreed: false,
     removing: false, installFailed: false, ready: false, sshCidr: "", webLimit: [], webSelf: "", webCheck: false, server: null, hostKey: null, outputs: null,
@@ -67,8 +67,8 @@ describe("records", () => {
 
   it.each([true, false])("fills in what a record from an earlier version lacks (applied: %s)", async (applied) => {
     const store = make();
-    const { accountId: _a, everApplied: _b, deployedDns: _c, removing: _d, installFailed: _e, attemptedDns: _f, dnsRecords: _g, dnsReplaces: _h, dnsProxyAgreed: _i, webLimit: _j, webSelf: _k, webCheck: _l, ...old } = record("one", { hasResources: true, applied });
-    write(join(store.folder("one"), "record.json"), JSON.stringify({ ...old, settings: { ...old.settings, dnsHost: undefined, onlyCloudflare: undefined } }));
+    const { accountId: _a, everApplied: _b, deployedDns: _c, removing: _d, installFailed: _e, attemptedDns: _f, dnsRecords: _g, dnsReplaces: _h, dnsProxyAgreed: _i, webLimit: _j, webSelf: _k, webCheck: _l, definition: _m, ...old } = record("one", { hasResources: true, applied });
+    write(join(store.folder("one"), "record.json"), JSON.stringify({ ...old, settings: { ...old.settings, answers: undefined, dnsHost: undefined, onlyCloudflare: undefined } }));
     const filled = record("one", { hasResources: true, applied, everApplied: applied, settings: { ...old.settings, onlyCloudflare: false } });
     expect(await store.get("one")).toEqual(filled);
     expect(await store.list()).toEqual([filled]);

@@ -1,8 +1,9 @@
+import { answerErrors, DRAFTMESH } from "../../src/products";
 import { describe, expect, it, vi } from "vitest";
 import type { Credentials, Result } from "../../src/shared/contract";
 import { DeployError, NothingFoundError, type DeploymentRecord } from "../../src/shared/internal";
 import {
-  change, COMMIT, DOMAIN, gate, input, NEWER, PRIVATE_KEY, record, REPOSITORY, SETUP_URL, setup, TOKEN, update,
+  change, COMMIT, DOMAIN, gate, input, NEWER, PRIVATE_KEY, record, REPOSITORY, SETUP_URL, setup, TOKEN, update, TRACKER, TRACKER_REPOSITORY,
 } from "./fakes";
 
 const cloud = (token = TOKEN): Credentials => ({ target: "digitalocean", token });
@@ -552,7 +553,7 @@ describe("a Deployer as a deployment", () => {
   it("has a name of its own, and goes the same way", async () => {
     const s = setup();
     const created = await s.manager.create("aws", "deployer");
-    expect(created.ok && created.value).toMatchObject({ product: "deployer", settings: { name: "draftmesh-deployer", allowedNetworks: [] } });
+    expect(created.ok && created.value).toMatchObject({ product: "deployer", settings: { name: "draftmesh-deployer", allowedNetworks: [], answers: {} } });
   });
 
   it("is not paid for when the repository can't build one", async () => {
@@ -825,7 +826,7 @@ describe("a delete that stopped part-way", () => {
   it("can be given up for the user's own server only, and only after it failed", async () => {
     const s = setup([record(OWN)]);
     expect(problem(await s.manager.forget("one", true))).toContain("still has a server");
-    s.deps.onboarding.stopServer = async (_target, _key, beforeChange) => {
+    s.deps.onboarding.stopServer = async (_target, _product, _key, beforeChange) => {
       await beforeChange();
       throw boom("DraftMesh could not be stopped.");
     };
@@ -1212,7 +1213,7 @@ describe("the public address of the user's own server", () => {
       Object.assign(s.deps.finisher, { follow, setupLink });
       await s.manager.idle("one");
       await s.manager.renewSetupLink("one");
-      const site = { domain: DOMAIN, publicIp: "203.0.113.50", exactAddress: over !== OWN };
+      const site = { product: DRAFTMESH, domain: DOMAIN, publicIp: "203.0.113.50", exactAddress: over !== OWN };
       expect(follow.mock.calls[0]![0]).toMatchObject(site);
       expect(setupLink.mock.calls[0]![1]).toEqual(site);
     }
@@ -1250,4 +1251,61 @@ it("describes an install on the user's own server and resolves its address", asy
   await s.manager.apply("one");
   await s.manager.idle("one");
   expect(s.saved.get("one")).toMatchObject({ outputs: { publicIp: "203.0.113.60" }, hostKey: "SHA256:old", sshCidr: "", ready: true });
+});
+
+describe("another product", () => {
+  const settled = (over: Partial<DeploymentRecord> = {}) => record({
+    product: "tracker", definition: TRACKER, repository: TRACKER_REPOSITORY, settings: input({ answers: { email: "a@example.com" } }), ...over,
+  });
+
+  it("can be deployed once it was added, and keeps the settings file it started with", async () => {
+    const s = setup();
+    expect((await s.manager.create("digitalocean", "tracker")).ok).toBe(false);
+    await s.manager.addProduct({ repository: TRACKER_REPOSITORY, branch: "main" });
+    expect((await s.manager.products()).map(({ id }) => id)).toEqual(["draftmesh", "deployer", "tracker"]);
+    const made = await s.manager.create("digitalocean", "tracker");
+    expect(made).toMatchObject({ ok: true, value: { product: "tracker", about: { name: "Example Tracker" }, repository: TRACKER_REPOSITORY } });
+    expect([...s.saved.values()][0]).toMatchObject({ definition: TRACKER, settings: { name: "tracker" } });
+  });
+
+  it("stays while a server runs it", async () => {
+    const s = setup([settled()]);
+    s.state.shelved = true;
+    expect(problem(await s.manager.removeProduct("tracker"))).toContain("still uses");
+    expect(problem(await s.manager.removeProduct("draftmesh"))).toContain("can't be removed");
+    expect(s.state.shelved).toBe(true);
+  });
+
+  it("needs its secret answers before anything runs, and never shows them", async () => {
+    const s = setup([settled({ hasResources: false, applied: false, everApplied: false, ready: false })]);
+    s.state.shelved = true;
+    await s.manager.connect("one", { target: "digitalocean", token: TOKEN }, false);
+    const settings = input({ answers: { email: "a@example.com" } });
+    expect(await s.manager.saveSettings("one", settings)).toMatchObject({ ok: false, fields: { "answer.password": expect.any(String) } });
+    expect((await s.manager.saveSettings("one", { ...settings, secretAnswers: { password: "a long password" } })).ok).toBe(true);
+    // Saved, so it need not be entered again.
+    expect((await s.manager.saveSettings("one", settings)).ok).toBe(true);
+    const view = await s.view();
+    expect(view.answered).toEqual(["password"]);
+    expect(JSON.stringify([view, [...s.saved.values()]])).not.toContain("a long password");
+  });
+
+  it("asks what a new version asks, before the update", async () => {
+    const s = setup([settled()], { releaseCommit: NEWER, validateSettings: (_target, given, product) => answerErrors(product!, given) });
+    s.state.shelved = true;
+    await s.deps.store.setAnswers("one", { password: "a long password" });
+    s.state.tracker = { ...TRACKER, questions: [...TRACKER.questions, { id: "team", env: "TEAM", label: "Your team", type: "text" }] };
+    expect((await s.manager.upgrade("one")).ok).toBe(false);
+    expect(s.runs).toEqual([]);
+    const view = await s.view();
+    expect(view.about.questions.map((q) => q.id)).toContain("team");
+    // The server still runs the old one.
+    expect(s.saved.get("one")).toMatchObject({ releaseCommit: COMMIT, definition: TRACKER });
+    expect((await s.manager.saveSettings("one", input({ answers: { email: "a@example.com", team: "Core" } }))).ok).toBe(true);
+    await s.manager.plan("one");
+    await s.manager.idle("one");
+    await s.manager.apply("one");
+    await s.manager.idle("one");
+    expect(s.saved.get("one")).toMatchObject({ releaseCommit: NEWER, definition: s.state.tracker, settings: { answers: { team: "Core" } } });
+  });
 });

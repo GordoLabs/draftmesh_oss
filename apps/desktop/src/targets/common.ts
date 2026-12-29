@@ -1,4 +1,5 @@
 // What the adapters share: errors, one JSON request, and the variables every configuration takes.
+import { productOf } from "../products";
 import type { TargetId } from "../shared/contract";
 import { DeployError, type DeploymentRecord, type StoredCredentials } from "../shared/internal";
 
@@ -58,13 +59,16 @@ export function cloudVars(record: DeploymentRecord): Record<string, unknown> {
   };
 }
 
-export function imageVars(record: DeploymentRecord): Record<string, string> {
+export function imageVars(record: DeploymentRecord): Record<string, unknown> {
   const { image } = record.settings;
   if (image.kind === "custom") return { image: image.image };
+  const { id, install } = productOf(record);
   return {
     build_from_git: `${record.repository}.git#${record.releaseCommit}`,
-    // Left out otherwise: an older copy of the configuration does not know the variable. `image` only names the result.
-    ...(record.product === "deployer" ? { build_target: "deployer", image: "draftmesh-deployer:release" } : {}),
+    // Left out otherwise: an older copy of the configuration does not know these variables.
+    ...(install.compose !== undefined
+      ? { product: { id, service: install.service, port: install.port, compose: install.compose, prepare: install.prepare ?? "", secrets: install.generate } }
+      : install.stage ? { build_target: install.stage, ...(install.image ? { image: install.image } : {}) } : {}),
   };
 }
 
@@ -74,7 +78,7 @@ export const isFresh = (record: DeploymentRecord): boolean => !record.applied &&
 export function nameTaken(vendor: string, kind: string, name: string): DeployError {
   return fail(
     `Your ${vendor} account already has a ${kind} named "${name}".`,
-    "Choose another name in the settings, such as draftmesh-2. The existing one has not been touched.",
+    `Choose another name in the settings, such as ${name.slice(0, 38)}-2. The existing one has not been touched.`,
   );
 }
 

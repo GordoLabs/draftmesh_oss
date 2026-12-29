@@ -6,6 +6,8 @@ import { createDnsProviders } from "../dns";
 import { fetchCloudflareRanges } from "../dns/cloudflare-ranges";
 import { detectDns } from "../dns/detect";
 import { createSource } from "../engine/source";
+import { DEPLOYER } from "../products";
+import { createShelf } from "../engine/shelf";
 import { createStore } from "../engine/store";
 import { createTerraform } from "../engine/terraform";
 import type { SecretBox } from "../shared/internal";
@@ -47,6 +49,7 @@ export function buildManager(host: Host): Manager {
       // The commit in the bundle is one of the public repository.
       defaults: isStandard ? { ...standard, commit: RELEASE_COMMIT } : { ...source, commit: "" },
     }),
+    shelf: createShelf({ dir: join(data, "products"), box, fetchFn, now }),
     terraform: createTerraform({ toolsDir: join(data, "tools"), fetchFn }),
     targets: createTargets(),
     dns: createDnsProviders(),
@@ -61,8 +64,11 @@ export function buildManager(host: Host): Manager {
     canRemember: box.available,
     now,
   });
-  const look = (): void => void manager.checkSource().catch(() => undefined);
-  look();
-  setInterval(look, LOOK_FOR_UPDATES_MS).unref();
+  const look = async (): Promise<void> => {
+    // One after the other: each product is one or two requests to its GitHub.
+    for (const { id } of await manager.products()) if (id !== DEPLOYER.id) await manager.checkSource(id).catch(() => undefined);
+  };
+  void look();
+  setInterval(() => void look(), LOOK_FOR_UPDATES_MS).unref();
   return manager;
 }

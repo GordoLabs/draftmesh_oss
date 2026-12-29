@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, test } from "vitest";
+import { DRAFTMESH } from "../../src/products";
 import { createOnboarding } from "../../src/ssh/onboarding";
 import type { Credentials } from "../../src/shared/contract";
 import { DeployError } from "../../src/shared/internal";
@@ -64,14 +65,14 @@ afterEach(async () => {
 
 test("the first try returns the fingerprint and never signs in", async () => {
   await boot();
-  const outcome = await createOnboarding().connect({ credentials: credentials({ acceptedFingerprint: undefined }), appKey });
+  const outcome = await createOnboarding().connect({ credentials: credentials({ acceptedFingerprint: undefined }), appKey, product: DRAFTMESH });
   expect(outcome).toEqual({ kind: "confirmHostKey", fingerprint: server!.fingerprint });
   expect(server!.attempts).toEqual([]);
 });
 
 test("another host key than the confirmed one gets no password", async () => {
   await boot();
-  const user = await failure(createOnboarding().connect({ credentials: credentials({ acceptedFingerprint: `SHA256:${"B".repeat(43)}` }), appKey }));
+  const user = await failure(createOnboarding().connect({ credentials: credentials({ acceptedFingerprint: `SHA256:${"B".repeat(43)}` }), appKey, product: DRAFTMESH }));
   expect(user.title).toContain("identity has changed");
   expect(server!.attempts).toEqual([]);
 });
@@ -79,7 +80,7 @@ test("another host key than the confirmed one gets no password", async () => {
 test.each([false, true])("installs the key once and signs in with it (interactive: %s)", async (interactive) => {
   await boot({ interactive });
   for (let round = 0; round < 2; round++) {
-    const outcome = await createOnboarding().connect({ credentials: credentials(), appKey });
+    const outcome = await createOnboarding().connect({ credentials: credentials(), appKey, product: DRAFTMESH });
     expect(outcome).toEqual({ kind: "connected", accountLabel: "root@127.0.0.1", hostKey: server!.fingerprint });
     expect(server!.attempts.at(-1)).toBe("publickey");
   }
@@ -95,7 +96,7 @@ test("keeps the keys that are there, also without a newline at the end", async (
   await writeFile(file, "ssh-ed25519 AAAA someone");
   await chmod(file, 0o664);
   await boot();
-  await createOnboarding().connect({ credentials: credentials(), appKey });
+  await createOnboarding().connect({ credentials: credentials(), appKey, product: DRAFTMESH });
   expect(await readFile(file, "utf8")).toBe(`ssh-ed25519 AAAA someone\n${appKey.publicKey}\n`);
   expect((await stat(file)).mode & 0o022).toBe(0);
 });
@@ -105,7 +106,7 @@ test("signs in with the user's own key file", async () => {
   const own = newKey("pass phrase");
   server!.authorized.add(own.publicKey);
   const connect = (passphrase?: string) => createOnboarding().connect({
-    credentials: credentials({ auth: { kind: "keyFile", keyFileRef: "ref", passphrase } }), privateKey: own.privateKey, appKey,
+    credentials: credentials({ auth: { kind: "keyFile", keyFileRef: "ref", passphrase } }), privateKey: own.privateKey, appKey, product: DRAFTMESH,
   });
   expect((await failure(connect())).title).toContain("passphrase");
   expect(server!.connections).toBe(0);
@@ -115,9 +116,9 @@ test("signs in with the user's own key file", async () => {
 test("a wrong password, and a server that refuses keys, are told apart", async () => {
   await boot();
   const wrong = credentials({ auth: { kind: "password", password: "nope" } });
-  expect((await failure(createOnboarding().connect({ credentials: wrong, appKey }))).title).toContain("did not accept the user name");
+  expect((await failure(createOnboarding().connect({ credentials: wrong, appKey, product: DRAFTMESH }))).title).toContain("did not accept the user name");
   acceptAppKey = false;
-  expect((await failure(createOnboarding().connect({ credentials: credentials(), appKey }))).title).toContain("does not accept sign-in with a key");
+  expect((await failure(createOnboarding().connect({ credentials: credentials(), appKey, product: DRAFTMESH }))).title).toContain("does not accept sign-in with a key");
 });
 
 test.each([
@@ -132,7 +133,7 @@ test.each([
 ])("refuses a server with %s, before it changes anything", async (_name, change, title) => {
   await boot();
   Object.assign(probe, change);
-  expect((await failure(createOnboarding().connect({ credentials: credentials(), appKey }))).title).toContain(title);
+  expect((await failure(createOnboarding().connect({ credentials: credentials(), appKey, product: DRAFTMESH }))).title).toContain(title);
   expect(server!.commands).toHaveLength(1);
 });
 
@@ -141,7 +142,7 @@ test.each([
   ["root turned away", { code: 142, stdout: 'Please login as the user "ubuntu" rather than the user "root".\n' }, "does not let root sign in"],
 ])("explains %s", async (_name, reply, title) => {
   server = await startServer({ password: PASSWORD, exec: () => reply });
-  const user = await failure(createOnboarding().connect({ credentials: credentials(), appKey }));
+  const user = await failure(createOnboarding().connect({ credentials: credentials(), appKey, product: DRAFTMESH }));
   expect(user.title).toContain(title);
   if ("stdout" in reply) expect(user.hint).toContain('"ubuntu"');
 });
@@ -154,7 +155,7 @@ test.each([
 ])("accepts %s", async (_name, change) => {
   await boot();
   Object.assign(probe, change);
-  expect((await createOnboarding().connect({ credentials: credentials(), appKey })).kind).toBe("connected");
+  expect((await createOnboarding().connect({ credentials: credentials(), appKey, product: DRAFTMESH })).kind).toBe("connected");
 });
 
 test("stopServer stops the containers, keeps the volumes, and reports a failure", async () => {
@@ -163,20 +164,20 @@ test("stopServer stops the containers, keeps the volumes, and reports a failure"
   const target = { host: "127.0.0.1", port: server.port, user: "root", auth: { password: PASSWORD }, hostKey: server.fingerprint };
   const seen: number[] = [];
   const beforeChange = async (): Promise<void> => void seen.push(server!.commands.length);
-  await createOnboarding().stopServer(target, appKey.publicKey, beforeChange);
+  await createOnboarding().stopServer(target, DRAFTMESH, appKey.publicKey, beforeChange);
   expect(seen).toEqual([0]);
   expect(server.commands[0]).toContain("docker compose --project-directory /opt/draftmesh down");
   expect(server.commands[0]).not.toMatch(/down\s+(-v|--volumes)/);
   expect(server.commands).toHaveLength(2);
   code = 1;
-  expect((await failure(createOnboarding().stopServer(target, appKey.publicKey, beforeChange))).detail).toBe("boom");
+  expect((await failure(createOnboarding().stopServer(target, DRAFTMESH, appKey.publicKey, beforeChange))).detail).toBe("boom");
   expect(seen).toHaveLength(2);
 
   // The key stays for the next try.
   expect(server.commands).toHaveLength(3);
 
   // Signing in failed, so nothing was about to change.
-  await failure(createOnboarding().stopServer({ ...target, auth: { password: "nope" } }, appKey.publicKey, beforeChange));
+  await failure(createOnboarding().stopServer({ ...target, auth: { password: "nope" } }, DRAFTMESH, appKey.publicKey, beforeChange));
   expect(seen).toHaveLength(2);
 });
 
@@ -198,7 +199,7 @@ test("a delete takes only the app's own key off the server", async () => {
   for (const [before, after] of cases) {
     await writeFile(file, before, "latin1");
     await chmod(file, 0o640);
-    await createOnboarding().stopServer(target, appKey.publicKey, async () => undefined);
+    await createOnboarding().stopServer(target, DRAFTMESH, appKey.publicKey, async () => undefined);
     expect(await readFile(file, "latin1")).toBe(after);
     expect((await stat(file)).mode & 0o777).toBe(0o640);
     expect(await readdir(dir)).toEqual(["authorized_keys"]);

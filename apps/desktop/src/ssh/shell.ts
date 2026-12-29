@@ -1,3 +1,5 @@
+import { foldersOf, type Product } from "../products";
+
 /** One POSIX-shell word, whatever `value` holds. */
 export const quote = (value: string): string => `'${value.replace(/'/g, `'\\''`)}'`;
 
@@ -7,5 +9,4 @@ export const sh = (script: string): string => `sh -c ${quote(script)}`;
 /** The same, with $S set to what makes a command run as root: nothing, or a sudo that never prompts. */
 export const rootSh = (script: string): string => sh(`S="sudo -n"; [ "$(id -u)" = 0 ] && S=; ${script}`);
 
-export const INSTALL_DIR = "/opt/draftmesh";
-export const COMPOSE = `$S docker compose --project-directory ${INSTALL_DIR}`;
+export const composeOf = (product: Product): string => `$S docker compose --project-directory ${foldersOf(product).install}`;

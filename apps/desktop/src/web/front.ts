@@ -146,7 +146,7 @@ export function createFront(opts: FrontOptions): Front {
     // JSON has no undefined: an argument that was left out arrives as null.
     const given = args.map((arg) => arg ?? undefined);
     const id = typeof given[0] === "string" ? given[0] : "";
-    const about = names.get(id) ?? (name === "saveSource" ? (given[0] as { repository?: unknown } | undefined)?.repository : null);
+    const about = names.get(id) ?? (name === "removeProduct" ? id : name === "saveSource" || name === "addProduct" ? (given[0] as { repository?: unknown } | undefined)?.repository : null);
     const { value, url } = await opts.opening(() =>
       record(who, name, typeof about === "string" ? about.slice(0, 200) : null, () => dispatch(calls, name as CallName, given)));
     if (url === null) return { value };

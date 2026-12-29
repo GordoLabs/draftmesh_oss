@@ -1,6 +1,7 @@
 import { chmodSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
+import type { SettingsInput } from "../shared/contract";
 import {
   DeployError,
   type DeploymentRecord, type DeploymentSecrets, type DeploymentStore, type SecretBox,
@@ -88,6 +89,7 @@ export function createStore(opts: { root: string; templatesDir: string; locksDir
     return {
       ...saved,
       product: saved.product ?? "draftmesh",
+      definition: saved.definition ?? null,
       repository: saved.repository ?? RELEASE_REPOSITORY,
       branch: saved.branch ?? RELEASE_BRANCH,
       privateRepository: saved.privateRepository ?? false,
@@ -104,6 +106,7 @@ export function createStore(opts: { root: string; templatesDir: string; locksDir
         // A server from before keeps its open firewall until the user says otherwise.
         onlyCloudflare: saved.settings.onlyCloudflare ?? !saved.hasResources,
         allowedNetworks: saved.settings.allowedNetworks ?? [],
+        answers: saved.settings.answers ?? {},
       },
       webLimit: saved.webLimit ?? [],
       webSelf: saved.webSelf ?? "",
@@ -173,8 +176,8 @@ export function createStore(opts: { root: string; templatesDir: string; locksDir
       mkdirSync(join(dir, "state"), { recursive: true, mode: 0o700 });
       recoverTemplates(record.id);
       if (!existsSync(join(dir, "templates"))) installTemplates(record);
-      // Settings may arrive as the renderer's SettingsInput, which has a secret beside the fields.
-      const { clientSecret: _secret, ...settings } = record.settings as DeploymentRecord["settings"] & { clientSecret?: string };
+      // Settings may arrive as the renderer's SettingsInput, which has secrets beside the fields.
+      const { clientSecret: _secret, secretAnswers: _answers, ...settings } = record.settings as SettingsInput;
       writeAtomic(join(dir, "record.json"), `${JSON.stringify({ ...record, settings }, null, 2)}\n`);
     },
 
@@ -221,7 +224,7 @@ export function createStore(opts: { root: string; templatesDir: string; locksDir
 
     async secrets(id) {
       const [kept, current] = [unseal(id), session.get(id)];
-      return { ...kept, ...current, ...(kept.dns || current?.dns ? { dns: { ...kept.dns, ...current?.dns } } : {}) };
+      return { ...kept, ...current, ...(kept.answers || current?.answers ? { answers: { ...kept.answers, ...current?.answers } } : {}), ...(kept.dns || current?.dns ? { dns: { ...kept.dns, ...current?.dns } } : {}) };
     },
 
     async secretsKind(id) {
@@ -247,6 +250,18 @@ export function createStore(opts: { root: string; templatesDir: string; locksDir
 
     async setClientSecret(id, secret) {
       setText(id, "oidcClientSecret", secret);
+    },
+
+    async setAnswers(id, answers) {
+      folder(id);
+      const added = ({ answers: old, ...others }: DeploymentSecrets, next: Record<string, string>): DeploymentSecrets => {
+        const all = Object.entries({ ...old, ...next }).filter(([, answer]) => answer !== "");
+        return all.length > 0 ? { ...others, answers: Object.fromEntries(all) } : others;
+      };
+      const cleared = Object.fromEntries(Object.keys(answers).map((question) => [question, ""]));
+      const canSeal = box.available();
+      if (canSeal || existsSync(sealedPath(id))) seal(id, added(unseal(id), canSeal ? answers : cleared));
+      session.set(id, added(session.get(id) ?? {}, canSeal ? cleared : answers));
     },
 
     async setGitToken(id, token) {
