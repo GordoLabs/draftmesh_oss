@@ -1,7 +1,7 @@
 // The screens of a deployment that is under way, finished or in trouble.
 import { useState } from "react";
 import { DNS_NAMES, type AppInfo, type DeployerApi, type DeploymentView, type Finishing, type SourceView, type UserError, type WebLimitState } from "../../shared/contract";
-import { isClosed, isDeleted, liveDomain, TARGETS, whatOf } from "../steps";
+import { hasSignInChoice, isClosed, isDeleted, liveDomain, TARGETS, whatOf } from "../steps";
 import { Button, CopyRow, Dialog, ErrorPanel, Page, Panel, Progress, StateMark, TextField, useSay, type PageAction, type Runner } from "../ui";
 import { DnsConnect } from "./dns";
 import { CheckForUpdates, LastCheck, shortRepository } from "./source";
@@ -76,7 +76,7 @@ function Dns({ api, runner, view, info, finishing }: Props & { info: AppInfo | n
         <p>
           {domain} goes through Cloudflare's proxy. It opens once the server is ready, if two things are right in Cloudflare: under SSL/TLS, the
           encryption mode is <b>Full (strict)</b>, and the record for {domain} has the value <b>{publicIp}</b>. If it has not opened 15 minutes after
-          DraftMesh is installed, turn the proxy off for this record, and turn it back on when the site is up.
+          {" "}{whatOf(view).name} is installed, turn the proxy off for this record, and turn it back on when the site is up.
         </p>
       )}
       {dns.state === "wrong" && written && (
@@ -168,7 +168,8 @@ const Undeployed = ({ runner, onDiscard, label = "Drop the changes" }: { runner:
 export function Finish(props: Props & { info: AppInfo | null; onChange: () => void; onDelete: () => void; onDiscard: () => void; onAbandon: () => void }) {
   const { api, runner, view, onChange, onDelete, onDiscard, onAbandon } = props;
   const { finishing } = view;
-  const up = finishing?.site.state === "done" && finishing.setupLinkReady;
+  const { ownerLink } = view.about;
+  const up = finishing?.site.state === "done" && (finishing.setupLinkReady || !ownerLink);
   return (
     <Page
       title="Finish setting up" error={runner.error ?? view.problem}
@@ -179,14 +180,14 @@ export function Finish(props: Props & { info: AppInfo | null; onChange: () => vo
         : "One part needs you: the address record. The rest happens by itself."}
       back={{ label: "Change settings", onClick: onChange, disabled: runner.busy !== null }}
       primary={{
-        label: "Create your owner account", disabled: !up || runner.busy !== null,
-        onClick: () => void runner.call("setup", () => api.openSetupLink(view.id)),
+        label: ownerLink ? "Create your owner account" : `Open ${whatOf(view).name}`, disabled: !up || runner.busy !== null,
+        onClick: () => void (ownerLink ? runner.call("setup", () => api.openSetupLink(view.id)) : runner.call("open", () => api.openSite(view.id))),
       }}
     >
       {view.canDiscard && <Undeployed runner={runner} onDiscard={onDiscard} />}
       {finishing ? <FinishingTasks {...props} finishing={finishing} /> : <p className="muted">Checking the server…</p>}
       <ServerGone runner={runner} view={view} onAbandon={onAbandon} />
-      {!up && <p className="muted">If you don't have an owner account yet, you can create it when all three are done.</p>}
+      {!up && ownerLink && <p className="muted">If you don't have an owner account yet, you can create it when all three are done.</p>}
       <details>
         <summary>I want to stop</summary>
         <p>{leftovers(view)}</p>
@@ -362,7 +363,6 @@ const BACKUPS = {
   digitalocean: "Nothing is backed up until you arrange it. In DigitalOcean, open Volumes and take a snapshot of the data disk regularly.",
   aws: "Nothing is backed up until you arrange it. In AWS, set up Data Lifecycle Manager to take snapshots of the data disk.",
   gcp: "Nothing is backed up until you arrange it. In Google Cloud, attach a snapshot schedule to the data disk.",
-  server: "Nothing is backed up until you arrange it. Include the folder /var/lib/draftmesh in your server's backups.",
 };
 
 const LIMIT_TEXT: Record<WebLimitState, string> = {
@@ -458,9 +458,9 @@ export function Manage({ api, runner, view, info, source, onSource, onChange, on
                 />
               )}
           </div>
-          {view.settings.image.kind === "release" && <CheckForUpdates api={api} runner={runner} onSource={onSource} disabled={busy} />}
+          {view.settings.image.kind === "release" && <CheckForUpdates api={api} runner={runner} products={[view.product]} onSource={onSource} disabled={busy} />}
         </section>
-        <section>
+        {view.about.ownerLink && <section>
           <div>
             <h2>Owner account</h2>
             <p>
@@ -474,14 +474,14 @@ export function Manage({ api, runner, view, info, source, onSource, onChange, on
           <Button onClick={() => void runner.call("renew", () => api.renewSetupLink(view.id))} disabled={busy || !canRenew}>
             {runner.busy === "renew" ? "Getting a link…" : "Get a new link"}
           </Button>
-        </section>
+        </section>}
         {cloud && (
           <section>
             <div>
               <h2>Remote access</h2>
               <p>{say(view.sshOpen
-                ? "The app uses this only to get setup links. Once you have your owner account, it is safer to turn it off. If your internet address changed, allow this computer again."
-                : "Nobody can sign in to the server itself. Allow this computer when you need a new setup link.")}</p>
+                ? `${view.about.ownerLink ? "The app uses this only to get setup links. Once you have your owner account" : "The app used this to set up the server. Now that it runs"}, it is safer to turn it off. If your internet address changed, allow this computer again.`
+                : `Nobody can sign in to the server itself.${view.about.ownerLink ? " Allow this computer when you need a new setup link." : ""}`)}</p>
             </div>
             <div className="button-stack">
               {view.sshOpen && <Button onClick={() => onSsh(false)} disabled={busy}>Turn off remote access</Button>}
@@ -493,14 +493,14 @@ export function Manage({ api, runner, view, info, source, onSource, onChange, on
         <section>
           <div>
             <h2>Settings</h2>
-            <p>Change the address, {[...(cloud ? ["size"] : []), ...(cloud && !view.diskFixed ? ["disk"] : []), ...(view.product === "deployer" ? ["networks"] : [])].map((part) => `${part}, `).join("")}or sign-in. You see the plan before anything changes.</p>
+            <p>Change the address, {[...(cloud ? ["size"] : []), ...(cloud && !view.diskFixed ? ["disk"] : []), ...(view.product === "deployer" ? ["networks"] : [])].map((part) => `${part}, `).join("")}or {hasSignInChoice(view.about) ? "sign-in" : "your answers"}. You see the plan before anything changes.</p>
           </div>
           <Button onClick={onChange} disabled={busy}>Change settings</Button>
         </section>
         <section>
           <div>
             <h2>Backups</h2>
-            <p>{BACKUPS[view.target]}</p>
+            <p>{view.target === "server" ? `Nothing is backed up until you arrange it. Include the folder ${view.about.dataFolder} in your server's backups.` : BACKUPS[view.target]}</p>
           </div>
         </section>
         <section>
@@ -515,7 +515,7 @@ export function Manage({ api, runner, view, info, source, onSource, onChange, on
         <section>
           <div>
             <h2>Delete</h2>
-            <p>{cloud ? `Deletes the server and ${view.product === "deployer" ? "everything on it" : "its documents"} for good.` : `Stops ${what.name}. ${what.kept} stay on the server.`}</p>
+            <p>{cloud ? `Deletes the server and ${view.product === "draftmesh" ? "its documents" : "everything on it"} for good.` : `Stops ${what.name}. ${what.kept} stay on the server.`}</p>
           </div>
           <Button kind="danger" onClick={onDelete} disabled={busy}>Delete…</Button>
         </section>
@@ -536,11 +536,11 @@ export function DeleteDialog({ api, runner, view, onClose }: Props & { onClose: 
     <Dialog title={`Delete ${domain}?`} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); if (matches && runner.busy === null) void destroy(); }}>
         {view.target === "server" ? (
-          <p>{whatOf(view).Name} is stopped and the site goes offline. {whatOf(view).kept} stay on the server, in the folder /var/lib/draftmesh.</p>
+          <p>{whatOf(view).Name} is stopped and the site goes offline. {whatOf(view).kept} stay on the server, in the folder {view.about.dataFolder}.</p>
         ) : view.product === "deployer" ? (
           <p><b>The Deployer and its records are lost for good.</b> The servers it set up keep running, but nothing can update or delete them for you any more. Delete those you don't need there first.</p>
         ) : (
-          <p><b>The server and every document on it are lost for good.</b> This can't be undone. Export or back up anything you want to keep first.</p>
+          <p><b>The server and {view.product === "draftmesh" ? "every document" : "everything"} on it are lost for good.</b> This can't be undone. Export or back up anything you want to keep first.</p>
         )}
         {view.target === "aws" && <p>AWS keeps one last snapshot of the data disk in your account, and charges for it until you delete it there.</p>}
         {view.ownsDnsRecord && <p>The app also deletes the address record it made for {liveDomain(view)}.</p>}

@@ -1,14 +1,25 @@
 import type { DeploymentView, DnsHost, DnsProviderId, FieldErrors, SettingsInput, TargetId } from "../../src/shared/contract";
 import type {
   AddressRecord, DeploymentRecord, DeploymentSecrets, DeploymentStore, DnsProvider, Finisher, FinishUpdate, PlannedChange, ProxyLead, ServerOnboarding, TargetAdapter,
-  Source, Terraform, TerraformRun,
+  Shelf, Source, Terraform, TerraformRun,
 } from "../../src/shared/internal";
 import { createManager, type ManagerDeps } from "../../src/main/manager";
+import { parseProduct } from "../../src/products";
 import { DeployError } from "../../src/shared/internal";
 
 export const COMMIT = "a".repeat(40);
 export const NEWER = "b".repeat(40);
 export const REPOSITORY = "https://github.com/GordoLabs/draftmesh_oss";
+export const TRACKER_REPOSITORY = "https://github.com/example-org/tracker";
+export const TRACKER_FILE = {
+  format: 1, id: "tracker", name: "Example Tracker", summary: "Keeps a list of what is broken.", health: "/healthz",
+  install: { compose: "deploy/server.yaml", prepare: "scripts/prepare.sh", service: "api", port: 8080, generate: ["DB_PASSWORD"] },
+  questions: [
+    { id: "email", env: "OWNER_EMAIL", label: "Your email address", type: "email" },
+    { id: "password", env: "OWNER_PASSWORD", label: "Your password", type: "password", minLength: 12 },
+  ],
+};
+export const TRACKER = parseProduct(TRACKER_FILE);
 export const DOMAIN = "docs.example.com";
 export const SETUP_URL = `https://${DOMAIN}/auth/setup?token=one-time-value`;
 export const PRIVATE_KEY = "fake-private-key-for-tests";
@@ -22,12 +33,12 @@ export const NEW_MACHINE = [change("digitalocean_volume"), change("digitalocean_
 
 export const input = (over: Partial<SettingsInput> = {}): SettingsInput => ({
   domain: DOMAIN, name: "draftmesh", region: "nyc3", zone: "", size: "s-2vcpu-4gb", diskGb: 20, dnsZone: "", dnsHost: null, onlyCloudflare: false,
-  signIn: { kind: "builtin" }, image: { kind: "release" }, allowedNetworks: [], ...over,
+  signIn: { kind: "builtin" }, image: { kind: "release" }, allowedNetworks: [], answers: {}, ...over,
 });
 
 export function record(over: Partial<DeploymentRecord> = {}): DeploymentRecord {
   return {
-    version: 1, id: "one", product: "draftmesh", target: "digitalocean", createdAt: "2026-01-02T03:04:05.000Z", settings: input(), accountLabel: "Acme", accountId: "id-acme",
+    version: 1, id: "one", product: "draftmesh", definition: null, target: "digitalocean", createdAt: "2026-01-02T03:04:05.000Z", settings: input(), accountLabel: "Acme", accountId: "id-acme",
     releaseCommit: COMMIT, repository: REPOSITORY, branch: "main", privateRepository: false, hasResources: true, applied: true, everApplied: true, deployedDns: { domain: DOMAIN, dnsZone: "" }, attemptedDns: null,
     dnsRecords: [], dnsReplaces: null, dnsProxyAgreed: false, removing: false, installFailed: false, ready: true, sshCidr: "203.0.113.7/32", webLimit: [], webSelf: "", webCheck: false, server: null, hostKey: "SHA256:old",
     outputs: { publicIp: "203.0.113.50", url: `https://${DOMAIN}` }, ...over,
@@ -65,6 +76,8 @@ export function setup(records: DeploymentRecord[] = [], { releaseCommit = COMMIT
     dns: {} as Record<string, AddressRecord[]>,
     dnsError: null as Error | null,
     limitable: true,
+    shelved: false,
+    tracker: TRACKER,
     ranges: ["104.16.0.0/13", "172.64.0.0/13"] as string[] | null,
     lead: "proxy" as ProxyLead,
     /** The newest commit of the source, and what a look at it finds. */
@@ -96,6 +109,10 @@ export function setup(records: DeploymentRecord[] = [], { releaseCommit = COMMIT
       log.push("set client secret");
       secrets.set(id, { ...secrets.get(id), oidcClientSecret: secret || undefined });
     },
+    setAnswers: async (id, answers) => {
+      const all = Object.entries({ ...secrets.get(id)?.answers, ...answers }).filter(([, answer]) => answer !== "");
+      secrets.set(id, { ...secrets.get(id), answers: Object.fromEntries(all) });
+    },
     setGitToken: async (id, token) => void secrets.set(id, { ...secrets.get(id), gitToken: token || undefined }),
     setDnsCredentials: async (id, credentials) => {
       const now = secrets.get(id);
@@ -117,6 +134,19 @@ export function setup(records: DeploymentRecord[] = [], { releaseCommit = COMMIT
     save: async ({ repository, branch, token }) => void Object.assign(state.source, { repository, branch, token, lost: false, commit: state.source.found }),
     check: async () => void (state.source.commit = state.source.found),
     hasDeployer: async () => state.hasDeployer,
+  };
+  /** One added product, whose repository is like DraftMesh's with a settings file in it. */
+  const trackerSource: Source = {
+    ...source,
+    view: () => ({ ...source.view(), repository: TRACKER_REPOSITORY, isDefault: false }),
+    latest: () => ({ ...state.source, repository: TRACKER_REPOSITORY, definition: state.tracker }),
+    release: () => ({ ...source.release(), repository: TRACKER_REPOSITORY, definition: state.tracker }),
+  };
+  const shelf: Shelf = {
+    products: () => (state.shelved ? [state.tracker] : []),
+    source: (product) => (state.shelved && product === TRACKER.id ? trackerSource : null),
+    add: async () => (state.shelved = true, state.tracker),
+    remove: () => void (state.shelved = false),
   };
   /** Every provider shows the same records. */
   const guarded = <T>(value: () => T): Promise<T> => (state.dnsError ? Promise.reject(state.dnsError) : Promise.resolve(value()));
@@ -182,11 +212,11 @@ export function setup(records: DeploymentRecord[] = [], { releaseCommit = COMMIT
     connect: async ({ credentials: c }) => c.acceptedFingerprint
       ? { kind: "connected", accountLabel: `${c.user}@${c.host}`, hostKey: c.acceptedFingerprint }
       : { kind: "confirmHostKey", fingerprint: "SHA256:shown" },
-    stopServer: async (_target, _key, beforeChange) => (await beforeChange(), void log.push("stop server")),
+    stopServer: async (_target, _product, _key, beforeChange) => (await beforeChange(), void log.push("stop server")),
   };
   const released: string[] = [];
   const deps: ManagerDeps = {
-    store, source, terraform, finisher, onboarding,
+    store, source, shelf, terraform, finisher, onboarding,
     targets: { digitalocean: adapter("digitalocean"), aws: adapter("aws"), gcp: adapter("gcp"), server: adapter("server") },
     dns: providers,
     workos: {

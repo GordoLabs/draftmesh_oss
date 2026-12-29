@@ -1,9 +1,11 @@
-// The repository new servers and updates come from: the public one, a fork, or a copy on a GitHub
-// Enterprise server. Only the commit id is read here. The server itself downloads and builds it, and
-// the Terraform configuration is always the one this Deployer carries.
+// The repository new servers and updates of a product come from: the public one, a fork, or a copy on a
+// GitHub Enterprise server. Only the commit id is read here, and an added product's settings file. The
+// server itself downloads and builds the rest, and the Terraform configuration is always the one this
+// Deployer carries.
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { SourceInput, SourceView, UserError } from "../shared/contract";
+import { InvalidProduct, MANIFEST, readManifest, type Product } from "../products";
 import { DeployError, type Release, type SecretBox, type Source } from "../shared/internal";
 import { writeAtomic } from "./files";
 
@@ -13,6 +15,8 @@ const PART = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/;
 /** What Git allows, less what would need escaping. */
 const BRANCH = /^(?!.*(\.\.|\/\/|\.lock(\/|$)))[A-Za-z0-9_][A-Za-z0-9._\/-]{0,199}(?<![./])$/;
 const TIMEOUT_MS = 20_000;
+/** A settings file has no business being longer. */
+const MANIFEST_LENGTH = 64 * 1024;
 
 /** The fields of a SourceInput that are wrong. */
 export class InvalidSource extends DeployError {
@@ -52,6 +56,8 @@ interface Saved {
   needsToken: boolean;
   /** Encrypted, as base64. */
   token?: string;
+  /** What the settings file of an added product says at `commit`. */
+  definition?: Product;
 }
 
 export interface SourceOptions {
@@ -63,11 +69,15 @@ export interface SourceOptions {
   /** Until something else is saved. The commit (zeros: none) stands in until the branch has been read. */
   defaults: { repository: string; branch: string; commit: string };
   /** The public repository, for SourceView.isDefault. */
-  standard: { repository: string; branch: string };
+  standard: { repository: string; branch: string } | null;
+  /** The repository has a settings file, which is read with every new commit. Without this, it is DraftMesh's. */
+  added?: boolean;
 }
 
 export function createSource(opts: SourceOptions): Source {
-  const { path, box, fetchFn, defaults, standard } = opts;
+  const { path, box, fetchFn, defaults, standard, added = false } = opts;
+  /** In messages, after "the". */
+  const what = (): string => (added ? saved.definition?.name ?? "product" : "DraftMesh");
   let saved: Saved = {
     version: 1, repository: defaults.repository, branch: defaults.branch, checkedAt: null, needsToken: false,
     commit: COMMIT.test(defaults.commit) && !/^0+$/.test(defaults.commit) ? defaults.commit : null,
@@ -127,8 +137,38 @@ export function createSource(opts: SourceOptions): Source {
     throw refuse(`${host} did not answer as GitHub does.`, "Check the address. If it is right, try again in a few minutes.");
   }
 
+  /** What an added product needs to know besides the commit. The one of another product is refused: its servers could not be updated with it. */
+  async function definitionAt(repository: string, commit: string, withToken: string | undefined): Promise<{ definition?: Product }> {
+    if (!added) return {};
+    if (saved.definition && saved.commit === commit && saved.repository === repository) return { definition: saved.definition };
+    let reply: Response;
+    let json: string;
+    try {
+      reply = await request(repository, `contents/${MANIFEST}?ref=${commit}`, "application/vnd.github.raw+json", withToken);
+      json = await reply.text();
+    } catch {
+      throw refuse(`Could not reach ${new URL(repository).host}.`, "Check the internet connection, then try again.");
+    }
+    if (reply.status === 404) {
+      throw refuse(`This repository has no ${MANIFEST}.`, `The Deployer reads there how to install a product. Its developers can add the file, as the guide about products describes.`);
+    }
+    if (reply.status !== 200) throw refuse(`${MANIFEST} could not be read.`, "Try again in a few minutes.");
+    let definition: Product;
+    try {
+      if (json.length > MANIFEST_LENGTH) throw new InvalidProduct("It is too long.");
+      definition = readManifest(json);
+    } catch (error) {
+      if (!(error instanceof InvalidProduct)) throw error;
+      throw new DeployError({ title: `${MANIFEST} in this repository can't be used.`, hint: "Its developers have to correct the file. The details say what is wrong.", detail: error.message });
+    }
+    if (saved.definition && definition.id !== saved.definition.id) {
+      throw refuse(`This repository holds another product: ${definition.name}.`, `Choose a repository of ${saved.definition.name}, or add the other one as a product of its own.`);
+    }
+    return { definition };
+  }
+
   const tokenState = (): SourceView["token"] => (!saved.needsToken ? "none" : token ? "saved" : "missing");
-  const askAgain = (): DeployError => refuse("The access token for the repository is not here any more.", "Open the DraftMesh source settings and enter it again.");
+  const askAgain = (): DeployError => refuse("The access token for the repository is not here any more.", `Open the ${what()} source settings and enter it again.`);
 
   // One at a time, so that a slow look at the old branch can't write over a new choice.
   let last: Promise<unknown> = Promise.resolve();
@@ -141,17 +181,17 @@ export function createSource(opts: SourceOptions): Source {
   return {
     view: () => ({
       repository: saved.repository, branch: saved.branch, commit: saved.commit, checkedAt: saved.checkedAt, problem, token: tokenState(),
-      isDefault: saved.repository.toLowerCase() === standard.repository.toLowerCase() && saved.branch === standard.branch,
+      isDefault: standard !== null && saved.repository.toLowerCase() === standard.repository.toLowerCase() && saved.branch === standard.branch,
     }),
 
-    latest: () => ({ repository: saved.repository, branch: saved.branch, commit: saved.commit }),
+    latest: () => ({ repository: saved.repository, branch: saved.branch, commit: saved.commit, ...(saved.definition ? { definition: saved.definition } : {}) }),
 
     release() {
       if (tokenState() === "missing") throw askAgain();
       if (!saved.commit) {
-        throw new DeployError(problem ?? { title: "The DraftMesh source has not been read yet.", hint: "Open the DraftMesh source settings and check for a new version." });
+        throw new DeployError(problem ?? { title: `The ${what()} source has not been read yet.`, hint: `Open the ${what()} source settings and check for a new version.` });
       }
-      return { repository: saved.repository, branch: saved.branch, commit: saved.commit, ...(token ? { token } : {}) };
+      return { repository: saved.repository, branch: saved.branch, commit: saved.commit, ...(token ? { token } : {}), ...(saved.definition ? { definition: saved.definition } : {}) };
     },
 
     save: (input) => inTurn(async () => {
@@ -170,7 +210,8 @@ export function createSource(opts: SourceOptions): Source {
       const next = given === undefined ? (repository === saved.repository ? token : undefined) : given || undefined;
       if (given === undefined && repository === saved.repository && tokenState() === "missing") throw new InvalidSource({ token: "Enter the access token again." });
       const commit = await newest(repository, branch, next);
-      keep({ version: 1, repository, branch, commit, checkedAt: opts.now().toISOString(), needsToken: next !== undefined }, next);
+      const definition = await definitionAt(repository, commit, next);
+      keep({ version: 1, repository, branch, commit, ...definition, checkedAt: opts.now().toISOString(), needsToken: next !== undefined }, next);
       problem = null;
     }),
 
@@ -178,7 +219,8 @@ export function createSource(opts: SourceOptions): Source {
       try {
         if (tokenState() === "missing") throw askAgain();
         const commit = await newest(saved.repository, saved.branch, token);
-        keep({ ...saved, commit, checkedAt: opts.now().toISOString() }, token);
+        const definition = await definitionAt(saved.repository, commit, token);
+        keep({ ...saved, commit, ...definition, checkedAt: opts.now().toISOString() }, token);
         problem = null;
       } catch (error) {
         problem = error instanceof DeployError ? error.user

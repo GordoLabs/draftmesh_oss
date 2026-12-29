@@ -1,7 +1,7 @@
 // The calls the renderer may make: one table of argument validators, used by the preload script (for
 // the method names) and by main (for the checks). Pure, because the preload script is sandboxed.
 import {
-  DNS_PROVIDER_IDS, LINK_IDS, PRODUCT_IDS, TARGET_IDS,
+  DNS_PROVIDER_IDS, LINK_IDS, TARGET_IDS,
   type Credentials, type DeployerApi, type DnsCredentials, type DnsHost, type FieldErrors, type Result, type SettingsInput,
 } from "../shared/contract";
 import { APP_ORIGIN } from "./origin";
@@ -46,6 +46,12 @@ const obj = <S extends Shape>(shape: S): Check<Parsed<S>> => (v) => {
   return out as Parsed<S>;
 };
 
+const record = <T>(max: number, key: RegExp, check: Check<T>): Check<Record<string, T>> => (v) => {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return invalid();
+  const entries = Object.entries(v);
+  return entries.length <= max && entries.every(([name]) => key.test(name)) ? Object.fromEntries(entries.map(([name, value]) => [name, check(value)])) : invalid();
+};
+
 const list = <T>(max: number, check: Check<T>): Check<T[]> => (v) => (Array.isArray(v) && v.length <= max ? v.map(check) : invalid());
 
 /** The first alternative that fits. */
@@ -61,6 +67,8 @@ const any = <C extends Check<unknown>[]>(...checks: C): Check<ReturnType<C[numbe
 };
 
 const id = str(64, /^[a-z0-9][a-z0-9-]*$/);
+const product = str(30, /^[a-z][a-z0-9-]*$/);
+const question = /^[a-z][A-Za-z0-9]{0,39}$/;
 const text = str(2000);
 const secret = str(16_000);
 const ref = str(64);
@@ -111,16 +119,23 @@ const settings: Check<SettingsInput> = obj({
   ),
   image: any(obj({ kind: oneOf("release") }), obj({ kind: oneOf("custom"), image: text })),
   allowedNetworks: list(50, str(100)),
+  answers: record(20, question, text),
   clientSecret: optional(secret),
+  secretAnswers: optional(record(20, question, text)),
 });
+
+const sourceInput = obj({ repository: text, branch: text, token: optional(secret) });
 
 const ARGUMENTS: { [K in CallName]: Check<unknown>[] } = {
   appInfo: [],
   list: [],
-  source: [],
-  saveSource: [obj({ repository: text, branch: text, token: optional(secret) })],
-  checkSource: [],
-  create: [oneOf(...TARGET_IDS), optional(oneOf(...PRODUCT_IDS))],
+  products: [],
+  addProduct: [sourceInput],
+  removeProduct: [product],
+  source: [optional(product)],
+  saveSource: [sourceInput, optional(product)],
+  checkSource: [optional(product)],
+  create: [oneOf(...TARGET_IDS), optional(product)],
   pickFile: [oneOf("gcp-key", "ssh-key")],
   awsProfiles: [],
   connect: [id, credentials, bool],
@@ -148,7 +163,7 @@ const ARGUMENTS: { [K in CallName]: Check<unknown>[] } = {
 };
 
 /** The calls that answer with a Result rather than a bare value. */
-const PLAIN: ReadonlySet<CallName> = new Set(["appInfo", "list", "source", "checkSource", "pickFile", "awsProfiles", "copyText", "openLink", "revealFolder", "detectDns"]);
+const PLAIN: ReadonlySet<CallName> = new Set(["appInfo", "list", "products", "source", "checkSource", "pickFile", "awsProfiles", "copyText", "openLink", "revealFolder", "detectDns"]);
 
 export const CALL_NAMES = Object.keys(ARGUMENTS) as CallName[];
 

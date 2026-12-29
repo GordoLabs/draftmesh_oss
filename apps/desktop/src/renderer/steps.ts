@@ -1,6 +1,7 @@
 // Which screen a deployment shows, and the small rules the forms share. No React here.
+import { ANSWER_FIELD, type Question } from "../shared/contract";
 import type {
-  Choice, DeploymentSettings, DeploymentView, DnsZone, FieldErrors, ProductId, SettingsInput, TargetId, TargetOptions,
+  Choice, DeploymentSettings, DeploymentView, DnsZone, FieldErrors, ProductInfo, SettingsInput, TargetId, TargetOptions,
 } from "../shared/contract";
 
 export type ConfigStep = "where" | "connect" | "address" | "server" | "signin" | "review";
@@ -44,7 +45,7 @@ export const TARGETS: Record<TargetId, { name: string; line: string; suits: stri
   },
   server: {
     name: "A Linux server you have",
-    line: "Installs DraftMesh on a machine you already run. Nothing new to pay for.",
+    line: "Uses a machine you already run. Nothing new to pay for.",
     suits: "Best if you have a server the internet can reach.",
     account: "server",
   },
@@ -58,11 +59,14 @@ export interface What {
   holds: string;
   kept: string;
 }
-const WHAT: Record<ProductId, What> = {
-  draftmesh: { name: "DraftMesh", Name: "DraftMesh", holds: "Your documents, accounts and address", kept: "Your documents" },
-  deployer: { name: "the Deployer", Name: "The Deployer", holds: "Its records, accounts and address", kept: "Its records" },
-};
-export const whatOf = ({ product }: Pick<DeploymentView, "product">): What => WHAT[product];
+export const nameWhat = ({ name, data }: ProductInfo): What =>
+  ({ name, Name: name.charAt(0).toUpperCase() + name.slice(1), holds: `${data}, accounts and address`, kept: data });
+export const whatOf = ({ about }: Pick<DeploymentView, "about">): What => nameWhat(about);
+
+/** Something is asked on the sign-in step besides how people sign in. */
+export const hasSignInChoice = ({ signIn }: ProductInfo): boolean => [signIn.builtin, signIn.oidc !== null, signIn.workos].filter(Boolean).length > 1;
+export const isAnswered = (view: DeploymentView, { id, type }: Question): boolean =>
+  (type === "password" ? view.answered.includes(id) : Boolean(view.settings.answers[id]));
 
 export function stepsFor(target: TargetId | null): StepId[] {
   const all: StepId[] = ["where", "connect", "address", "server", "signin", "review", "deploy", "finish"];
@@ -143,7 +147,7 @@ export function sortErrors(target: TargetId, fields: FieldErrors): SortedErrors 
   const steps: ConfigStep[] = [];
   const unknown: string[] = [];
   for (const [field, message] of Object.entries(fields)) {
-    const step = FIELD_STEP[field];
+    const step = field.startsWith(ANSWER_FIELD) ? "signin" : FIELD_STEP[field];
     if (step && shown.includes(step)) steps.push(step);
     else unknown.push(message);
   }
@@ -184,12 +188,10 @@ export function hostZones(domain: string, zones: DnsZone[]): DnsZone[] {
 export const hasProxyCertificate = (domain: string, zone: DnsZone): boolean =>
   domain.split(".").length <= zone.name.split(".").length + 1;
 
-/** Building DraftMesh on the server needs 4 GB. Providers round, so 4 GB can read a little lower. */
-const RELEASE_MEMORY_MB = 4000;
-
-export function usableSizes(sizes: Choice[], image: DeploymentSettings["image"]): Choice[] {
+/** Building the product on the server needs `memoryGb`. Providers round, so 4 GB can read a little lower. */
+export function usableSizes(sizes: Choice[], image: DeploymentSettings["image"], memoryGb: number): Choice[] {
   if (image.kind === "custom") return sizes;
-  return sizes.filter((s) => s.memoryMb === undefined || s.memoryMb >= RELEASE_MEMORY_MB);
+  return sizes.filter((s) => s.memoryMb === undefined || s.memoryMb >= memoryGb * 1000);
 }
 
 /** Saved settings, then this session's unsaved edits, with blanks filled from the provider's defaults. */
@@ -205,7 +207,7 @@ export function mergeSettings(
   };
   merged.region = pick(merged.region, options.regions, defaults.region);
   merged.zone = options.zones.length > 0 ? pick(merged.zone, options.zones, defaults.zone) : merged.zone;
-  const sizes = usableSizes(options.sizes, merged.image);
+  const sizes = usableSizes(options.sizes, merged.image, view.about.memoryGb);
   merged.size = sizes.some((s) => s.value === merged.size) || (view.hasResources && merged.size === view.settings.size && merged.size !== "")
     ? merged.size
     : pick("", sizes, defaults.size);

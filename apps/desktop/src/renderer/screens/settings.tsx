@@ -1,10 +1,13 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { answerField, type Question } from "../../shared/contract";
 import type { AppInfo, DeployerApi, DeploymentView, FieldErrors, SettingsInput, SignInSettings, SourceView, TargetOptions, UserError } from "../../shared/contract";
-import { cleanDomain, matchZone, secretIsStale, sizeText, TARGETS, usableSizes, usd, whatOf } from "../steps";
+import { cleanDomain, matchZone, secretIsStale, hasSignInChoice, sizeText, TARGETS, usableSizes, usd, whatOf } from "../steps";
 import { Checkbox, LinkButton, Page, Panel, RadioCards, SelectField, TextField, type PageAction, type Runner } from "../ui";
 import { DnsChoice, useDnsChoice } from "./dns";
 import { shortRepository } from "./source";
 import { SsoPanel, useSso } from "./sso";
+
+const lower = (text: string): string => text.charAt(0).toLowerCase() + text.slice(1);
 
 export interface OptionsState {
   value: TargetOptions | null;
@@ -64,12 +67,12 @@ export function Address({ api, runner, view, info, form, edit, options, errors, 
     limit={{ on: form.onlyCloudflare, onChange: (onlyCloudflare) => edit({ onlyCloudflare }) }} />;
   const provider = TARGETS[view.target].name;
   const deployer = view.product === "deployer";
-  const example = deployer ? "deploy.example.com" : "docs.example.com";
+  const { exampleDomain: example } = view.about;
   return (
     <Page
       title="Choose the web address" back={back} error={runner.error ?? options.error}
       errorAction={!runner.error && options.error ? { label: "Try again", onClick: options.retry } : undefined}
-      lead={`${deployer ? "Administrators open the Deployer" : "People open DraftMesh"} at this address. Use a domain you own, or a name in front of it.`}
+      lead={`${deployer ? "Administrators open the Deployer" : `People open ${view.about.name}`} at this address. Use a domain you own, or a name in front of it.`}
       primary={{ label: saveLabel, onClick: () => void save(), disabled: runner.busy !== null || options.loading || (dnsZone === "" && dns.loading) }}
     >
       <TextField
@@ -113,7 +116,7 @@ export function Address({ api, runner, view, info, form, edit, options, errors, 
 export function Server({ runner, view, form, edit, options, errors, saveLabel, back, onSave }: SettingsProps) {
   const { value, loading } = options;
   const fixed = view.hasResources;
-  const sizes = value ? usableSizes(value.sizes, form.image) : [];
+  const sizes = value ? usableSizes(value.sizes, form.image, view.about.memoryGb) : [];
   return (
     <Page
       title="Choose the server" back={back}
@@ -140,7 +143,7 @@ export function Server({ runner, view, form, edit, options, errors, saveLabel, b
           {loading ? <p className="muted" role="status">Loading the sizes for this region…</p> : (
             <RadioCards
               legend="Size" dense value={form.size} error={errors.size} onChange={(size) => edit({ size })}
-              hint={form.image.kind === "release" ? "The installation needs 4 GB of memory, so smaller sizes are not listed." : undefined}
+              hint={form.image.kind === "release" ? `The installation needs ${view.about.memoryGb} GB of memory, so smaller sizes are not listed.` : undefined}
               choices={sizes.map((s) => ({
                 value: s.value, title: s.label, text: s.detail,
                 aside: s.monthlyUsd === undefined ? undefined : `${usd(s.monthlyUsd)} a month`,
@@ -148,10 +151,10 @@ export function Server({ runner, view, form, edit, options, errors, saveLabel, b
             />
           )}
           <TextField
-            label={view.product === "deployer" ? "Disk for its records" : "Disk for documents"} type="number" min={10} suffix="GB"
+            label={`Disk for ${lower(view.about.data.replace(/^Your /, ""))}`} type="number" min={10} suffix="GB"
             value={Number.isNaN(form.diskGb) ? "" : String(form.diskGb)} error={errors.diskGb} disabled={view.diskFixed}
             hint={view.diskFixed
-              ? `The disk can't be changed any more, because it holds ${view.product === "deployer" ? "its records" : "your documents"}.`
+              ? `The disk can't be changed any more, because it holds ${lower(view.about.data)}.`
               : "20 GB is a good start. Leave room to grow: you can't change it after the deployment."}
             onChange={(text) => edit({ diskGb: text === "" ? Number.NaN : Number(text) })}
           />
@@ -201,14 +204,14 @@ function WorkosPanel({ api, runner, view, form, edit, errors, stale, value, chan
           label="New people can" value={value.joinRole} error={undefined}
           hint={deployer
             ? "Whoever may deploy can use every cloud account that is connected there. An owner can let each person in, or take access away, later."
-            : "You can change each person's role later, in DraftMesh."}
+            : `You can change each person's role later, in ${view.about.name}.`}
           choices={deployer
             ? [{ value: "commenter", label: "Wait until an owner lets them in" }, { value: "editor", label: "Deploy right away" }]
             : [{ value: "commenter", label: "Read and comment" }, { value: "editor", label: "Read, comment and edit" }]}
           onChange={(role) => change({ joinRole: role === "editor" ? "editor" : "commenter" })}
         />
       )}
-      {!deployer && (
+      {!deployer && view.about.signIn.workosAi && (
         <TextField
           label="AuthKit domain (optional)" placeholder="example.authkit.app" value={value.authkitDomain} error={errors.authkitDomain}
           hint="Lets AI tools sign in through WorkOS. In WorkOS, also turn on client registration for MCP, under Connect and then Configuration. The app adds the address for AI tools."
@@ -228,8 +231,28 @@ function WorkosPanel({ api, runner, view, form, edit, errors, stale, value, chan
   );
 }
 
+function Answer({ question, view, form, edit, error }: Pick<SettingsProps, "view" | "form" | "edit"> & { question: Question; error?: string }) {
+  const { id, label, hint, type, optional } = question;
+  const secret = type === "password";
+  const saved = secret && view.answered.includes(id);
+  return (
+    <TextField
+      label={optional ? `${label} (optional)` : label} secret={secret} error={error}
+      hint={[hint, saved && "An answer is saved. Leave this empty to keep it."].filter(Boolean).join(" ") || undefined}
+      value={(secret ? form.secretAnswers?.[id] : form.answers[id]) ?? ""}
+      onChange={(value) => {
+        if (!secret) return edit({ answers: { ...form.answers, [id]: value } });
+        const { [id]: _old, ...others } = form.secretAnswers ?? {};
+        edit({ secretAnswers: value === "" ? others : { ...others, [id]: value } });
+      }}
+    />
+  );
+}
+
 export function SignIn({ api, runner, view, form, edit, errors, saveLabel, back, onSave, source }: SettingsProps & { source: SourceView | null }) {
   const deployer = view.product === "deployer";
+  const { signIn: offered } = view.about;
+  const choice = hasSignInChoice(view.about);
   const [networks, setNetworks] = useState(form.allowedNetworks.join(", "));
   const saved = view.settings.signIn;
   const [oidc, setOidc] = useState(
@@ -267,8 +290,9 @@ export function SignIn({ api, runner, view, form, edit, errors, saveLabel, back,
   };
   return (
     <Page
-      title={deployer ? "Choose who can use the Deployer" : "Choose how people sign in"} error={runner.error} back={back}
-      lead={deployer ? "Whoever gets in can change every server it manages. You create the owner account at the end, and invite the other administrators from there." : undefined}
+      title={deployer ? "Choose who can use the Deployer" : choice ? "Choose how people sign in" : `Set up ${view.about.name}`} error={runner.error} back={back}
+      lead={deployer ? "Whoever gets in can change every server it manages. You create the owner account at the end, and invite the other administrators from there."
+        : choice || view.about.questions.length > 0 ? undefined : `There is nothing to choose here. ${whatOf(view).Name} takes care of sign-in itself.`}
       primary={{ label: saveLabel, onClick: save, disabled: runner.busy !== null }}
     >
       {deployer && (
@@ -278,16 +302,20 @@ export function SignIn({ api, runner, view, form, edit, errors, saveLabel, back,
           onChange={(text) => { setNetworks(text); edit({ allowedNetworks: text.split(/[\s,]+/).filter(Boolean) }); }}
         />
       )}
-      <RadioCards
-        legend="Sign-in" hideLegend={!deployer} value={form.signIn.kind} error={errors.signIn}
+      {view.about.questions.map((question) => (
+        <Answer key={question.id} question={question} view={view} form={form} edit={edit} error={errors[answerField(question.id)]} />
+      ))}
+      {choice && <RadioCards
+        legend="Sign-in" hideLegend={!deployer && view.about.questions.length === 0} value={form.signIn.kind} error={errors.signIn}
         // A secret typed for one provider is never sent to another.
         onChange={(kind) => edit({ signIn: kind === "oidc" ? oidc : kind === "workos" ? workos : { kind: "builtin" }, clientSecret: undefined })}
         choices={[
           { value: "builtin", title: "Email and password", badge: "Recommended", text: `${deployer ? "Administrators" : "People"} get an account on your server. Nothing else to set up.` },
           { value: "oidc", title: "Single sign-on", text: "People use the accounts your organization already has: Microsoft Entra ID, Okta, Google Workspace, Keycloak or another provider." },
           { value: "workos", title: "WorkOS", text: "For larger organizations: SAML sign-in, and access that follows your company directory (SCIM). Needs a WorkOS account." },
-        ]}
-      />
+        ].filter(({ value }) => (value === "builtin" ? offered.builtin : value === "oidc" ? offered.oidc !== null : offered.workos)) as { value: SignInSettings["kind"]; title: string; text: string; badge?: string }[]}
+      />}
+      {!choice && errors.signIn && <p className="field-error" role="alert">{errors.signIn}</p>}
       {form.signIn.kind === "workos" && (
         <WorkosPanel
           api={api} runner={runner} view={view} form={form} edit={edit} errors={errors} stale={stale}
@@ -300,10 +328,10 @@ export function SignIn({ api, runner, view, form, edit, errors, saveLabel, back,
           sso={sso} value={oidc} change={change}
         />
       )}
-      <details open={errors.image !== undefined || undefined}>
+      {view.about.customImage && <details open={errors.image !== undefined || undefined}>
         <summary>Advanced</summary>
         <RadioCards
-          legend={deployer ? "Deployer version" : "DraftMesh version"} dense value={form.image.kind}
+          legend={`${deployer ? "Deployer" : view.about.name} version`} dense value={form.image.kind}
           onChange={(kind) => edit({ image: kind === "custom" ? { kind, image } : { kind } })}
           choices={[
             { value: "release", title: "Standard release", text: source ? `The newest version in ${shortRepository(source.repository)}, branch ${source.branch}.` : "The newest version." },
@@ -317,7 +345,7 @@ export function SignIn({ api, runner, view, form, edit, errors, saveLabel, back,
             onChange={(value) => { setImage(value); edit({ image: { kind: "custom", image: value } }); }}
           />
         )}
-      </details>
+      </details>}
     </Page>
   );
 }

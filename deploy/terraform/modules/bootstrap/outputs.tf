@@ -15,6 +15,6 @@ output "url" {
 }
 
 output "setup_link_command" {
-  description = "Run on the server to read the one-time setup link DraftMesh prints on its first start."
-  value       = "sudo docker compose --project-directory ${local.install_dir} logs draftmesh"
+  description = "Run on the server to read the one-time setup link DraftMesh prints on its first start. For another product: what its service printed."
+  value       = "sudo docker compose --project-directory ${local.install_dir} logs ${var.product == null ? "draftmesh" : var.product.service}"
 }

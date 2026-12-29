@@ -18,7 +18,11 @@ describe("arguments", () => {
   it.each<[CallName, unknown[]]>([
     ["appInfo", []],
     ["create", ["gcp", "deployer"]],
-    ["saveSource", [{ repository: "team/draftmesh", branch: "main", token: "" }]],
+    ["saveSource", [{ repository: "team/draftmesh", branch: "main", token: "" }, undefined]],
+    ["saveSource", [{ repository: "team/tracker", branch: "main" }, "tracker"]],
+    ["addProduct", [{ repository: "team/tracker", branch: "main" }]],
+    ["removeProduct", ["tracker"]],
+    ["saveSettings", [ID, input({ answers: { email: "a@example.com" }, secretAnswers: { password: "p" } })]],
     ["saveSettings", [ID, input({ allowedNetworks: ["203.0.113.0/24"] })]],
     ["pickFile", ["ssh-key"]],
     ["connect", [ID, { target: "digitalocean", token: "t" }, true]],
@@ -56,7 +60,9 @@ describe("arguments", () => {
 
   it.each<[string, CallName, unknown[]]>([
     ["an unknown target", "create", ["azure"]],
-    ["an unknown product", "create", ["aws", "wiki"]],
+    ["a path as a product", "create", ["aws", "../wiki"]],
+    ["an answer that is not text", "saveSettings", [ID, { ...input(), answers: { email: 1 } }]],
+    ["no answers", "saveSettings", [ID, { ...input(), answers: undefined }]],
     ["a network that is not text", "saveSettings", [ID, { ...input(), allowedNetworks: [1] }]],
     ["one network as text", "saveSettings", [ID, { ...input(), allowedNetworks: "203.0.113.0/24" }]],
     ["an extra argument", "plan", [ID, 1]],

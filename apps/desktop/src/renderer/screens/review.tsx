@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { DNS_NAMES, type DeployerApi, type DeploymentView, type PlanReview, type TargetOptions } from "../../shared/contract";
-import { isClosed, liveDomain, sizeText, TARGETS, usd, type ConfigStep, whatOf } from "../steps";
+import { hasSignInChoice, isAnswered, isClosed, liveDomain, sizeText, TARGETS, usd, type ConfigStep, whatOf } from "../steps";
 import { Button, CopyRow, LinkButton, Page, Panel, Progress, useSay, type PageAction, type Runner } from "../ui";
 
 export function Review({ api, runner, view, options, back, onEdit, onPlan, onDeploy }: {
@@ -122,7 +122,7 @@ function Plan({ api, runner, view, review }: { api: DeployerApi; runner: Runner;
         <Panel tone="note" title={review.monthlyUsd !== null ? `About ${usd(review.monthlyUsd)} a month for the server` : "This costs money"}>
           <p>
             These are paid resources in your {TARGETS[view.target].account}. {TARGETS[view.target].name} bills you for them until you delete them.
-            {review.monthlyUsd !== null && " This price is for the server only: the documents disk, taxes and extra traffic are not included."}
+            {review.monthlyUsd !== null && " This price is for the server only: the data disk, taxes and extra traffic are not included."}
           </p>
           {review.monthlyUsd === null && pricing && <LinkButton api={api} link={pricing} runner={runner}>See the prices</LinkButton>}
         </Panel>
@@ -158,7 +158,14 @@ function Summary({ view, options, onEdit, disabled }: {
           </>
         ))}
         {view.product === "deployer" && row("Opens from", "signin", s.allowedNetworks.length > 0 ? s.allowedNetworks.join(", ") : "Any network")}
-        {row("Sign-in", "signin", (
+        {view.about.questions.map((q) => (
+          <div className="summary-row" key={q.id}>
+            <dt>{q.label}</dt>
+            <dd>{!isAnswered(view, q) ? "Not answered" : q.type === "password" ? "Saved" : s.answers[q.id]}</dd>
+            <Button kind="link" label={`Edit ${q.label.toLowerCase()}`} onClick={() => onEdit("signin")} disabled={disabled}>Edit</Button>
+          </div>
+        ))}
+        {(hasSignInChoice(view.about) || view.about.questions.length === 0) && row("Sign-in", "signin", (
           <>
             {s.signIn.kind === "oidc" ? `Single sign-on (${s.signIn.name})` : s.signIn.kind === "workos" ? (s.signIn.name === "WorkOS" ? "WorkOS" : `WorkOS (${s.signIn.name})`) : "Email and password"}
             {s.image.kind === "custom" && <><br /><span className="muted">Custom image: {s.image.image}</span></>}

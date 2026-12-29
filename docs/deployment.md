@@ -170,7 +170,7 @@ other, so don't use both for one server.
 ### Choosing where DraftMesh comes from
 
 The app builds DraftMesh on the server, from the newest commit on one branch of a GitHub repository. That is the
-`main` branch of the public repository until you choose another under **DraftMesh source**: your organization's own copy
+`main` branch of the public repository until you choose another under **Products**, **Source**: your organization's own copy
 on github.com, or one on your GitHub Enterprise server. Then nothing is deployed that is not in that copy, and
 updates come when you bring your copy up to date.
 
@@ -194,6 +194,10 @@ pnpm --filter @draftmesh/desktop start
 
 The first start downloads Electron. [apps/desktop](../apps/desktop/README.md) explains how to build an
 installer.
+
+### Deploying other products
+
+The app can also set up other web apps, from their own repositories: see [deployer-products.md](deployer-products.md).
 
 ## Deploy the Deployer as a server
 

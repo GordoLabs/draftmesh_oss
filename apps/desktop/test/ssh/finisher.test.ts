@@ -4,7 +4,8 @@ import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { bootCommand, certificateCommand, holdsCertificate, readBoot, readSetupLink, RERUN_INSTALL, rerunLogCommand, rerunState, setupLogCommand } from "../../src/ssh/boot-log";
+import { bootCommand, certificateCommand, holdsCertificate, readBoot, readSetupLink, rerunInstall, rerunLogCommand, rerunState, setupLogCommand } from "../../src/ssh/boot-log";
+import { DRAFTMESH } from "../../src/products";
 import { SshError } from "../../src/ssh/client";
 import { createFinisher } from "../../src/ssh/finisher";
 import { requestAt } from "../../src/ssh/request-at";
@@ -12,7 +13,7 @@ import { DeployError, type ExecResult, type FinishUpdate, type Site, type SshTar
 
 const DOMAIN = "docs.example.com";
 const IP = "203.0.113.9";
-const CLOUD: Site = { domain: DOMAIN, publicIp: IP, exactAddress: true };
+const CLOUD: Site = { product: DRAFTMESH, domain: DOMAIN, publicIp: IP, exactAddress: true };
 const OWN: Site = { ...CLOUD, exactAddress: false };
 const ELSEWHERE = "198.51.100.1";
 const MINUTE = 60_000;
@@ -108,7 +109,7 @@ function setup(world: {
         if (target.hostKey === null) target.onHostKey?.("SHA256:first");
         const custom = world.exec?.(command, target);
         if (custom) return custom;
-        if (command === certificateCommand(DOMAIN)) return ok(world.certificate?.(clock.time) ? "welcome\ncertificate=yes\n" : "");
+        if (command === certificateCommand(DRAFTMESH, DOMAIN)) return ok(world.certificate?.(clock.time) ? "welcome\ncertificate=yes\n" : "");
         if (command.includes("BOOTLOG")) return ok((world.boot ?? (() => STARTED))(clock.time));
         if (command.includes("logs")) return ok((world.log ?? (() => `${LINK}\n${RUNNING}\n`))(clock.time));
         return ok("");
@@ -198,7 +199,7 @@ test("the user's own server may be behind another address, once it is installed 
   await w.follow("BOOTLOG", false, OWN);
   expect(w.updates.at(-1)).toMatchObject({ dnsState: "resolved", dnsFound: [ELSEWHERE], installState: "done", siteState: "done", setupUrl: LINK });
   // Nothing is asked about the certificate, and nothing is taken for done, before the installation is.
-  expect(w.commands.find((c) => c.command === certificateCommand(DOMAIN))!.at).toBeGreaterThanOrEqual(5 * MINUTE);
+  expect(w.commands.find((c) => c.command === certificateCommand(DRAFTMESH, DOMAIN))!.at).toBeGreaterThanOrEqual(5 * MINUTE);
   expect(w.updates.find((u) => u.installState === "done")!.installLines).toEqual(["draftmesh-bootstrap: started"]);
   expect(w.clock.time).toBeGreaterThanOrEqual(9 * MINUTE);
   expect(w.clock.time).toBeLessThan(10 * MINUTE);
@@ -318,8 +319,8 @@ const FAILED_BOOT = "E: Unable to locate package\n@@draftmesh-deployer-state\nru
 const answering = (rerun: string | undefined, log: (at: number) => string) => {
   const world = { polls: 0 };
   const exec = (command: string): ExecResult | undefined => {
-    if (command === RERUN_INSTALL) return rerun === undefined ? { code: 1, stdout: "", stderr: "sudo: a password is required" } : ok(`welcome\n${rerun}\n`);
-    if (command === rerunLogCommand) return ok(log(world.polls++));
+    if (command === rerunInstall(DRAFTMESH)) return rerun === undefined ? { code: 1, stdout: "", stderr: "sudo: a password is required" } : ok(`welcome\n${rerun}\n`);
+    if (command === rerunLogCommand(DRAFTMESH)) return ok(log(world.polls++));
     return undefined;
   };
   return { world, exec };
@@ -333,7 +334,7 @@ test("runs the installation again and follows that run, not the failed first boo
     expect(w.updates[0]!.installState).toBe("active");
     expect(w.updates.at(-1)).toMatchObject({ installState: "done", siteState: "done" });
     expect(w.updates.every((u) => u.installState !== "failed")).toBe(true);
-    expect(w.commands.filter((c) => c.command === RERUN_INSTALL)).toHaveLength(1);
+    expect(w.commands.filter((c) => c.command === rerunInstall(DRAFTMESH))).toHaveLength(1);
     expect(w.commands.some((c) => c.command.includes("BOOTLOG"))).toBe(false);
   }
 });
@@ -358,7 +359,7 @@ test("waits for the server before it starts the installation again", async () =>
   const { exec } = answering("rerun=started", () => STARTED);
   const w = setup({ exec, ssh: (t) => t >= 5 * MINUTE, site: (t) => t >= 6 * MINUTE });
   await w.follow("BOOTLOG", true);
-  expect(w.commands[0]).toMatchObject({ command: RERUN_INSTALL, at: 5 * MINUTE });
+  expect(w.commands[0]).toMatchObject({ command: rerunInstall(DRAFTMESH), at: 5 * MINUTE });
 });
 
 test("says so when there is nothing to run again, or it will not start", async () => {
@@ -494,44 +495,44 @@ test("tells every fatal message of the real bootstrap script from its progress m
     [...script.matchAll(new RegExp(`(?:^|[ |;&)])${word} "((?!\\$\\*)[^"]+)"`, "gm"))].map((m) => m[1]!);
   expect(messages("die").length).toBeGreaterThan(6);
   expect(messages("log").length).toBeGreaterThan(4);
-  for (const text of messages("die")) expect([text, readBoot(`draftmesh-bootstrap: ${text}`).verdict]).toEqual([text, "failed"]);
+  for (const text of messages("die")) expect([text, readBoot(DRAFTMESH, `draftmesh-bootstrap: ${text}`).verdict]).toEqual([text, "failed"]);
   for (const text of messages("log")) {
-    expect([text, readBoot(`draftmesh-bootstrap: ${text}`).verdict]).toEqual([text, text.startsWith("started") ? "done" : "running"]);
+    expect([text, readBoot(DRAFTMESH, `draftmesh-bootstrap: ${text}`).verdict]).toEqual([text, text.startsWith("started") ? "done" : "running"]);
   }
 });
 
 test("reads Google's journal, where the last boot counts", () => {
   const line = (text: string): string => `startup-script: draftmesh-bootstrap: ${text}`;
   const failed = 'Script "startup-script" failed with error: exit status 1';
-  expect(readBoot(failed).verdict).toBe("failed");
-  expect(readBoot("startup-script exit status 0").verdict).toBe("running");
-  expect(readBoot([failed, line("installing Docker")].join("\n")).verdict).toBe("running");
-  expect(readBoot([line("started. The link"), line("could not pull a/b:1"), failed].join("\n")).verdict).toBe("failed");
-  const done = readBoot([failed, line("started. The one-time setup link is in: docker compose logs"), "startup-script exit status 0"].join("\n"));
+  expect(readBoot(DRAFTMESH, failed).verdict).toBe("failed");
+  expect(readBoot(DRAFTMESH, "startup-script exit status 0").verdict).toBe("running");
+  expect(readBoot(DRAFTMESH, [failed, line("installing Docker")].join("\n")).verdict).toBe("running");
+  expect(readBoot(DRAFTMESH, [line("started. The link"), line("could not pull a/b:1"), failed].join("\n")).verdict).toBe("failed");
+  const done = readBoot(DRAFTMESH, [failed, line("started. The one-time setup link is in: docker compose logs"), "startup-script exit status 0"].join("\n"));
   expect(done.verdict).toBe("done");
   expect(done.lines[1]).toBe("draftmesh-bootstrap: started");
 });
 
 test("an exit status takes its reason from the script's last message, and a run in progress is not a failure", () => {
-  expect(readBoot("draftmesh-bootstrap: could not pull a/b:1\nexit status 1")).toMatchObject({ verdict: "failed", imageMissing: true });
-  expect(readBoot("draftmesh-bootstrap: installing Docker\nboom\nexit status 100")).toMatchObject({ verdict: "failed", imageMissing: false });
+  expect(readBoot(DRAFTMESH, "draftmesh-bootstrap: could not pull a/b:1\nexit status 1")).toMatchObject({ verdict: "failed", imageMissing: true });
+  expect(readBoot(DRAFTMESH, "draftmesh-bootstrap: installing Docker\nboom\nexit status 100")).toMatchObject({ verdict: "failed", imageMissing: false });
   const old = "draftmesh-bootstrap: could not pull a/b:1\nexit status 1\n@@draftmesh-deployer-state\ninstalling=yes\nrunning=\nstatus: error";
-  expect(readBoot(old)).toMatchObject({ verdict: "running", imageMissing: false });
+  expect(readBoot(DRAFTMESH, old)).toMatchObject({ verdict: "running", imageMissing: false });
 });
 
 test("running containers win over an unrelated cloud-init error, and lines are cleaned", () => {
   const state = (running: string): string => `\n@@draftmesh-deployer-state\nrunning=${running}\nstatus: error\n`;
-  expect(readBoot(`x${state("caddy draftmesh")}`).verdict).toBe("done");
-  expect(readBoot(`x${state("draftmesh")}`).verdict).toBe("failed");
-  expect(readBoot(`10%\r50%\r\u001b[1m100%\u001b[0m\u0007\r\n\n${"y".repeat(400)}`).lines).toEqual(["100%", `${"y".repeat(300)}...`]);
-  expect(readBoot(Array.from({ length: 20 }, (_, i) => `line ${i}`).join("\n")).lines).toHaveLength(8);
+  expect(readBoot(DRAFTMESH, `x${state("caddy draftmesh")}`).verdict).toBe("done");
+  expect(readBoot(DRAFTMESH, `x${state("draftmesh")}`).verdict).toBe("failed");
+  expect(readBoot(DRAFTMESH, `10%\r50%\r\u001b[1m100%\u001b[0m\u0007\r\n\n${"y".repeat(400)}`).lines).toEqual(["100%", `${"y".repeat(300)}...`]);
+  expect(readBoot(DRAFTMESH, Array.from({ length: 20 }, (_, i) => `line ${i}`).join("\n")).lines).toHaveLength(8);
 });
 
 test("a later start without a link makes the old one void", () => {
-  expect(readSetupLink([LINK, RUNNING, RUNNING].join("\n"), DOMAIN)).toEqual({ link: null, started: true });
-  expect(readSetupLink([LINK, RUNNING].join("\n"), DOMAIN)).toEqual({ link: LINK, started: true });
-  expect(readSetupLink(LINK.replace("https", "http"), DOMAIN).link).toBeNull();
-  expect(readSetupLink(`GET ${LINK} 200`, DOMAIN).link).toBeNull();
+  expect(readSetupLink(DRAFTMESH.ownerLink!, [LINK, RUNNING, RUNNING].join("\n"), DOMAIN)).toEqual({ link: null, started: true });
+  expect(readSetupLink(DRAFTMESH.ownerLink!, [LINK, RUNNING].join("\n"), DOMAIN)).toEqual({ link: LINK, started: true });
+  expect(readSetupLink(DRAFTMESH.ownerLink!, LINK.replace("https", "http"), DOMAIN).link).toBeNull();
+  expect(readSetupLink(DRAFTMESH.ownerLink!, `GET ${LINK} 200`, DOMAIN).link).toBeNull();
 });
 
 test("the generated commands work in a real shell", async () => {
@@ -543,11 +544,11 @@ test("the generated commands work in a real shell", async () => {
     for (const name of ["sudo", "docker", "cloud-init"]) await chmod(join(bin, name), 0o755);
     const run = (command: string) => new Promise<string>((resolve) =>
       execFile("/bin/sh", ["-c", command], { env: { PATH: `${bin}:${process.env.PATH}` } }, (_error, stdout) => resolve(stdout)));
-    expect(readSetupLink(await run(setupLogCommand()), DOMAIN)).toEqual({ link: LINK, started: true });
-    expect(await run(setupLogCommand())).not.toContain("noise");
-    const boot = await run(bootCommand("echo hello; echo oops >&2"));
+    expect(readSetupLink(DRAFTMESH.ownerLink!, await run(setupLogCommand(DRAFTMESH, DRAFTMESH.ownerLink!)), DOMAIN)).toEqual({ link: LINK, started: true });
+    expect(await run(setupLogCommand(DRAFTMESH, DRAFTMESH.ownerLink!))).not.toContain("noise");
+    const boot = await run(bootCommand(DRAFTMESH, "echo hello; echo oops >&2"));
     expect(boot).toContain("status: done");
-    expect(readBoot(boot)).toEqual({ verdict: "done", lines: ["hello", "oops"], imageMissing: false });
+    expect(readBoot(DRAFTMESH, boot)).toEqual({ verdict: "done", lines: ["hello", "oops"], imageMissing: false });
   } finally {
     await rm(bin, { recursive: true, force: true });
   }
@@ -559,7 +560,7 @@ test("the certificate is found in a real shell, as root, for exactly the domain"
   const certificates = join(root, "caddy/data/caddy/certificates");
   const issuer = join(certificates, "acme-v02.api.letsencrypt.org-directory");
   const holds = (domain: string) => new Promise<boolean>((resolve) =>
-    execFile("/bin/sh", ["-c", certificateCommand(domain).replaceAll("/var/lib/draftmesh", root)],
+    execFile("/bin/sh", ["-c", certificateCommand(DRAFTMESH, domain).replaceAll("/var/lib/draftmesh", root)],
       { env: { PATH: `${bin}:${process.env.PATH}` } }, (_error, stdout) => resolve(holdsCertificate(stdout))));
   try {
     await mkdir(bin);
@@ -595,7 +596,7 @@ test("the installation is run again in a real shell: detached, once, with a log 
       (error, stdout) => (error?.killed ? reject(error) : resolve(stdout))));
   const until = async (text: string): Promise<string> => {
     for (let i = 0; i < 200; i++) {
-      const seen = await run(rerunLogCommand);
+      const seen = await run(rerunLogCommand(DRAFTMESH));
       if (seen.includes(text)) return seen;
       await new Promise((resolve) => setTimeout(resolve, 25));
     }
@@ -608,30 +609,30 @@ test("the installation is run again in a real shell: detached, once, with a log 
     await writeFile(join(bin, "setsid"), `#!/bin/sh\nexec "$@"\n`);
     for (const name of ["sudo", "setsid"]) await chmod(join(bin, name), 0o755);
 
-    expect(rerunState(await run(RERUN_INSTALL))).toBe("missing");
+    expect(rerunState(await run(rerunInstall(DRAFTMESH)))).toBe("missing");
 
     await writeFile(script, `echo "draftmesh-bootstrap: installing Docker"\necho run >> ${root}/runs\nwhile [ ! -f ${root}/go ]; do sleep 0.05; done\necho oops >&2\nexit 3\n`);
     await utimes(script, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
     await writeFile(log, "draftmesh-bootstrap: Docker is installed but not running\n", { mode: 0o644 });
 
-    expect(rerunState(await run(RERUN_INSTALL))).toBe("started");
+    expect(rerunState(await run(rerunInstall(DRAFTMESH)))).toBe("started");
     const going = await until("installing Docker");
-    expect(readBoot(going).verdict).toBe("running");
+    expect(readBoot(DRAFTMESH, going).verdict).toBe("running");
     expect(going).not.toContain("not running");
     expect((await stat(log)).mode & 0o777).toBe(0o600);
-    expect(await run(bootCommand(":"))).toContain("installing=yes");
+    expect(await run(bootCommand(DRAFTMESH, ":"))).toContain("installing=yes");
 
     // Again while it runs: the same run, followed in the same log.
-    expect(rerunState(await run(RERUN_INSTALL))).toBe("started");
+    expect(rerunState(await run(rerunInstall(DRAFTMESH)))).toBe("started");
     // Without that log being newer than the script, the run is the first boot's.
     await utimes(script, new Date(Date.now() + 60_000), new Date(Date.now() + 60_000));
-    expect(rerunState(await run(RERUN_INSTALL))).toBe("booting");
+    expect(rerunState(await run(rerunInstall(DRAFTMESH)))).toBe("booting");
     expect(await readFile(join(root, "runs"), "utf8")).toBe("run\n");
 
     await writeFile(join(root, "go"), "");
     const ended = await until("exit status");
     expect(ended).toContain("oops");
-    expect(readBoot(ended).verdict).toBe("failed");
+    expect(readBoot(DRAFTMESH, ended).verdict).toBe("failed");
   } finally {
     await writeFile(join(root, "go"), "").catch(() => undefined);
     await rm(root, { recursive: true, force: true });
@@ -735,16 +736,16 @@ function lookThroughProxy(dns: (t: number) => string[], site: (t: number) => num
 
 test("asks Cloudflare, never the server, whether the site opens through the proxy", async () => {
   const good = lookThroughProxy(() => PROXY);
-  expect(await good.clock.run(good.finisher.opensThroughProxy(DOMAIN))).toBe(true);
+  expect(await good.clock.run(good.finisher.opensThroughProxy(CLOUD))).toBe(true);
   expect(good.asked).toEqual([expect.stringMatching(new RegExp(`^${PROXY[0]!.replaceAll(".", "\\.")} https://${DOMAIN}/v1/health\\?check=`))]);
   expect(await good.finisher.proxyLead(DOMAIN)).toBe("proxy");
 
   const late = lookThroughProxy(() => PROXY, (t) => (t < 20_000 ? 522 : 200));
-  expect(await late.clock.run(late.finisher.opensThroughProxy(DOMAIN))).toBe(true);
+  expect(await late.clock.run(late.finisher.opensThroughProxy(CLOUD))).toBe(true);
 
   for (const [dns, lead] of [[[IP], "elsewhere"], [[...PROXY, IP], "elsewhere"], [[], "unknown"]] as const) {
     const bad = lookThroughProxy(() => [...dns]);
-    expect(await bad.clock.run(bad.finisher.opensThroughProxy(DOMAIN))).toBe(false);
+    expect(await bad.clock.run(bad.finisher.opensThroughProxy(CLOUD))).toBe(false);
     expect(bad.clock.time).toBeLessThanOrEqual(2 * MINUTE);
     expect(bad.asked).toEqual([]);
     expect(await bad.finisher.proxyLead(DOMAIN)).toBe(lead);
@@ -754,7 +755,7 @@ test("asks Cloudflare, never the server, whether the site opens through the prox
 test("waits until old answers for the name are gone, and starts over when one comes back", async () => {
   const settled = async (dns: (t: number) => string[], site?: (t: number) => number) => {
     const { clock, finisher } = lookThroughProxy(dns, site);
-    await clock.run(finisher.settledBehindProxy(DOMAIN, new AbortController().signal));
+    await clock.run(finisher.settledBehindProxy(CLOUD, new AbortController().signal));
     return clock.time / MINUTE;
   };
   expect(await settled(() => PROXY)).toBe(5);
@@ -765,7 +766,7 @@ test("waits until old answers for the name are gone, and starts over when one co
   expect(await settled((t) => (t < 5 * 60 * MINUTE ? [IP] : PROXY))).toBeGreaterThanOrEqual(305);
   const { clock, finisher } = lookThroughProxy(() => [IP]);
   const abort = new AbortController();
-  const waiting = finisher.settledBehindProxy(DOMAIN, abort.signal);
+  const waiting = finisher.settledBehindProxy(CLOUD, abort.signal);
   setTimeout(() => abort.abort(), 5);
   await expect(waiting).rejects.toThrow();
   expect(clock.time).toBe(0);

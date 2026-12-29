@@ -136,7 +136,8 @@ it("gcp: refuses everyone else at the web ports while the site is limited", () =
 });
 
 it("aws: keeps the text whose change would replace the firewall of a running server", () => {
-  expect(terraform("aws", "main.tf")).toContain('description = "DraftMesh: HTTP and HTTPS from anywhere, SSH from the allowed ranges"');
+  expect(terraform("aws", "main.tf")).toContain('description = "${local.what}: HTTP and HTTPS from anywhere, SSH from the allowed ranges"');
+  expect(terraform("aws", "main.tf")).toContain('what = var.product == null ? "DraftMesh" : var.product.id');
 });
 
 it("a new size can be applied to a running server", () => {

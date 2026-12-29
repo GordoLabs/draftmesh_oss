@@ -325,6 +325,8 @@ Each of these has caused a real bug at least once. Read the group for what you a
   Every call is checked there: keep new ones behind `apps/desktop/src/main/ipc.ts`.
 - Don't add `electron` to pnpm's approved build scripts: the container image installs this whole
   workspace, on small servers too. The start script fetches the binary when it is missing.
+- What is particular to a product is in its settings file (`apps/desktop/src/products/`; format in `docs/deployer-products.md`),
+  not in the code. Other people write those files: `parseProduct` checks every value before it reaches a script or a page.
 - No text in the app may ask the user to run a command or install a tool.
 
 ### UI and sanitization
