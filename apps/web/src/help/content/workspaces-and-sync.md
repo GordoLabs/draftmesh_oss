@@ -44,6 +44,16 @@ The workspace's policy file, `draftmesh.policy.yml`, is **not** included in the 
 
 A file of a kind DraftMesh does not store, or a path a zip cannot carry safely, is left out. A workspace too large for one zip is refused with its size rather than cut short.
 
+## Importing a workspace
+
+**Import workspace (.zip)**, in the workspace switcher, makes a new workspace from an exported zip, from this server or another one. Choose the zip, check the name, then pick the kind and, if the server has more than one datastore, where to save it. Documents, images, comments, suggestions and sign-offs come back as they were exported, as the new workspace's first version.
+
+- Version history, members and the policy file are not in the zip, so they don't come with it.
+- A file that can't be imported is left out, and listed with the reason when the import ends.
+- If the import doesn't finish, the new workspace stays. **Try again** sends the zip again into the same workspace.
+
+Owners and editors can import a workspace. To add a zip's files to a workspace that already exists, use the command-line tool: `draftmesh ws import <workspaceId> --from <file.zip>`. A file at the same path is replaced.
+
 ## Word and PDF copies
 
 A markdown document's **⋯** menu downloads a Word or PDF copy of that one document (see **Supported file types**).

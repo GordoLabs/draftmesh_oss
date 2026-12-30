@@ -5,6 +5,12 @@
 // Storage is a step only when the server has more than one datastore. Nothing
 // reaches the server before the last step's Create.
 //
+// With `importZip` the same dialog makes the workspace from an exported zip:
+//   Zip (and name) → Type → Storage → Import
+// The zip is checked in the browser on its step, because a workspace can't be
+// deleted: a file the server would refuse must not cost an empty one. The kind
+// is asked for because an export doesn't record it.
+//
 // The current step is held by ID, not index: the datastore list arrives after
 // the dialog opens and can shrink after a refused create, so the Storage step
 // can appear or vanish while the dialog is open. The last step therefore also
@@ -27,6 +33,12 @@ import type { CloudWorkspaceCreator } from "../workspaces/cloud-workspace-create
 import type { DocCreator } from "../workspaces/doc-create";
 import type { ListFailure } from "../workspaces/list-failure";
 import { KIND_CARDS, kindGlyph, kindWord } from "../workspaces/workspace-kind-view";
+import {
+  inspectWorkspaceZip,
+  type SkippedImport,
+  type WorkspaceZip,
+  type WorkspaceZipImporter,
+} from "../workspaces/workspace-import";
 import { scaffoldDocsFor } from "../workspaces/workspace-scaffold";
 import { CANCEL_BUTTON_CLASSES, CONFIRM_BUTTON_CLASSES } from "./workspace-screens";
 
@@ -129,9 +141,10 @@ export function planSeedUploads(files: readonly File[]): {
   return { topFolder, uploads, skippedOverLimit };
 }
 
-type StepId = "name" | "type" | "storage" | "documents";
+type StepId = "zip" | "name" | "type" | "storage" | "documents";
 
 const STEP_TITLES: Record<StepId, string> = {
+  zip: "Choose the exported zip",
   name: "Name your workspace",
   type: "What kind of workspace is it?",
   storage: "Where should its documents be saved?",
@@ -204,7 +217,18 @@ function pickedSummaryOf(picked: ReturnType<typeof planSeedUploads>): string {
   return `${count} document${count === 1 ? "" : "s"} from ${folder}${capped}`;
 }
 
+function countOf(count: number, noun: string): string {
+  return `${count.toLocaleString("en-US")} ${noun}${count === 1 ? "" : "s"}`;
+}
+
+/** How an import ended when it needs reading: what was left out, or why nothing landed. */
+type ImportReport =
+  | { ok: true; imported: number; skipped: SkippedImport[] }
+  | { ok: false; message: string };
+
 export interface NewWorkspaceDialogProps {
+  /** Present: make the workspace from an exported zip, sent with this. */
+  importZip?: WorkspaceZipImporter;
   /** ADR-018: the create + seed wire. */
   creator: CloudWorkspaceCreator;
   /**
@@ -230,13 +254,16 @@ export interface NewWorkspaceDialogProps {
  * would mint a duplicate rather than retry the failed files.
  */
 export function NewWorkspaceDialog(props: NewWorkspaceDialogProps): JSX.Element {
-  const { listDatastores, onClose, onCreated } = props;
+  const { importZip, listDatastores, onClose, onCreated } = props;
+  const importing = importZip !== undefined;
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [chosenStep, setChosenStep] = useState<StepId>("name");
+  const zipInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [chosenStep, setChosenStep] = useState<StepId>(importing ? "zip" : "name");
   const [name, setName] = useState("");
   // Project is the normal workspace shape (#596); one kind is always chosen.
   const [kind, setKind] = useState<WorkspaceKind>("project");
@@ -244,6 +271,14 @@ export function NewWorkspaceDialog(props: NewWorkspaceDialogProps): JSX.Element 
   const [datastore, setDatastore] = useState<string>(DEFAULT_DATASTORE);
   const [datastoreReads, setDatastoreReads] = useState(0);
   const [picked, setPicked] = useState<ReturnType<typeof planSeedUploads> | null>(null);
+
+  const [zip, setZip] = useState<WorkspaceZip | null>(null);
+  const [zipError, setZipError] = useState<string | null>(null);
+  // Only the latest pick's answer counts.
+  const zipPickRef = useRef(0);
+  const [importRunning, setImportRunning] = useState(false);
+  const [importReport, setImportReport] = useState<ImportReport | null>(null);
+  const importAbortRef = useRef<AbortController | null>(null);
 
   const [pending, setPending] = useState(false);
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
@@ -278,13 +313,17 @@ export function NewWorkspaceDialog(props: NewWorkspaceDialogProps): JSX.Element 
   }, [datastoreReads, listDatastores]);
 
   const showStorage = datastores !== null && datastores.length > 1;
-  const steps: StepId[] = showStorage
-    ? ["name", "type", "storage", "documents"]
-    : ["name", "type", "documents"];
+  const steps: StepId[] = [
+    importing ? "zip" : "name",
+    "type",
+    ...(showStorage ? (["storage"] as const) : []),
+    "documents",
+  ];
   const step = steps.includes(chosenStep) ? chosenStep : "documents";
   const stepIndex = steps.indexOf(step);
   const isLast = step === "documents";
   const trimmedName = name.trim();
+  const incomplete = trimmedName === "" || (importing && zip === null);
   const storageName = datastores?.find((d) => d.id === datastore)?.name ?? null;
 
   // The opener gets its focus back. Declared before the step's own focus
@@ -304,6 +343,11 @@ export function NewWorkspaceDialog(props: NewWorkspaceDialogProps): JSX.Element 
         : dialogRef.current?.querySelector<HTMLInputElement>('input[type="text"], input:checked');
     (answer ?? headingRef.current)?.focus();
   }, [step, pending]);
+
+  // A picked zip brings its name with it: that is the next thing to check.
+  useEffect(() => {
+    if (zip !== null) dialogRef.current?.querySelector<HTMLInputElement>('input[type="text"]')?.focus();
+  }, [zip]);
 
   function handOff(ws: string): void {
     if (handedOffRef.current) return;
@@ -364,7 +408,7 @@ export function NewWorkspaceDialog(props: NewWorkspaceDialogProps): JSX.Element 
 
   function handleSubmit(e: FormEvent<HTMLFormElement>): void {
     e.preventDefault();
-    if (pending || createdWs !== null || trimmedName === "") return;
+    if (pending || createdWs !== null || incomplete) return;
     if (isLast) void handleCreate();
     else goTo(steps[stepIndex + 1]);
   }
@@ -372,6 +416,34 @@ export function NewWorkspaceDialog(props: NewWorkspaceDialogProps): JSX.Element 
   function handleFilesPicked(fileList: FileList | null): void {
     const files = fileList === null ? [] : Array.from(fileList);
     if (files.length > 0) setPicked(planSeedUploads(files));
+  }
+
+  async function handleZipPicked(file: File | undefined): Promise<void> {
+    if (file === undefined) return;
+    const pick = ++zipPickRef.current;
+    const result = await inspectWorkspaceZip(file);
+    if (pick !== zipPickRef.current) return;
+    setZip(result.ok ? result.zip : null);
+    setZipError(result.ok ? null : result.message);
+    // Each zip suggests its own name, so a second pick never keeps the first's.
+    if (result.ok) setName(result.zip.suggestedName);
+  }
+
+  async function runImport(ws: string): Promise<void> {
+    if (importZip === undefined || zip === null) return;
+    const abort = new AbortController();
+    importAbortRef.current = abort;
+    setPending(true);
+    setImportReport(null);
+    setImportRunning(true);
+    const outcome = await importZip(ws, zip.file, abort.signal);
+    setImportRunning(false);
+    if (outcome.ok && outcome.skipped.length === 0) {
+      handOff(ws);
+      return;
+    }
+    setPending(false);
+    setImportReport(outcome);
   }
 
   async function handleCreate(): Promise<void> {
@@ -397,6 +469,11 @@ export function NewWorkspaceDialog(props: NewWorkspaceDialogProps): JSX.Element 
 
     const ws = created.workspace.ws;
     setCreatedWs(ws);
+    // No scaffold: the zip brings the workspace's documents.
+    if (importing) {
+      await runImport(ws);
+      return;
+    }
     const collected = collectedRef.current;
 
     // The kind's scaffold, written as ORDINARY document creates (D3) — first,
@@ -448,7 +525,18 @@ export function NewWorkspaceDialog(props: NewWorkspaceDialogProps): JSX.Element 
     finishUploads(ws);
   }
 
-  const partial = failures.length > 0;
+  const partial = failures.length > 0 || importReport !== null;
+  const dialogTitle = importing ? "Import workspace" : "New workspace";
+  const importFailed = importReport !== null && !importReport.ok;
+  const stepTitle = importFailed
+    ? "The workspace was created, but the import didn’t finish"
+    : importReport !== null
+      ? "Workspace imported"
+      : partial
+        ? "Workspace created"
+        : importing && isLast
+          ? "Ready to import"
+          : STEP_TITLES[step];
 
   return (
     // No backdrop dismissal: a stray click must not discard several answers.
@@ -460,12 +548,12 @@ export function NewWorkspaceDialog(props: NewWorkspaceDialogProps): JSX.Element 
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        aria-label="New workspace"
+        aria-label={dialogTitle}
         className="relative flex max-h-[calc(100vh-6rem)] w-full max-w-md flex-col rounded-xl border border-zinc-200 bg-white shadow-xl"
         onKeyDown={handleKeyDown}
       >
         <div className="flex shrink-0 items-center justify-between border-b border-zinc-200 px-5 py-3">
-          <p className="text-base font-semibold text-zinc-900">New workspace</p>
+          <p className="text-base font-semibold text-zinc-900">{dialogTitle}</p>
           {partial ? null : (
             <p className="text-[12px] text-zinc-500">{`Step ${stepIndex + 1} of ${steps.length}`}</p>
           )}
@@ -482,14 +570,62 @@ export function NewWorkspaceDialog(props: NewWorkspaceDialogProps): JSX.Element 
               style={{ outline: "none" }}
               className="text-[15px] font-semibold text-zinc-900"
             >
-              {partial ? "Workspace created" : STEP_TITLES[step]}
+              {stepTitle}
             </h2>
 
-            {step === "name" ? (
+            {step === "zip" ? (
               <>
                 <p className="mt-1 text-[13px] text-zinc-500">
-                  A workspace holds a set of documents. Use a project, team or topic name.
+                  Use a zip made with Export workspace, from this server or another one. It becomes a
+                  new workspace, with its comments, suggestions and sign-offs.
                 </p>
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <input
+                    ref={zipInputRef}
+                    type="file"
+                    hidden
+                    accept=".zip,application/zip"
+                    aria-hidden="true"
+                    tabIndex={-1}
+                    data-testid="workspace-zip-input"
+                    onChange={(e) => {
+                      void handleZipPicked(e.target.files?.[0]);
+                      // Lets the same file be picked again after an error.
+                      e.target.value = "";
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => zipInputRef.current?.click()}
+                    className="shrink-0 rounded-md border border-zinc-300 bg-white px-3 py-1.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 focus-visible:ring-offset-2"
+                  >
+                    {zip === null ? "Choose zip…" : "Choose another zip…"}
+                  </button>
+                  {zip !== null ? (
+                    <p className="min-w-0 break-words text-[12px] text-zinc-600">
+                      {`${countOf(zip.fileCount, "file")} in ${zip.file.name}`}
+                    </p>
+                  ) : null}
+                </div>
+                {zipError !== null ? (
+                  <p role="alert" className="mt-3 text-[12px] text-red-600">
+                    {zipError}
+                  </p>
+                ) : null}
+              </>
+            ) : null}
+
+            {step === "name" ? (
+              <p className="mt-1 text-[13px] text-zinc-500">
+                A workspace holds a set of documents. Use a project, team or topic name.
+              </p>
+            ) : null}
+
+            {step === "name" || (step === "zip" && zip !== null) ? (
+              <>
+                {step === "zip" ? (
+                  <p className="mt-4 text-[13px] font-medium text-zinc-800">Name</p>
+                ) : null}
                 <input
                   type="text"
                   value={name}
@@ -497,7 +633,7 @@ export function NewWorkspaceDialog(props: NewWorkspaceDialogProps): JSX.Element 
                   placeholder="Product plans"
                   autoComplete="off"
                   onChange={(e) => setName(e.target.value)}
-                  className="mt-3 w-full min-w-0 rounded-md border border-zinc-300 bg-white px-3 py-2 text-[13px] text-zinc-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+                  className={`${step === "zip" ? "mt-1" : "mt-3"} w-full min-w-0 rounded-md border border-zinc-300 bg-white px-3 py-2 text-[13px] text-zinc-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400`}
                 />
               </>
             ) : null}
@@ -551,7 +687,7 @@ export function NewWorkspaceDialog(props: NewWorkspaceDialogProps): JSX.Element 
               </>
             ) : null}
 
-            {isLast && !partial ? (
+            {isLast && !partial && !importing ? (
               <>
                 <p className="mt-1 text-[13px] text-zinc-500">
                   Optional. Upload the Markdown, HTML, JSON and code files in a folder on this
@@ -605,15 +741,21 @@ export function NewWorkspaceDialog(props: NewWorkspaceDialogProps): JSX.Element 
                     </>
                   ) : null}
                 </div>
-                <dl
-                  aria-label="Summary"
-                  className="mt-4 flex flex-col gap-1 rounded-lg bg-zinc-50 px-3 py-2.5 text-[12px]"
-                >
-                  <SummaryRow term="Name" value={trimmedName} />
-                  <SummaryRow term="Type" value={kindWord(kind)} />
-                  {storageName !== null ? <SummaryRow term="Storage" value={storageName} /> : null}
-                </dl>
               </>
+            ) : null}
+
+            {isLast && !partial ? (
+              <dl
+                aria-label="Summary"
+                className="mt-4 flex flex-col gap-1 rounded-lg bg-zinc-50 px-3 py-2.5 text-[12px]"
+              >
+                <SummaryRow term="Name" value={trimmedName} />
+                <SummaryRow term="Type" value={kindWord(kind)} />
+                {zip !== null ? (
+                  <SummaryRow term="Zip" value={`${zip.file.name}, ${countOf(zip.fileCount, "file")}`} />
+                ) : null}
+                {storageName !== null ? <SummaryRow term="Storage" value={storageName} /> : null}
+              </dl>
             ) : null}
 
             {progress !== null ? (
@@ -622,13 +764,40 @@ export function NewWorkspaceDialog(props: NewWorkspaceDialogProps): JSX.Element 
               </p>
             ) : null}
 
+            {importRunning ? (
+              <p role="status" aria-live="polite" className="mt-3 text-[12px] text-zinc-500">
+                Importing… A large zip can take a few minutes. Keep this page open.
+              </p>
+            ) : null}
+
+            {importReport !== null && !importReport.ok ? (
+              <p role="alert" className="mt-2 text-[12px] text-red-600">
+                {importReport.message}
+              </p>
+            ) : null}
+
+            {importReport !== null && importReport.ok ? (
+              <div role="alert" className="mt-2 text-[12px] text-zinc-700">
+                <p>
+                  {`${countOf(importReport.imported, "file")} imported. ${countOf(importReport.skipped.length, "file")} left out:`}
+                </p>
+                <ul aria-label="Files left out" className="mt-1 space-y-0.5">
+                  {importReport.skipped.map((file) => (
+                    <li key={file.path} className="break-words">
+                      {`${file.path}: ${file.message}`}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
+
             {createError !== null ? (
               <p role="alert" className="mt-3 text-[12px] text-red-600">
                 {createError}
               </p>
             ) : null}
 
-            {partial ? (
+            {failures.length > 0 ? (
               <div role="alert" className="mt-2 text-[12px] text-red-600">
                 <p>
                   {`${failures.length} file${failures.length === 1 ? "" : "s"} could not be uploaded.`}
@@ -645,6 +814,18 @@ export function NewWorkspaceDialog(props: NewWorkspaceDialogProps): JSX.Element 
           </div>
 
           <div className="flex shrink-0 items-center justify-end gap-2 border-t border-zinc-200 px-5 py-3">
+            {importFailed && createdWs !== null ? (
+              <button
+                type="button"
+                disabled={pending}
+                onClick={(e) => {
+                  if (e.detail <= 1) void runImport(createdWs);
+                }}
+                className={`${CANCEL_BUTTON_CLASSES} disabled:opacity-60`}
+              >
+                Try again
+              </button>
+            ) : null}
             {partial ? (
               <button
                 type="button"
@@ -656,7 +837,18 @@ export function NewWorkspaceDialog(props: NewWorkspaceDialogProps): JSX.Element 
                 }}
                 className={`${CONFIRM_BUTTON_CLASSES} disabled:opacity-60`}
               >
-                Done
+                {importFailed ? "Open workspace" : "Done"}
+              </button>
+            ) : importRunning ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  // It takes Import's place: not the second half of a double-click.
+                  if (e.detail <= 1) importAbortRef.current?.abort();
+                }}
+                className={CANCEL_BUTTON_CLASSES}
+              >
+                Stop importing
               </button>
             ) : progress !== null && createdWs !== null ? (
               // The workspace exists, so a slow upload need not hold anyone here.
@@ -696,14 +888,14 @@ export function NewWorkspaceDialog(props: NewWorkspaceDialogProps): JSX.Element 
                     skip a question nor create. */}
                 <button
                   type="submit"
-                  disabled={pending || trimmedName === ""}
+                  disabled={pending || incomplete}
                   aria-busy={pending ? "true" : undefined}
                   onClick={(e) => {
                     if (e.detail > 1) e.preventDefault();
                   }}
                   className={`${CONFIRM_BUTTON_CLASSES} disabled:opacity-60`}
                 >
-                  {!isLast ? "Next" : pending ? "Creating…" : "Create"}
+                  {!isLast ? "Next" : pending ? "Creating…" : importing ? "Import" : "Create"}
                 </button>
               </>
             )}

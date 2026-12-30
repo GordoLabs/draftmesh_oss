@@ -10,6 +10,7 @@ import type { JSX } from "react";
 import type { SyncSessionState } from "@draftmesh/contracts";
 import type { ListFailure } from "../workspaces/list-failure";
 import { localDateKey } from "../workspaces/signoff-due-date";
+import { IMPORT_WORKSPACE_LABEL } from "../workspaces/workspace-import";
 
 export const RETRY_BUTTON_CLASSES =
   "mt-4 rounded-lg dm-btn-primary px-4 py-2 text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-500 focus-visible:ring-offset-2";
@@ -80,12 +81,16 @@ export function SyncStateBadge(props: { state: SyncSessionState; syncEnabled: bo
 }
 
 /** Zero workspaces — onboarding, a success state, never an error. */
-export function OnboardingEmptyState(props: { onCreateWorkspace?: () => void }): JSX.Element {
+export function OnboardingEmptyState(props: {
+  onCreateWorkspace?: () => void;
+  onImportWorkspace?: () => void;
+}): JSX.Element {
   return (
     <div role="status" className="mx-auto w-full max-w-[802px] rounded-2xl border border-[#dcdbd5] bg-white px-6 py-8 text-left text-[#2f3f4b] shadow-sm sm:px-10 sm:py-9">
       <h2 className="text-[26px] font-bold tracking-tight text-[#172632]">No workspaces in your list yet</h2>
       <p className="mt-2 text-[15px] leading-relaxed">Workspaces you create or are added to appear here. Create one to give your documents and decisions a home.</p>
       {props.onCreateWorkspace ? <button type="button" onClick={props.onCreateWorkspace} className="mt-6 rounded-lg dm-btn-primary px-4 py-2.5 text-sm font-semibold">Create a workspace</button> : null}
+      {props.onImportWorkspace ? <button type="button" onClick={props.onImportWorkspace} className="ml-3 mt-6 rounded-lg border border-zinc-300 bg-white px-4 py-2.5 text-sm font-semibold text-zinc-800 hover:bg-zinc-50">{IMPORT_WORKSPACE_LABEL}</button> : null}
     </div>
   );
 }
