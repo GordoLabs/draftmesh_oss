@@ -3,7 +3,7 @@
 import { answerField } from "../shared/contract";
 import type {
   AppInfo, Choice, Credentials, DeployerApi, DeploymentSettings, DeploymentView, DnsHost, DnsProviderId, DnsZone, FieldErrors, Finishing, LinkId, ProgressStep,
-  Result, SettingsInput, SourceView, Stage, TargetId, TargetOptions, UserError,
+  Result, SavedKeys, SettingsInput, SourceView, Stage, TargetId, TargetOptions, UserError,
 } from "../shared/contract";
 import { CATALOG, DEPLOYER, DRAFTMESH, infoOf, parseProduct, type Product } from "../products";
 import type { Me } from "../shared/server-contract";
@@ -30,6 +30,8 @@ export interface FakeOptions {
   detected?: DnsProviderId | "other" | null;
   /** The next write, or delete, of the address record at a DNS provider fails with this error. */
   dnsError?: UserError;
+  /** What other deployments use, for every cloud account and DNS provider. */
+  savedKeys?: SavedKeys;
   /** Fails the next apply with this error. */
   applyError?: UserError;
   /** Stops the next delete part-way with this error. */
@@ -228,6 +230,8 @@ export const PREVIEWS: Record<string, () => DeploymentView[]> = {
     fakeView({ id: "d3", target: "server" }),
   ],
   connect: () => [fakeView()],
+  "connect-saved": () => [fakeView()],
+  "connect-replace": () => [fakeView({ credentials: "remembered", accountLabel: "Example team" })],
   "connect-aws": () => [fakeView({ target: "aws" })],
   "connect-gcp": () => [fakeView({ target: "gcp" })],
   "connect-server": () => [fakeView({ target: "server" })],
@@ -337,6 +341,13 @@ function validate(target: TargetId, s: SettingsInput): FieldErrors {
   if (s.image.kind === "custom" && s.image.image === "") errors.image = "Enter the image address.";
   return errors;
 }
+
+/** What other deployments use, on the screens about it. */
+export const PREVIEW_KEYS: Record<string, SavedKeys> = {
+  "connect-saved": { offers: [{ from: "d2", account: "Example team", usedBy: ["wiki.example.com"] }], sharedWith: [] },
+  "connect-replace": { offers: [], sharedWith: ["wiki.example.com", "issues.example.com"] },
+  "address-dns": { offers: [{ from: "d2", account: null, usedBy: ["wiki.example.com"] }], sharedWith: [] },
+};
 
 export function createFakeApi(options: FakeOptions = {}): FakeApi {
   const tick = options.tick ?? 900;
@@ -555,6 +566,19 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
       if (during(id, "review")) settle(id);
       return { ok: true, value: { kind: "connected", accountLabel } };
     },
+    savedKeys: async (_id, provider) => {
+      const { offers, sharedWith } = options.savedKeys ?? { offers: [], sharedWith: [] };
+      return { offers: offers.map((o) => ({ ...o, account: provider ? null : o.account })), sharedWith };
+    },
+    async connectSaved(id, from) {
+      if (!views.has(id)) return gone;
+      await pause();
+      const accountLabel = options.savedKeys?.offers.find((o) => o.from === from)?.account;
+      if (!accountLabel) return fail("This saved key is no longer there.", "Go back and connect again, or enter a different key.");
+      patch(id, { credentials: "remembered", accountLabel });
+      if (during(id, "review")) settle(id);
+      return { ok: true, value: { kind: "connected", accountLabel } };
+    },
     async options(id, region) {
       const view = views.get(id);
       if (!view) return gone;
@@ -586,6 +610,13 @@ export function createFakeApi(options: FakeOptions = {}): FakeApi {
       await pause();
       if ("token" in credentials && credentials.token === "bad") return { ok: false, error: DNS_FAILURE };
       patch(id, { dnsConnected: [...new Set([...view.dnsConnected, credentials.provider])] });
+      return { ok: true, value: dnsZones };
+    },
+    async connectDnsSaved(id, provider) {
+      const view = views.get(id);
+      if (!view) return gone;
+      await pause();
+      patch(id, { dnsConnected: [...new Set([...view.dnsConnected, provider])] });
       return { ok: true, value: dnsZones };
     },
     async dnsZones(id, provider) {

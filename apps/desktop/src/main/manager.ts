@@ -17,9 +17,10 @@
 // has opened through the proxy (watchWeb), and opens in the apply, before syncDns() touches the record.
 import { randomUUID } from "node:crypto";
 import { isIPv4 } from "node:net";
+import { isDeepStrictEqual } from "node:util";
 import type {
-  AppInfo, ConnectOutcome, Credentials, DeploymentSettings, DeploymentView, DnsHost, DnsProviderId, FieldErrors, Finishing, PlanReview, ProductId,
-  Result, SettingsInput, SourceView, TargetId, UserError,
+  AppInfo, ConnectOutcome, Credentials, DeploymentSettings, DeploymentView, DnsCredentials, DnsHost, DnsProviderId, DnsZone, FieldErrors, Finishing, PlanReview, ProductId,
+  Result, SavedKeys, SettingsInput, SourceView, TargetId, UserError,
 } from "../shared/contract";
 import { ANSWER_FIELD, answerField, DNS_NAMES } from "../shared/contract";
 import { CLOUDFLARE_IPV4 } from "../dns/cloudflare-ranges";
@@ -1112,7 +1113,7 @@ export function createManager(deps: ManagerDeps): Manager {
     else emit(rt);
   }
 
-  async function connectCloud(rt: Entry, credentials: Exclude<Credentials, { target: "server" }>, remember: boolean, submitted: string[]): Promise<ConnectOutcome> {
+  async function connectCloud(rt: Entry, credentials: Exclude<Credentials, { target: "server" }>, remember: boolean, everywhere: boolean, submitted: string[]): Promise<ConnectOutcome> {
     if (remember && !deps.canRemember()) {
       throw refuse("This computer cannot store your sign-in details safely.", "Turn off the option to remember them, and connect again.");
     }
@@ -1126,20 +1127,102 @@ export function createManager(deps: ManagerDeps): Manager {
       else if (credentials.kind === "keys") submitted.push(credentials.secretAccessKey, credentials.sessionToken ?? "");
       accepted = credentials;
     }
-    const { accountId, accountLabel } = await adapterOf(rt).verify(accepted);
+    const outcome = await acceptCloud(rt, accepted, remember, everywhere);
+    if (credentials.target === "gcp") deps.picker.release(credentials.keyFileRef);
+    return outcome;
+  }
+
+  /** Checks the details and keeps them for this deployment and, if asked, for the others that had the same ones. */
+  async function acceptCloud(rt: Entry, accepted: StoredCredentials, remember: boolean, everywhere: boolean): Promise<ConnectOutcome> {
+    const account = await adapterOf(rt).verify(accepted);
+    const { accountId, accountLabel } = account;
     const recorded = rt.record;
-    if (recorded.hasResources && !isRecordedAccount(recorded, { accountId, accountLabel })) {
+    if (recorded.hasResources && !isRecordedAccount(recorded, account)) {
       throw refuse(
         "This is a different account.",
         `The deployment lives in "${recorded.accountLabel}", but these details are for "${accountLabel}". Connect with the original account.`,
       );
     }
+    const others = everywhere ? await sharing(rt, cloudKey) : [];
     await store.setCredentials(rt.record.id, accepted, remember);
     if (recorded.accountId !== accountId || recorded.accountLabel !== accountLabel) await save(rt, { accountId, accountLabel });
-    if (credentials.target === "gcp") deps.picker.release(credentials.keyFileRef);
     rt.options = null;
+    for (const other of others) {
+      // Another account can't manage what this one has, so it keeps its details.
+      if (!isRecordedAccount(other.record, account)) continue;
+      const { id } = other.record;
+      const kept = (await store.secretsKind(id)) === "remembered";
+      if (!entries.has(id)) continue;
+      await store.setCredentials(id, accepted, kept);
+      other.options = null;
+      await refreshSecretKinds(other);
+      emit(other);
+      // What runs there now looks after this itself.
+      if (!other.busy) retryWatch(other);
+    }
     return { kind: "connected", accountLabel };
   }
+
+  /** Checks the details for a DNS provider and keeps them, as acceptCloud(). */
+  async function acceptDns(rt: Entry, credentials: DnsCredentials, remember: boolean, everywhere: boolean): Promise<DnsZone[]> {
+    const { provider } = credentials;
+    const zones = await deps.dns[provider].zones({ credentials });
+    const others = everywhere ? await sharing(rt, dnsKey(provider)) : [];
+    await store.setDnsCredentials(rt.record.id, credentials, remember);
+    await refreshSecretKinds(rt);
+    emit(rt);
+    for (const other of others) {
+      const { id, settings, dnsRecords } = other.record;
+      // These may be for another account: a deployment keeps its details when they don't reach its zone.
+      const used = [settings.dnsHost, other.pending?.settings?.dnsHost, ...dnsRecords].filter((host) => host?.provider === provider);
+      if (!used.every((host) => zones.some((zone) => zone.id === host!.zone.id))) continue;
+      const kept = await store.remembersDns(id, provider);
+      if (!entries.has(id)) continue;
+      await store.setDnsCredentials(id, credentials, kept);
+      await refreshSecretKinds(other);
+      emit(other);
+    }
+    return zones;
+  }
+
+  async function connected(rt: Entry): Promise<void> {
+    await refreshSecretKinds(rt);
+    await afterEdit(rt);
+    retryWatch(rt);
+  }
+
+  /** It may have stopped for want of the new details. */
+  function retryWatch(rt: Entry): void {
+    if (rt.stage !== "ready" || limitHolds(rt)) return;
+    watchWeb(rt);
+    emit(rt);
+  }
+
+  // --- Sign-in details that several deployments use ----------------------------
+  // Each deployment keeps its own copy. That way one can be deleted, or get its own details, without the others.
+
+  type KeyOf = (rt: Entry) => Promise<StoredCredentials | DnsCredentials | null>;
+  const cloudKey: KeyOf = async (rt) => (isCloud(rt) ? credentialsOf(rt) : null);
+  const dnsKey = (provider: DnsProviderId): KeyOf => (rt) => dnsCredentials(rt, provider);
+
+  /** The other deployments with the same details. */
+  async function sharing(rt: Entry, keyOf: KeyOf): Promise<Entry[]> {
+    const mine = await keyOf(rt);
+    if (!mine) return [];
+    const same: Entry[] = [];
+    for (const other of [...entries.values()]) if (other !== rt && isDeepStrictEqual(await keyOf(other), mine)) same.push(other);
+    return same;
+  }
+
+  const nameOf = (rt: Entry): string => rt.record.settings.domain || `a ${viewOf(rt).about.name} server without an address`;
+
+  /** The deployment whose saved details the user picked. */
+  function lender(from: string): Entry {
+    const rt = entries.get(from);
+    if (!rt) throw keyGone();
+    return rt;
+  }
+  const keyGone = (): DeployError => refuse("This saved key is no longer there.", "Go back and connect again, or enter a different key.");
 
   async function connectServer(rt: Entry, credentials: Extract<Credentials, { target: "server" }>, submitted: string[]): Promise<ConnectOutcome> {
     const host = credentials.host.trim();
@@ -1355,23 +1438,55 @@ export function createManager(deps: ManagerDeps): Manager {
     pickFile: (purpose) => deps.picker.pick(purpose),
     awsProfiles: () => deps.awsProfiles(),
 
-    connect: (id, credentials, remember) => run(id, async (rt, submitted) => {
+    async savedKeys(id, provider) {
+      const none: SavedKeys = { offers: [], sharedWith: [] };
+      await loaded;
+      const rt = entries.get(id);
+      if (!rt || (!provider && !isCloud(rt))) return none;
+      const keyOf = provider ? dnsKey(provider) : cloudKey;
+      const mine = await keyOf(rt);
+      const groups: { key: unknown; holders: Entry[] }[] = [];
+      for (const other of [...entries.values()]) {
+        const { target, accountId, accountLabel } = other.record;
+        if (!provider && target !== rt.record.target) continue;
+        // Would be refused: what is there can only be managed from its own account.
+        if (!provider && rt.record.hasResources && !isRecordedAccount(rt.record, { accountId: accountId ?? "", accountLabel: accountLabel ?? "" })) continue;
+        const key = await keyOf(other);
+        if (!key || isDeepStrictEqual(key, mine)) continue;
+        const group = groups.find((g) => isDeepStrictEqual(g.key, key));
+        if (group) group.holders.push(other);
+        else groups.push({ key, holders: [other] });
+      }
+      return {
+        offers: groups.map(({ holders }) => ({
+          from: holders[0]!.record.id, account: provider ? null : holders[0]!.record.accountLabel, usedBy: holders.map(nameOf),
+        })),
+        sharedWith: (await sharing(rt, keyOf)).map(nameOf),
+      };
+    },
+
+    connect: (id, credentials, remember, everywhere = false) => run(id, async (rt, submitted) => {
       if (credentials.target !== rt.record.target) throw refuse("These details are for another kind of deployment.", "Go back and connect again.");
       if (deps.edition === "server" && credentials.target === "aws" && credentials.kind === "profile") {
         throw refuse("Profiles only work in the app.", "Enter an access key instead.");
       }
       const outcome = credentials.target === "server"
         ? await connectServer(rt, credentials, submitted)
-        : await connectCloud(rt, credentials, remember, submitted);
+        : await connectCloud(rt, credentials, remember, everywhere, submitted);
       if (outcome.kind === "connected") {
-        await refreshSecretKinds(rt);
-        await afterEdit(rt);
-        // It may have stopped for want of these details.
-        if (rt.stage === "ready" && !limitHolds(rt)) {
-          watchWeb(rt);
-          emit(rt);
-        }
+        await connected(rt);
       }
+      return outcome;
+    }),
+
+    connectSaved: (id, from, everywhere = false) => run(id, async (rt, submitted) => {
+      const other = lender(from);
+      const credentials = await cloudKey(other) as StoredCredentials | null;
+      if (!credentials) throw keyGone();
+      if (credentials.target !== rt.record.target) throw refuse("These details are for another kind of deployment.", "Go back and connect again.");
+      submitted.push(...adapterOf(rt).secretsOf(credentials));
+      const outcome = await acceptCloud(rt, credentials, (await store.secretsKind(from)) === "remembered", everywhere);
+      await connected(rt);
       return outcome;
     }),
 
@@ -1429,13 +1544,16 @@ export function createManager(deps: ManagerDeps): Manager {
 
     detectDns: (domain) => deps.detectDns(domain),
 
-    connectDns: (id, credentials, remember) => run(id, async (rt, submitted) => {
+    connectDns: (id, credentials, remember, everywhere = false) => run(id, async (rt, submitted) => {
       submitted.push(...dnsSecretsOf(credentials));
-      const zones = await deps.dns[credentials.provider].zones({ credentials });
-      await store.setDnsCredentials(id, credentials, remember);
-      await refreshSecretKinds(rt);
-      emit(rt);
-      return zones;
+      return acceptDns(rt, credentials, remember, everywhere);
+    }),
+
+    connectDnsSaved: (id, provider, from, everywhere = false) => run(id, async (rt, submitted) => {
+      const credentials = await dnsCredentials(lender(from), provider);
+      if (!credentials) throw keyGone();
+      submitted.push(...dnsSecretsOf(credentials));
+      return acceptDns(rt, credentials, await store.remembersDns(from, provider), everywhere);
     }),
 
     /** As options(): read-only, whatever the deployment is doing. */

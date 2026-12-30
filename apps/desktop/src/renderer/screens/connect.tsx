@@ -1,5 +1,6 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { AppInfo, Credentials, DeployerApi, DeploymentView, FieldErrors, PickedFile } from "../../shared/contract";
+import { ReplaceEverywhere, SavedKeyChoice, useSavedKeys } from "../saved-keys";
 import { TARGETS } from "../steps";
 import { Button, Checkbox, FileField, LinkButton, Page, Panel, RadioCards, TextField, useFocusInvalid, useSay, type PageAction, type Runner } from "../ui";
 
@@ -39,6 +40,7 @@ export function Connect({ api, runner, view, info, back, onDone }: {
   const [auth, setAuth] = useState<"password" | "keyFile">("password");
   const [offered, setOffered] = useState<{ fingerprint: string; previous?: string } | null>(null);
   const [remember, setRemember] = useState(false);
+  const saved = useSavedKeys(api, view.id, null, view.credentials !== "missing");
   const [errors, setErrors] = useState<FieldErrors>({});
   useFocusInvalid(errors);
 
@@ -105,7 +107,20 @@ export function Connect({ api, runner, view, info, back, onDone }: {
     return Object.keys(missing).length > 0 ? missing : result;
   };
 
+  const everywhere: [everywhere?: boolean] = saved.sharedWith.length > 0 ? [saved.everywhere] : [];
+  const useSaved = async (from: string) => {
+    // Stays the choice when the view says "connected", before this is done.
+    saved.pick(from);
+    const result = await runner.call("connect", () => api.connectSaved(view.id, from, ...everywhere));
+    if (result?.ok) {
+      saved.reload();
+      setAgain(false);
+      onDone();
+    }
+  };
+
   const connect = async (acceptedFingerprint?: string) => {
+    if (saved.from !== null) return useSaved(saved.from);
     const credentials = collect();
     if (!("target" in credentials)) {
       setErrors(credentials as FieldErrors);
@@ -114,7 +129,7 @@ export function Connect({ api, runner, view, info, back, onDone }: {
     }
     setErrors({});
     const sent = acceptedFingerprint && credentials.target === "server" ? { ...credentials, acceptedFingerprint } : credentials;
-    const result = await runner.call("connect", () => api.connect(view.id, sent as Credentials, remember));
+    const result = await runner.call("connect", () => api.connect(view.id, sent as Credentials, remember, ...everywhere));
     if (!result) return;
     if (!result.ok) {
       if (result.fields) setErrors(result.fields);
@@ -126,6 +141,7 @@ export function Connect({ api, runner, view, info, back, onDone }: {
       setFile(null);
       setOffered(null);
       setAgain(false);
+      saved.reload();
       onDone();
     }
   };
@@ -189,14 +205,8 @@ export function Connect({ api, runner, view, info, back, onDone }: {
     );
   }
 
-  return (
-    <Page
-      key="form" title={TITLES[target]} error={runner.error} back={back}
-      lead={target === "server"
-        ? "The app signs in once with your details, then adds a key of its own for later."
-        : `The app needs permission to create a server in your ${TARGETS[target].account}.`}
-      primary={{ label: busy ? "Connecting…" : "Connect", onClick: () => void connect(), disabled: busy }}
-    >
+  const fields = (
+    <>
       {target === "digitalocean" && (
         <>
           <ol className="instructions">
@@ -205,7 +215,7 @@ export function Connect({ api, runner, view, info, back, onDone }: {
               <LinkButton api={api} link="do-signup" runner={runner}>Create an account</LinkButton>
             </Instruction>
             <Instruction title="Generate a token">
-              <p>On the API tokens page, choose <b>Generate New Token</b>. Name it DraftMesh, choose <b>Full Access</b>, then generate it.</p>
+              <p>On the API tokens page, choose <b>Generate New Token</b>. Name it Deployer, choose <b>Full Access</b>, then generate it.</p>
               <LinkButton api={api} link="do-token" runner={runner}>Open the API tokens page</LinkButton>
               <details>
                 <summary>Limit what the token can do</summary>
@@ -235,7 +245,7 @@ export function Connect({ api, runner, view, info, back, onDone }: {
                   <LinkButton api={api} link="aws-signup" runner={runner}>Create an account</LinkButton>
                 </Instruction>
                 <Instruction title="Create a user for the Deployer">
-                  <p>In IAM, create a user named draftmesh and attach the policy <b>AmazonEC2FullAccess</b>. To let the app create the address record for you, attach <b>AmazonRoute53FullAccess</b> too.</p>
+                  <p>In IAM, create a user named deployer and attach the policy <b>AmazonEC2FullAccess</b>. To let the app create the address record for you, attach <b>AmazonRoute53FullAccess</b> too.</p>
                   <LinkButton api={api} link="aws-keys" runner={runner}>Open the IAM users page</LinkButton>
                 </Instruction>
                 <Instruction title="Create an access key and paste it here">
@@ -271,7 +281,7 @@ export function Connect({ api, runner, view, info, back, onDone }: {
             <LinkButton api={api} link="gcp-compute-api" runner={runner}>Open the Compute Engine API page</LinkButton>
           </Instruction>
           <Instruction title="Create a service account">
-            <p>Choose <b>Create service account</b>, name it draftmesh, and give it the role <b>Compute Admin</b>. To let the app create the address record for you, add the role <b>DNS Administrator</b>.</p>
+            <p>Choose <b>Create service account</b>, name it deployer, and give it the role <b>Compute Admin</b>. To let the app create the address record for you, add the role <b>DNS Administrator</b>.</p>
             <LinkButton api={api} link="gcp-service-accounts" runner={runner}>Open the service accounts page</LinkButton>
           </Instruction>
           <Instruction title="Download its key and choose the file here">
@@ -318,9 +328,27 @@ export function Connect({ api, runner, view, info, back, onDone }: {
           hint={info && !info.canRemember
             ? "This computer has no protected place to keep sign-in details, so the app asks for them each time you open it."
             : info?.edition === "server"
-              ? "Kept encrypted. If you leave this off, they are forgotten when the Deployer restarts. Either way, every administrator can use them here."
-              : "Kept encrypted. If you leave this off, the app asks again the next time you open it and make a change."}
+              ? "Kept encrypted, and offered for your next server. If you leave this off, they are forgotten when the Deployer restarts. Either way, every administrator can use them here."
+              : "Kept encrypted, and offered for your next server. If you leave this off, the app asks again the next time you open it and make a change."}
         />
+      )}
+    </>
+  );
+
+  return (
+    <Page
+      key="form" title={TITLES[target]} error={runner.error} back={back}
+      lead={target === "server"
+        ? "The app signs in once with your details, then adds a key of its own for later."
+        : `The app needs permission to create a server in your ${TARGETS[target].account}.`}
+      primary={{ label: busy ? "Connecting…" : "Connect", onClick: () => void connect(), disabled: busy || saved.loading }}
+    >
+      {saved.loading ? <p className="muted" role="status">Looking for saved keys…</p> : (
+        <>
+          {target !== "server" && <SavedKeyChoice saved={saved} account={TARGETS[target].account} disabled={busy} />}
+          {saved.from === null && fields}
+          {target !== "server" && <ReplaceEverywhere saved={saved} />}
+        </>
       )}
     </Page>
   );

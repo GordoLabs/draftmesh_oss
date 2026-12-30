@@ -282,6 +282,10 @@ export function createStore(opts: { root: string; templatesDir: string; locksDir
       session.set(id, remember ? current : added(current));
     },
 
+    async remembersDns(id, provider) {
+      return !session.get(id)?.dns?.[provider] && unseal(id).dns?.[provider] !== undefined;
+    },
+
     async keyPair(id) {
       const privateKeyPath = join(folder(id), "ssh", "id_ed25519");
       if (!existsSync(privateKeyPath)) {

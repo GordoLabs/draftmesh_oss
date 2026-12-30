@@ -86,6 +86,23 @@ export type DnsCredentials =
   | { provider: "route53"; accessKeyId: string; secretAccessKey: string }
   | { provider: "porkbun"; apiKey: string; secretKey: string };
 
+/** Sign-in details the app holds for other deployments. Never the details themselves. */
+export interface SavedKeys {
+  /** The ones that also fit this deployment, each once. */
+  offers: SavedKey[];
+  /** The other deployments that use the very details this one uses now, by name. */
+  sharedWith: string[];
+}
+
+export interface SavedKey {
+  /** A deployment that uses them. */
+  from: string;
+  /** The account at a cloud. null for a DNS provider, which does not name one. */
+  account: string | null;
+  /** Every deployment that uses them, by name. */
+  usedBy: string[];
+}
+
 /** A domain managed at a DNS provider. */
 export interface DnsZone {
   /** What the provider's API calls it: an id, or the name again. */
@@ -434,14 +451,20 @@ export interface DeployerApi {
   create(target: TargetId, product?: ProductId): Promise<Result<DeploymentView>>;
   pickFile(purpose: "gcp-key" | "ssh-key"): Promise<PickedFile | null>;
   awsProfiles(): Promise<string[]>;
-  connect(id: string, credentials: Credentials, remember: boolean): Promise<Result<ConnectOutcome>>;
+  /** What the user can pick instead of entering it again: for the cloud account, or for a DNS provider. */
+  savedKeys(id: string, provider?: DnsProviderId): Promise<SavedKeys>;
+  /** `everywhere`: also for the deployments in `sharedWith`, as far as the new details reach what they have. */
+  connect(id: string, credentials: Credentials, remember: boolean, everywhere?: boolean): Promise<Result<ConnectOutcome>>;
+  /** Connects with the details of the deployment `from`, checked again first. */
+  connectSaved(id: string, from: string, everywhere?: boolean): Promise<Result<ConnectOutcome>>;
   options(id: string, region?: string): Promise<Result<TargetOptions>>;
   saveSettings(id: string, input: SettingsInput): Promise<Result<DeploymentView>>;
 
   /** Who runs the name servers of a domain: a provider the app knows, "other", or null when unknown. */
   detectDns(domain: string): Promise<DnsProviderId | "other" | null>;
   /** Checks and keeps the sign-in details for a DNS provider, and lists its domains. */
-  connectDns(id: string, credentials: DnsCredentials, remember: boolean): Promise<Result<DnsZone[]>>;
+  connectDns(id: string, credentials: DnsCredentials, remember: boolean, everywhere?: boolean): Promise<Result<DnsZone[]>>;
+  connectDnsSaved(id: string, provider: DnsProviderId, from: string, everywhere?: boolean): Promise<Result<DnsZone[]>>;
   /** The domains at a provider in `dnsConnected`. */
   dnsZones(id: string, provider: DnsProviderId): Promise<Result<DnsZone[]>>;
 

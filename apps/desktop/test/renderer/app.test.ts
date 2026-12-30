@@ -153,6 +153,44 @@ describe("connecting", () => {
     await waitFor(() => expect(called(api, "options")).toHaveLength(before + 1));
   });
 
+  const OFFER = { from: "d2", account: "Example team", usedBy: ["wiki.example.com", "issues.example.com"] };
+
+  it("uses a saved account with one press", async () => {
+    const api = await openView(fakeView(), { savedKeys: { offers: [OFFER], sharedWith: [] } });
+    const saved = await screen.findByRole<HTMLInputElement>("radio", { name: "Use your saved DigitalOcean account" });
+    expect(saved.checked).toBe(true);
+    expect(screen.getByText("Example team. Used by wiki.example.com and issues.example.com")).toBeTruthy();
+    expect(screen.queryByLabelText("API token")).toBeNull();
+    await press("Connect");
+    await heading("Choose the web address");
+    expect(called(api, "connectSaved")).toEqual([["d1", "d2"]]);
+    expect(called(api, "connect")).toEqual([]);
+  });
+
+  it("takes a different key beside a saved one, and tells several apart", async () => {
+    const api = await openView(fakeView(), { savedKeys: { offers: [OFFER, { ...OFFER, from: "d3", usedBy: ["docs.example.org"] }], sharedWith: [] } });
+    await screen.findByRole("radio", { name: "Use the key of docs.example.org" });
+    await user.click(screen.getByRole("radio", { name: "Use a different key" }));
+    await user.type(screen.getByLabelText("API token"), "example");
+    await press("Connect");
+    await heading("Choose the web address");
+    expect(called(api, "connect")).toEqual([["d1", { target: "digitalocean", token: "example" }, false]]);
+  });
+
+  it.each([true, false])("replaces a shared key everywhere unless told not to (%s)", async (everywhere) => {
+    const api = await openView(fakeView({ credentials: "remembered", accountLabel: "Example team" }), { savedKeys: { offers: [OFFER], sharedWith: ["blog.example.com"] } });
+    await heading("Choose the web address");
+    await press("Back");
+    await press("Connect with different details");
+    await user.type(await screen.findByLabelText("API token"), "example");
+    const box = screen.getByRole<HTMLInputElement>("checkbox", { name: "Also replace the key of blog.example.com" });
+    expect(box.checked).toBe(true);
+    if (!everywhere) await user.click(box);
+    await press("Connect");
+    await heading("Choose the web address");
+    expect(called(api, "connect")).toEqual([["d1", { target: "digitalocean", token: "example" }, false, everywhere]]);
+  });
+
   it("explains why details can't be remembered", async () => {
     await openView(fakeView(), { canRemember: false });
     const box = await screen.findByRole<HTMLInputElement>("checkbox", { name: "Remember on this computer" });
@@ -944,6 +982,18 @@ describe("the address record at a DNS provider", () => {
     expect(saved(api)).toMatchObject({ dnsZone: "", dnsHost: host });
     expect(screen.getByText("The app writes the address record at Cloudflare, with the proxy on, and only Cloudflare can connect")).toBeTruthy();
     expect(wording()).not.toMatch(BANNED);
+  });
+
+  it("connects a saved key with the same press", async () => {
+    const api = await toAddress(dnsDraft(), { detected: "cloudflare", savedKeys: { offers: [{ from: "d2", account: null, usedBy: ["wiki.example.com"] }], sharedWith: [] } });
+    expect(await screen.findByText("Works with Cloudflare")).toBeTruthy();
+    await user.click(screen.getByRole("radio", { name: "Let the app write it" }));
+    expect((await screen.findByRole<HTMLInputElement>("radio", { name: "Use your saved Cloudflare key" })).checked).toBe(true);
+    expect(screen.queryByLabelText("API token")).toBeNull();
+    await press("Save");
+    await heading("Review your choices");
+    expect(called(api, "connectDnsSaved")).toEqual([["d1", "cloudflare", "d2"]]);
+    expect(saved(api)).toMatchObject({ dnsHost: host });
   });
 
   it("asks which provider when it can't tell, and warns when the domain is elsewhere", async () => {

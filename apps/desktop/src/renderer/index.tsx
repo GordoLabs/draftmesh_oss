@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import type { DeployerApi } from "../shared/contract";
 import { App } from "./app";
 import { CrashScreen } from "./crash";
-import { createFakeApi, createFakeServer, PREVIEWS } from "./fake-api";
+import { createFakeApi, createFakeServer, PREVIEW_KEYS, PREVIEWS } from "./fake-api";
 
 const root = createRoot(document.getElementById("root")!);
 const api = (window as { deployer?: DeployerApi }).deployer;
@@ -20,7 +20,7 @@ if (api) {
   root.render(
     <App
       server={server}
-      api={createFakeApi({ edition: server ? "server" : "app", deployments, awsProfiles: ["default", "work"], dns: stage === "wrong-dns" ? "wrong" : "resolved" })}
+      api={createFakeApi({ edition: server ? "server" : "app", deployments, savedKeys: PREVIEW_KEYS[stage], awsProfiles: ["default", "work"], dns: stage === "wrong-dns" ? "wrong" : "resolved" })}
       initialRoute={stage === "where" ? { at: "new", product: "draftmesh" } : stage === "source" ? { at: stage, product: "draftmesh" } : stage === "people" || stage === "products" || stage === "add" ? { at: stage } : stage !== "home" && deployments[0] ? { at: "open", id: deployments[0].id } : { at: "home" }}
     />,
   );

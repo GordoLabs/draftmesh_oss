@@ -154,6 +154,11 @@ templates it was created with.
   computers: each would undo what the other did.
 - Provider credentials are held in memory while the app runs, unless you ask it to remember them. Then they
   are encrypted with the operating system's own store.
+- **One key can serve several servers.** The app offers a cloud or DNS key it already has when you set up another
+  server, of any product. When you replace such a key, it offers to replace it for every server that has the same one,
+  as long as the new key reaches the same account. Cancel a shared key at the provider, and the app can't change any
+  of those servers until you enter a new one; the sites keep running. To keep servers apart, use a separate account at
+  the provider for each, or at least a key of its own. The app forgets a key when you delete the last deployment that uses it.
 
 On a server you already had, Delete stops DraftMesh, keeps the documents in `/var/lib/draftmesh`, and removes the
 app's own key from `~/.ssh/authorized_keys`. A line ending in
