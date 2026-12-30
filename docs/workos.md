@@ -7,8 +7,8 @@ DraftMesh. This page is for whoever deploys the server. It covers what to set up
 [configuration.md](configuration.md#workos) describes the settings themselves, and how DraftMesh follows an
 organization once it runs.
 
-The advice on environments and keys also holds for [other products](deployer-products.md) you set up with the
-Deployer.
+The Deployer below is the [GordoLabs Deployer](https://github.com/GordoLabs/gordolabs-deployer), an app that sets up a
+DraftMesh server. The advice on environments and keys also holds for other products you set up with it.
 
 ## In short
 
@@ -81,7 +81,7 @@ A Deployer server has no AI tools, so it has no such field.
 ## Look after the key
 
 **Who can read it.** The server holds the key in a file only its administrator can read. It is also in the
-Terraform state, in the Deployer's [record of the deployment](deployment.md#where-it-keeps-its-records), and,
+Terraform state, in the Deployer's [record of the deployment](https://github.com/GordoLabs/gordolabs-deployer/blob/main/docs/guide.md#where-it-keeps-its-records), and,
 on a cloud, in the startup script, which people with access to your cloud account may be able to read. Keep it
 out of chats, tickets and Git.
 

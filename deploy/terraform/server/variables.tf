@@ -16,22 +16,9 @@ variable "build_from_git" {
 }
 
 variable "build_target" {
-  description = "With build_from_git: the Dockerfile stage to build. Empty builds the DraftMesh server; \"deployer\" builds the Deployer as a server."
+  description = "With build_from_git: the Dockerfile stage to build. Empty builds the last one, the DraftMesh server."
   type        = string
   default     = ""
-}
-
-variable "product" {
-  description = "Another product to install instead of DraftMesh, from the repository in build_from_git. The Deployer fills this in from the product's deployer.json (docs/deployer-products.md)."
-  type = object({
-    id      = string
-    compose = string
-    service = string
-    port    = number
-    prepare = string
-    secrets = list(string)
-  })
-  default = null
 }
 
 variable "git_token" {

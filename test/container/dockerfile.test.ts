@@ -163,36 +163,6 @@ describe("Dockerfile: the runtime stage", () => {
   });
 });
 
-describe("Dockerfile: the deployer stage", () => {
-  const deployer = stageList.find((stage) => fromImage(stage[0]!, globals).name === "deployer")!;
-  const keyword = (k: string) => deployer.filter((i) => i.keyword === k);
-
-  it("starts with the line a Deployer looks for in a repository (apps/desktop/src/engine/source.ts)", () => {
-    expect(dockerfile).toMatch(/^FROM \S+ AS deployer$/m);
-  });
-
-  it("runs the bundle as node, with everything it keeps on /data", () => {
-    expect(keyword("USER").map((i) => i.args)).toEqual(["node"]);
-    expect(deployer.at(-1)).toEqual({ keyword: "ENTRYPOINT", args: '["node", "/app/server.cjs"]' });
-    expect(new Map(keyword("ENV").flatMap((i) => pairs(i.args))).get("DRAFTMESH_DEPLOYER_DATA")).toBe("/data");
-    expect(keyword("VOLUME").map((i) => i.args)).toEqual(['["/data"]']);
-    expect(keyword("HEALTHCHECK")[0]!.args).toContain("/v1/health");
-  });
-
-  it("copies the bundle and the Terraform configuration, and no Terraform state or settings", () => {
-    expect(keyword("COPY").map((i) => i.args)).toEqual([
-      "--from=build /deployer/ /app/", "deploy/terraform/ /app/terraform/", "apps/desktop/locks/ /app/locks/",
-    ]);
-    const excluded = (rel: string) => patterns.some((p) => ignoreMatches(p, rel));
-    for (const file of ["terraform.tfstate", "terraform.tfstate.backup", "terraform.tfvars", ".terraform/providers/x"]) {
-      expect(excluded(`deploy/terraform/aws/${file}`), file).toBe(true);
-    }
-    for (const file of ["aws/main.tf", "aws/terraform.tfvars.example", "modules/bootstrap/files/docker-compose.yml", "modules/bootstrap/files/Caddyfile"]) {
-      expect(excluded(`deploy/terraform/${file}`), file).toBe(false);
-    }
-  });
-});
-
 describe("Dockerfile: PDF export", () => {
   it("installs pdfkit beside the package, at the version the installed manifest names", () => {
     const steps = runtime.filter((i) => i.keyword === "RUN").flatMap((r) => r.args.split(/\s*&&\s*/));

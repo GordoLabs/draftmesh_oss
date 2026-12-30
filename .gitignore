@@ -20,8 +20,6 @@ context/requirements/spikes/**/package-lock.json
 node_modules/
 dist/
 dist-server/
-# Installers of the desktop app (electron-builder)
-apps/desktop/release/
 # apps/daemon/test/cli-bundled-undici.test.ts bundles here (#1030); a killed run leaves it behind
 .bundled-undici-test-*/
 *.log
