@@ -78,37 +78,6 @@ describe("deploy/terraform bootstrap stack", () => {
   });
 });
 
-describe("another product than DraftMesh", () => {
-  const install = readRepoFile(`${FILES}/install-product.sh`);
-
-  it("shares the disk and Docker steps, which main.tf cuts out of bootstrap.sh", () => {
-    const shared = bootstrap.split("\n# 3. ")[0]!;
-    expect(shared).toContain("mkfs.ext4");
-    expect(shared).toContain("get.docker.com");
-    expect(shared).not.toContain("docker compose up");
-    expect(moduleMain).toContain('split("\\n# 3. ", file(');
-    expect(moduleMain).toContain('"reverse_proxy draftmesh:4400"');
-    expect(readRepoFile(`${FILES}/Caddyfile`).match(/reverse_proxy draftmesh:4400/g)).toHaveLength(1);
-  });
-
-  it("keeps the repository's token away from the product's own script", () => {
-    const [download, rest] = install.split('if [ -n "${DEPLOYER_PREPARE:-}" ]');
-    expect(download).toMatch(/\n\(\n[\s\S]*GIT_CONFIG_VALUE_0[\s\S]*\n\) \|\| die/);
-    expect(rest).not.toMatch(/GIT_CONFIG|git-token/);
-  });
-
-  it("keeps the secrets it generates on the data disk, for root only, and never replaces one", () => {
-    expect(install).toContain('secrets="$DRAFTMESH_DATA_DIR/secrets.env"');
-    expect(install).toContain('chmod 600 "$secrets"');
-    expect(install).toMatch(/grep -q "\^\$name=" "\$secrets" \|\| echo/);
-  });
-
-  it.each(ROOTS)("%s passes the product on, and installs DraftMesh without one", (root) => {
-    expect(readRepoFile(`${TF}/${root}/main.tf`)).toMatch(/^  product +=\s*var\.product$/m);
-    expect(readRepoFile(`${TF}/${root}/variables.tf`)).toMatch(/^variable "product" \{[\s\S]*?^  default = null\n\}/m);
-  });
-});
-
 describe("deploy/terraform configurations", () => {
   it("covers three clouds and a server you already have", () => {
     expect(ROOTS).toHaveLength(4);

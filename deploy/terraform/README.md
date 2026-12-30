@@ -16,6 +16,9 @@ to run. Documents, the SQLite meta database and the certificates live in one fol
 installs Docker, mounts the data disk and starts the containers. Copy `deploy/terraform` whole, so
 the configurations can find it.
 
+The [GordoLabs Deployer](https://github.com/GordoLabs/gordolabs-deployer) sets up the same server without a command line, with a copy of these
+configurations of its own.
+
 For a walk-through, and for running staging and production side by side with [`env.sh`](env.sh), read
 [docs/deployment.md](../../docs/deployment.md).
 
@@ -66,8 +69,7 @@ size, disk size, SSH access).
 | `domain` | (required) | The public host name, such as `docs.example.com`. |
 | `image` | `ghcr.io/gordolabs/draftmesh_oss:latest` | The image to run. Pin a version tag on a server you keep. |
 | `build_from_git` | empty | Build the image on the server from this https git URL (optional `#ref`) instead of pulling it. |
-| `build_target` | empty | The Dockerfile stage to build from `build_from_git`. Empty builds DraftMesh; `deployer` builds [the Deployer as a server](../../docs/deployment.md#deploy-the-deployer-as-a-server). |
-| `product` | none | Another product to install from `build_from_git` instead of DraftMesh. The Deployer fills it in: see [docs/deployer-products.md](../../docs/deployer-products.md). |
+| `build_target` | empty | The Dockerfile stage to build from `build_from_git`. Empty builds DraftMesh. |
 | `git_token` | empty | An access token for a private `build_from_git`. Reading the contents of that one repository is enough. It is as visible as `extra_env`: see "Secrets in state". |
 | `extra_env` | `{}` | Extra settings from [docs/configuration.md](../../docs/configuration.md) for the server, such as the `oidc` or `workos` sign-in variables. |
 

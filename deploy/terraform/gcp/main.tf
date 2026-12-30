@@ -3,8 +3,6 @@
 
 locals {
   # The name in descriptions. A new description replaces some of the resources, so it never changes for DraftMesh.
-  what = var.product == null ? "DraftMesh" : var.product.id
-
   # Everyone may connect, not only the ranges of a proxy in front of the site.
   web_open = contains(var.web_allowed_cidrs, "0.0.0.0/0")
 }
@@ -22,7 +20,7 @@ resource "google_compute_disk" "data" {
 resource "google_compute_firewall" "web" {
   name          = "${var.name}-web"
   network       = var.network
-  description   = "${local.what}: HTTP (redirect and certificate challenge), HTTPS and HTTP/3 from anywhere"
+  description   = "DraftMesh: HTTP (redirect and certificate challenge), HTTPS and HTTP/3 from anywhere"
   source_ranges = var.web_allowed_cidrs
   target_tags   = [var.name]
   # Always before the rule that refuses everyone else, which wins a tie: the two change in no fixed order.
@@ -47,7 +45,7 @@ resource "google_compute_firewall" "deny_web" {
 
   name          = "${var.name}-deny-web"
   network       = var.network
-  description   = "${local.what}: the site only from the allowed ranges, whatever the network's other rules allow"
+  description   = "DraftMesh: the site only from the allowed ranges, whatever the network's other rules allow"
   source_ranges = ["0.0.0.0/0"]
   target_tags   = [var.name]
   priority      = 1000
@@ -67,7 +65,7 @@ resource "google_compute_firewall" "ssh" {
 
   name          = "${var.name}-ssh"
   network       = var.network
-  description   = "${local.what}: SSH from the allowed ranges"
+  description   = "DraftMesh: SSH from the allowed ranges"
   source_ranges = var.ssh_allowed_cidrs
   target_tags   = [var.name]
   # The lower number wins, and a deny wins a tie. 1000 is the provider's default.
@@ -85,7 +83,7 @@ resource "google_compute_firewall" "deny_ssh" {
 
   name          = "${var.name}-deny-ssh"
   network       = var.network
-  description   = "${local.what}: no SSH from anywhere else, whatever the network's other rules allow"
+  description   = "DraftMesh: no SSH from anywhere else, whatever the network's other rules allow"
   source_ranges = ["0.0.0.0/0"]
   target_tags   = [var.name]
   priority      = 1000
@@ -103,7 +101,6 @@ module "bootstrap" {
   image          = var.image
   build_from_git = var.build_from_git
   build_target   = var.build_target
-  product        = var.product
   git_token      = var.git_token
   extra_env      = var.extra_env
   data_device    = "/dev/disk/by-id/google-draftmesh-data"

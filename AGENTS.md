@@ -16,7 +16,6 @@ runs from source; the published npm package is one esbuild bundle of the CLI plu
 | `apps/daemon` | The `draftmesh` CLI, the server it starts (`apps/daemon/src/oss/`), the HTTP routes, and the package build (`apps/daemon/build.mjs`). |
 | `apps/server` | Library code the host consumes: auth providers, doc access, the version-backed doc store. Not a second deployable. |
 | `apps/web` | The web app (Vite + React SPA). A separate TypeScript island with its own tsconfig. |
-| `apps/desktop` | The GordoLabs Deployer: an Electron app that walks a user through setting up a server, by driving `deploy/terraform`. The same code also runs as a server for administrators. Its developer guide is `apps/desktop/README.md`. |
 | `packages/contracts` | Wire shapes shared by every surface: markers, error codes, paths. |
 | `packages/engine` | The surface-agnostic document core: doc stores, markers, policy, export, the versioning interface. No HTTP, no auth. |
 | `packages/mcp` | The MCP tool surface (and the CLI's tool verbs). |
@@ -26,7 +25,7 @@ runs from source; the published npm package is one esbuild bundle of the CLI plu
 | `examples/` | Standalone sample projects, outside the pnpm workspace (their tests run with `node --test`). |
 | `scripts/` | The dev launcher, the package smoke, release planning, the secret scan, and the CI steps (`scripts/ci/`). |
 | `.woodpecker/` | The CI pipelines (Woodpecker CI). |
-| `deploy/` | Terraform for self-hosting, per-environment settings, and a CI server with opt-in deploy pipelines. |
+| `deploy/` | Terraform for self-hosting, per-environment settings, and a CI server with opt-in deploy pipelines. The [GordoLabs Deployer](https://github.com/GordoLabs/gordolabs-deployer) is a repository of its own: it builds servers from this one, and keeps a copy of `deploy/terraform/modules/bootstrap`. |
 | `test/` | Root integration tests and shared helpers (`test/helpers/`). |
 | `docs/` | User documentation. |
 
@@ -43,15 +42,13 @@ pnpm dev:web                            # the server + Vite with hot reload; ope
 pnpm --filter @draftmesh/daemon start   # the server alone, from source
 pnpm test                               # the default Vitest suite (needs no Docker)
 pnpm test:docker                        # only the *.docker.test.ts files (needs Docker)
-pnpm typecheck                          # the type gate: root tsc, then tsc -p apps/web, then tsc -p apps/desktop
+pnpm typecheck                          # the type gate: root tsc, then tsc -p apps/web
 pnpm build:package                      # build the web app, then the npm package bundle
 pnpm --filter @draftmesh/web e2e        # Playwright editor specs (outside Vitest)
-pnpm --filter @draftmesh/desktop start  # the desktop app, from source (downloads Electron once)
-pnpm --filter @draftmesh/desktop package # its installers for this platform, into apps/desktop/release
 ```
 
-There is no lint script; `pnpm typecheck` is the gate. It is three passes because `apps/web` and
-`apps/desktop` are excluded from the root `tsconfig.json` and have their own.
+There is no lint script; `pnpm typecheck` is the gate. It is two passes because `apps/web` is
+excluded from the root `tsconfig.json` and has its own.
 
 `pnpm dev:web` runs `scripts/dev-web.sh`. It starts `apps/web/dev/dev-host.ts` (the same server
 `draftmesh start` runs) on `127.0.0.1:5230` in a fresh temp folder on a temporary store, with the
@@ -131,10 +128,9 @@ answers it. Never declare a trailing `docs/*` wildcard.
 ## 4. Module conventions
 
 - **ESM everywhere.** Every package is `"type": "module"`. The root packages resolve as `NodeNext`;
-  `apps/web` and `apps/desktop` use `Bundler` resolution.
+  `apps/web` uses `Bundler` resolution.
 - **Relative imports carry the `.js` suffix** in root packages (`"../http.js"`). Cross-package
-  subpath imports do not (`@draftmesh/engine/version/backend`). `apps/web` and `apps/desktop` imports carry no
-  suffix.
+  subpath imports do not (`@draftmesh/engine/version/backend`). `apps/web` imports carry no suffix.
 - **Packages export TypeScript source**: `"./*": "./src/*.ts"`. Import through subpaths, never a
   package root: `packages/engine/src/index.ts` is a deliberate stub and `@draftmesh/platform`
   exposes only `./*`.
@@ -309,25 +305,6 @@ Each of these has caused a real bug at least once. Read the group for what you a
 - Never pass a live `EditorView` across a React prop boundary. React's dev render logger walks
   props three levels deep, reaches the HTML frame's opaque-origin window and throws
   `SecurityError`. Pass a `CmViewAccess` accessor (`apps/web/src/editor/cm-view-access.ts`).
-
-### Desktop app
-
-- `apps/desktop/src/shared/contract.ts` is the only contract between the window and the main process.
-  The window never receives a secret back, never names a file path and never sends a command; the main
-  process validates every argument.
-- Each deployment keeps a frozen copy of the `deploy/terraform` tree beside its Terraform state, so a
-  newer app cannot change a server by surprise. Only an upgrade replaces the copy.
-- A change under `deploy/terraform` therefore reaches people twice: in the repository, and in the next
-  build of the app. Keep the variables and outputs the app uses, or change both together.
-- New servers build the newest commit on the repository and branch the user chose (the public `main` by
-  default). The bundle carries a commit to fall back on, so it must be pushed before anyone packages the app.
-- The same code runs as a server for administrators (`apps/desktop/src/web/`, the Dockerfile's `deployer` stage).
-  Every call is checked there: keep new ones behind `apps/desktop/src/main/ipc.ts`.
-- Don't add `electron` to pnpm's approved build scripts: the container image installs this whole
-  workspace, on small servers too. The start script fetches the binary when it is missing.
-- What is particular to a product is in its settings file (`apps/desktop/src/products/`; format in `docs/deployer-products.md`),
-  not in the code. Other people write those files: `parseProduct` checks every value before it reaches a script or a page.
-- No text in the app may ask the user to run a command or install a tool.
 
 ### UI and sanitization
 

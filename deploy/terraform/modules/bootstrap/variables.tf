@@ -96,29 +96,3 @@ variable "extra_env" {
     error_message = "extra_env values may not contain a single quote or a line break."
   }
 }
-
-variable "product" {
-  description = "Another product to install instead of DraftMesh, from var.build_from_git: its id, the compose file in that repository, the service and port Caddy passes requests to, a script to run before building (may be empty) and the secrets to generate on the server. docs/deployer-products.md describes the format the Deployer reads it from."
-  type = object({
-    id      = string
-    compose = string
-    service = string
-    port    = number
-    prepare = string
-    secrets = list(string)
-  })
-  default = null
-
-  validation {
-    condition     = var.product == null ? true : can(regex("^[a-z][a-z0-9-]{0,29}$", var.product.id)) && can(regex("^[a-z0-9][a-z0-9_-]*$", var.product.service)) && var.product.service != "caddy"
-    error_message = "product.id and product.service must be small letters, digits and dashes, and the service may not be caddy."
-  }
-  validation {
-    condition     = var.product == null ? true : alltrue([for f in [var.product.compose, var.product.prepare] : can(regex("^([A-Za-z0-9_.][A-Za-z0-9_./-]*)?$", f)) && !strcontains(f, "..")]) && var.product.compose != ""
-    error_message = "product.compose and product.prepare must be files inside the repository."
-  }
-  validation {
-    condition     = var.product == null ? true : alltrue([for s in var.product.secrets : can(regex("^[A-Za-z_][A-Za-z0-9_]*$", s))])
-    error_message = "product.secrets must be environment variable names."
-  }
-}
