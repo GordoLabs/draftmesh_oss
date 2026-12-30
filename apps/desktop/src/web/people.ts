@@ -3,6 +3,7 @@
 import { createInstanceAdmin, isInstanceAdminError } from "@draftmesh/daemon/oss/instance-admin";
 import { MetaConflictError, type InviteRole, type MemberRecord, type MetaStore } from "@draftmesh/platform/meta/meta-store";
 import type { AuthProduct } from "@draftmesh/server/auth/provider";
+import { wordmark } from "../shared/brand";
 import type { FieldErrors, Result } from "../shared/contract";
 import type { Access, Grant, Me, People as PeopleView } from "../shared/server-contract";
 import type { Auth } from "./config";
@@ -11,7 +12,14 @@ const roles: Record<InviteRole, string> = {
   editor: "an administrator (can deploy, update and delete servers)",
   commenter: "someone who waits for an owner to let them in",
 };
-export const PRODUCT: AuthProduct = { name: "GordoLabs Deployer", roles };
+export const PRODUCT: AuthProduct = {
+  name: "GordoLabs Deployer",
+  roles,
+  look: {
+    logo: wordmark("light"),
+    style: "body{background:#f7f7f6;color:#080808}main>svg{display:block;margin:0 0 1.5rem}button{color:#080808;background:#ff6000}a{color:#080808}",
+  },
+};
 
 const ROLE = { owner: "owner", admin: "editor" } as const;
 

@@ -1,6 +1,9 @@
+import { asImage, flask, wordmark } from "../shared/brand";
 import type { DeploymentView, TargetId } from "../shared/contract";
 import { isDeleted, STEP_LABELS, stepsFor, type StepId } from "./steps";
-import { Logo } from "./ui";
+
+const WORDMARK = asImage(wordmark("dark"));
+const WATERMARK = asImage(flask("#1c1c1c"));
 
 /** The numbered steps down the left side: where you are, what is done, and the way back. */
 export function Rail({ target, current, view, failed, canOpen, onOpen, onHome, links = [], who, version }: {
@@ -23,7 +26,7 @@ export function Rail({ target, current, view, failed, canOpen, onOpen, onHome, l
   const showSteps = (current !== null || view !== null) && view?.stage !== "removing" && !view?.removalFailed && !(view && isDeleted(view));
   return (
     <aside className="rail">
-      <div className="brand"><Logo /><span>GordoLabs Deployer</span></div>
+      <div className="brand"><img src={WORDMARK} width={188} height={52} alt="GordoLabs" /> <span>Deployer</span></div>
       {onHome && <button type="button" className="rail-home" onClick={onHome}>All deployments</button>}
       {links.map((link) => <button key={link.label} type="button" className="rail-home" onClick={link.onClick}>{link.label}</button>)}
       {showSteps && (
@@ -52,9 +55,7 @@ export function Rail({ target, current, view, failed, canOpen, onOpen, onHome, l
         {who && <p>{who.name} <button type="button" className="rail-home" onClick={who.onSignOut}>Sign out</button></p>}
         <p>{version && `Version ${version}`}</p>
       </div>
-      <span className="weave-clip"><svg className="weave" viewBox="0 0 96 96" aria-hidden="true">
-        <path d="M20 16H48C67 16 80 29 80 48S67 80 48 80H20Z" /><path d="M20 35H41L54 48L41 61H20" />
-      </svg></span>
+      <span className="watermark-clip"><img className="watermark" src={WATERMARK} alt="" /></span>
     </aside>
   );
 }
