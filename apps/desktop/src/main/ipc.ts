@@ -139,11 +139,14 @@ const ARGUMENTS: { [K in CallName]: Check<unknown>[] } = {
   create: [oneOf(...TARGET_IDS), optional(product)],
   pickFile: [oneOf("gcp-key", "ssh-key")],
   awsProfiles: [],
-  connect: [id, credentials, bool],
+  savedKeys: [id, optional(dnsProvider)],
+  connect: [id, credentials, bool, optional(bool)],
+  connectSaved: [id, id, optional(bool)],
   options: [id, optional(text)],
   saveSettings: [id, settings],
   detectDns: [text],
-  connectDns: [id, dnsCredentials, bool],
+  connectDns: [id, dnsCredentials, bool, optional(bool)],
+  connectDnsSaved: [id, dnsProvider, id, optional(bool)],
   dnsZones: [id, dnsProvider],
   plan: [id],
   apply: [id],
@@ -164,7 +167,7 @@ const ARGUMENTS: { [K in CallName]: Check<unknown>[] } = {
 };
 
 /** The calls that answer with a Result rather than a bare value. */
-const PLAIN: ReadonlySet<CallName> = new Set(["appInfo", "list", "products", "listedProducts", "source", "checkSource", "pickFile", "awsProfiles", "copyText", "openLink", "revealFolder", "detectDns"]);
+const PLAIN: ReadonlySet<CallName> = new Set(["appInfo", "list", "products", "listedProducts", "source", "checkSource", "pickFile", "awsProfiles", "copyText", "openLink", "revealFolder", "detectDns", "savedKeys"]);
 
 export const CALL_NAMES = Object.keys(ARGUMENTS) as CallName[];
 

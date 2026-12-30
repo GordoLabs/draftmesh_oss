@@ -4,6 +4,7 @@ import {
   DNS_NAMES, DNS_PROVIDER_IDS,
   type AppInfo, type DeployerApi, type DeploymentSettings, type DeploymentView, type DnsCredentials, type DnsHost, type DnsProviderId, type DnsZone, type FieldErrors, type LinkId, type UserError,
 } from "../../shared/contract";
+import { ReplaceEverywhere, SavedKeyChoice, useSavedKeys } from "../saved-keys";
 import { hasProxyCertificate, hostZones } from "../steps";
 import { Button, Checkbox, LinkButton, Panel, RadioCards, SelectField, TextField, useFocusInvalid, useSay, type Runner } from "../ui";
 import { Instruction } from "./connect";
@@ -74,22 +75,33 @@ function useDnsForm({ api, runner, view }: Base, provider: DnsProviderId) {
   const [entered, setEntered] = useState<Partial<Record<DnsProviderId, Record<string, string>>>>({});
   const [missing, setMissing] = useState({ provider, errors: NO_ERRORS });
   const [remember, setRemember] = useState(false);
+  const saved = useSavedKeys(api, view.id, provider, view.dnsConnected.includes(provider));
   const values = entered[provider] ?? {};
   const errors = missing.provider === provider ? missing.errors : NO_ERRORS;
   useFocusInvalid(errors);
   const connect = async (): Promise<DnsZone[] | null> => {
+    const everywhere: [everywhere?: boolean] = saved.sharedWith.length > 0 ? [saved.everywhere] : [];
+    const { from } = saved;
+    if (from !== null) {
+      saved.pick(from);
+      const result = await runner.call("dns", () => api.connectDnsSaved(view.id, provider, from, ...everywhere));
+      if (!result?.ok) return null;
+      saved.reload();
+      return result.value;
+    }
     const { fields } = GUIDES[provider];
     const empty = Object.fromEntries(fields.filter((f) => !values[f.key]?.trim()).map((f) => [f.key, f.missing]));
     setMissing({ provider, errors: empty });
     if (Object.keys(empty).length > 0) return null;
     const credentials = { provider, ...Object.fromEntries(fields.map((f) => [f.key, values[f.key]!.trim()])) } as DnsCredentials;
-    const result = await runner.call("dns", () => api.connectDns(view.id, credentials, remember));
+    const result = await runner.call("dns", () => api.connectDns(view.id, credentials, remember, ...everywhere));
     if (!result?.ok) return null;
+    saved.reload();
     setEntered({});
     return result.value;
   };
   return {
-    provider, values, errors, remember, setRemember, connect,
+    provider, saved, values, errors, remember, setRemember, connect,
     set: (key: string, value: string) => setEntered((all) => ({ ...all, [provider]: { ...all[provider], [key]: value } })),
   };
 }
@@ -100,28 +112,35 @@ function DnsFields({ api, runner, info, form, onConnect }: Pick<Base, "api" | "r
   const { provider } = form;
   const guide = GUIDES[provider];
   const busy = runner.busy !== null;
+  if (form.saved.loading) return <p className="muted" role="status">Looking for saved keys…</p>;
   return (
     <>
-      <ol className="instructions">
-        <Instruction title={guide.title}>
-          <p>{guide.text}</p>
-          <LinkButton api={api} link={guide.link} runner={runner}>{guide.open}</LinkButton>
-        </Instruction>
-        <Instruction title="Copy it and paste it here">
-          {guide.fields.map((f) => (
-            <TextField
-              key={`${provider}-${f.key}`} label={f.label} secret={f.secret} value={form.values[f.key] ?? ""} error={form.errors[f.key]}
-              onChange={(value) => form.set(f.key, value)}
-            />
-          ))}
-        </Instruction>
-      </ol>
-      <Checkbox
-        label={say("Remember on this computer")} checked={form.remember} onChange={form.setRemember} disabled={!info?.canRemember}
-        hint={info && !info.canRemember
-          ? "This computer has no protected place to keep sign-in details, so the app asks for them each time you open it."
-          : "Kept encrypted. If you leave this off, the app asks again when it has to change or delete the record later."}
-      />
+      <SavedKeyChoice saved={form.saved} account={`${DNS_NAMES[provider]} key`} disabled={busy} />
+      {form.saved.from === null && (
+        <>
+          <ol className="instructions">
+            <Instruction title={guide.title}>
+              <p>{guide.text}</p>
+              <LinkButton api={api} link={guide.link} runner={runner}>{guide.open}</LinkButton>
+            </Instruction>
+            <Instruction title="Copy it and paste it here">
+              {guide.fields.map((f) => (
+                <TextField
+                  key={`${provider}-${f.key}`} label={f.label} secret={f.secret} value={form.values[f.key] ?? ""} error={form.errors[f.key]}
+                  onChange={(value) => form.set(f.key, value)}
+                />
+              ))}
+            </Instruction>
+          </ol>
+          <Checkbox
+            label={say("Remember on this computer")} checked={form.remember} onChange={form.setRemember} disabled={!info?.canRemember}
+            hint={info && !info.canRemember
+              ? "This computer has no protected place to keep sign-in details, so the app asks for them each time you open it."
+              : "Kept encrypted, and offered for your next server. If you leave this off, the app asks again when it has to change or delete the record later."}
+          />
+        </>
+      )}
+      <ReplaceEverywhere saved={form.saved} />
       <Button onClick={onConnect} disabled={busy}>{runner.busy === "dns" ? "Connecting…" : `Connect to ${DNS_NAMES[provider]}`}</Button>
     </>
   );
@@ -251,7 +270,7 @@ export function useDnsChoice(base: Base & { domain: string; start: Pick<Deployme
     const pick = (fitting: DnsZone[]) => setProblems(fitting.length > 1
       ? { zone: "Choose one of them." }
       : { provider: "Connect the account that manages this domain, or choose another provider." });
-    const typed = asking && Object.values(form.values).some((v) => v.trim() !== "");
+    const typed = asking && (form.saved.from !== null || Object.values(form.values).some((v) => v.trim() !== ""));
     if (!typed && (host ?? kept)) return host ?? kept;
     if (!typed && !again && zones) {
       pick(same);

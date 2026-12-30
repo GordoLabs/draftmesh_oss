@@ -193,6 +193,8 @@ export interface DeploymentStore {
   /** "" clears it. */
   setGitToken(id: string, token: string): Promise<void>;
   setDnsCredentials(id: string, credentials: DnsCredentials, remember: boolean): Promise<void>;
+  /** The details secrets() has for this provider are remembered ones. */
+  remembersDns(id: string, provider: DnsProviderId): Promise<boolean>;
   /** Created on first use. */
   keyPair(id: string): Promise<KeyPair>;
 }

@@ -118,6 +118,7 @@ export function setup(records: DeploymentRecord[] = [], { releaseCommit = COMMIT
       const now = secrets.get(id);
       secrets.set(id, { ...now, dns: { ...now?.dns, [credentials.provider]: credentials } });
     },
+    remembersDns: async () => false,
     keyPair: async () => ({ privateKey: PRIVATE_KEY, publicKey: "ssh-ed25519 AAAA test", privateKeyPath: "/key" }),
   };
   const source: Source = {

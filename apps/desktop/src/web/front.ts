@@ -25,7 +25,7 @@ const LINK_MS = 60_000;
 const NOT_HERE: ReadonlySet<CallName> = new Set(["copyText", "openLink", "pickFile", "revealFolder"]);
 /** These only look. The rest goes to the activity log. */
 const LOOKS: ReadonlySet<string> = new Set([
-  "appInfo", "list", "source", "checkSource", "awsProfiles", "options", "detectDns", "dnsZones", "openSite", "me", "people", "activity",
+  "appInfo", "list", "source", "checkSource", "awsProfiles", "options", "detectDns", "dnsZones", "savedKeys", "openSite", "me", "people", "activity",
 ]);
 
 const HEADERS = {
