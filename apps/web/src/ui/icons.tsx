@@ -135,6 +135,15 @@ export function PlusIcon(props: { className?: string }): JSX.Element {
   );
 }
 
+/** Bring a file in: an arrow coming down into a tray. */
+export function ImportIcon(props: { className?: string }): JSX.Element {
+  return (
+    <svg {...BASE} className={props.className ?? "h-4 w-4"}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v11m0 0-4-4m4 4 4-4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />
+    </svg>
+  );
+}
+
 /**
  * "Open in a new tab" glyph — a square with an arrow leaving its top-right
  * corner (issue #313). The conventional mark for this action everywhere else

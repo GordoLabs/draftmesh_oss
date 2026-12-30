@@ -19,7 +19,8 @@
 //   is a contract — `shell-test-utils.ts`'s openWorkspacePicker() resolves it
 //   and 61 test files go through that helper.
 // - A "New workspace" button (when `onNewWorkspace` is given), pinned below the
-//   list. It opens the guided dialog in new-workspace-dialog.tsx.
+//   list, with "Import workspace (.zip)" under it. Both open the guided dialog
+//   in new-workspace-dialog.tsx.
 //
 // Copy rules match the rest of the workspace surfaces: daemon envelope
 // messages render VERBATIM, never masked or re-derived.
@@ -33,11 +34,12 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent,
 } from "react";
-import { PlusIcon } from "./icons";
+import { ImportIcon, PlusIcon } from "./icons";
 import type { WorkspacesStore } from "../workspaces/workspaces-store";
 import { useWorkspaces } from "../workspaces/use-workspaces";
 import { workspaceDisplayName } from "../workspaces/workspace-label";
 import { readRecentWorkspaces } from "../workspaces/recent-workspaces";
+import { IMPORT_WORKSPACE_LABEL } from "../workspaces/workspace-import";
 import { WorkspaceList } from "./workspace-list";
 import { ListErrorView } from "./workspace-screens";
 
@@ -58,6 +60,8 @@ export interface WorkspacePickerModalProps {
    * signed out: no button.
    */
   onNewWorkspace?: () => void;
+  /** The same dialog, started from an exported workspace's zip. Offered beside New workspace. */
+  onImportWorkspace?: () => void;
   onClose: () => void;
   /**
    * #406 Phase 2: how many things in the CURRENTLY OPEN workspace are waiting
@@ -289,6 +293,16 @@ export function WorkspacePickerModal(props: WorkspacePickerModalProps): JSX.Elem
               <PlusIcon className="h-4 w-4 shrink-0 text-zinc-500" />
               New workspace
             </button>
+            {props.onImportWorkspace !== undefined ? (
+              <button
+                type="button"
+                onClick={props.onImportWorkspace}
+                className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2 text-left text-[13px] font-medium text-zinc-800 hover:bg-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+              >
+                <ImportIcon className="h-4 w-4 shrink-0 text-zinc-500" />
+                {IMPORT_WORKSPACE_LABEL}
+              </button>
+            ) : null}
           </div>
         ) : null}
       </div>

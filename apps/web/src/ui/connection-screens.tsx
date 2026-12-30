@@ -195,6 +195,7 @@ import {
   canExportWorkspace,
   downloadWorkspaceExport,
 } from "../workspaces/workspace-export";
+import { IMPORT_WORKSPACE_LABEL, importWorkspaceZip } from "../workspaces/workspace-import";
 import type { WorkspaceExportControl } from "./workspace-export-button";
 import { useInbox } from "../inbox/use-inbox";
 import { itemAct, itemActor } from "../inbox/inbox-item-view";
@@ -804,6 +805,7 @@ function useMovedDoc(
 
 function ShellBody(props: {
   onCreateWorkspace?: () => void;
+  onImportWorkspace?: () => void;
   /** Read-only here: the loaded-and-empty state drives the onboarding view. */
   workspacesStore: WorkspacesStore;
   treeStore: DocTreeStore;
@@ -1647,7 +1649,10 @@ function ShellBody(props: {
                 an error. The local browser action opens the workspace-picker
                 modal's add-by-path form. */}
             {noWorkspaces ? (
-              <OnboardingEmptyState onCreateWorkspace={props.onCreateWorkspace} />
+              <OnboardingEmptyState
+                onCreateWorkspace={props.onCreateWorkspace}
+                onImportWorkspace={props.onImportWorkspace}
+              />
             ) : (
               <p className="text-sm text-zinc-400">Select a document to read or edit.</p>
             )}
@@ -2115,10 +2120,10 @@ export function ProtectedShell(props: {
   // can open it; the modal itself closes on select / Esc / backdrop.
   const [wsPickerOpen, setWsPickerOpen] = useState(false);
   // Which of the two dialogs is open: the switcher, or the guided "New
-  // workspace" dialog (issue #531). One replaces the other, never both. Every
+  // workspace" dialog (issue #531), from scratch or from a zip. One replaces the other, never both. Every
   // close path returns this to "switch" (the effect below), so a later open
   // from the header is never a stale create dialog.
-  const [wsPickerMode, setWsPickerMode] = useState<"switch" | "create">("switch");
+  const [wsPickerMode, setWsPickerMode] = useState<"switch" | "create" | "import">("switch");
   useEffect(() => {
     if (!wsPickerOpen) setWsPickerMode("switch");
   }, [wsPickerOpen]);
@@ -3501,6 +3506,11 @@ export function ProtectedShell(props: {
     setWsPickerOpen(true);
   }
 
+  function openImportWorkspace(): void {
+    setWsPickerMode("import");
+    setWsPickerOpen(true);
+  }
+
   // The list is reloaded first: the header names the selected workspace from
   // it, so selecting an id it has never seen would leave the button blank.
   async function onWorkspaceCreated(ws: string): Promise<void> {
@@ -4173,6 +4183,17 @@ export function ProtectedShell(props: {
       },
     });
   }
+  if (hasSession) {
+    workspaceRows.push({
+      id: "ws:import",
+      label: IMPORT_WORKSPACE_LABEL,
+      icon: "folder",
+      onActivate: () => {
+        setPaletteOpen(false);
+        openImportWorkspace();
+      },
+    });
+  }
   workspaceRows.push({
     id: "ws:switch",
     label: "Switch workspace…",
@@ -4558,6 +4579,7 @@ export function ProtectedShell(props: {
           ) : null
         }
         onCreateWorkspace={openCreateWorkspace}
+        onImportWorkspace={openImportWorkspace}
         workspacesStore={workspacesStore}
         treeStore={treeStore}
         expanded={expanded}
@@ -4678,13 +4700,18 @@ export function ProtectedShell(props: {
           // the current row so "N waiting" reads identically wherever it
           // appears. Two reads of one sweep, never two counts.
           waitingCount={waitingCount}
-          {...(hasSession ? { onNewWorkspace: openCreateWorkspace } : {})}
+          {...(hasSession
+            ? { onNewWorkspace: openCreateWorkspace, onImportWorkspace: openImportWorkspace }
+            : {})}
           onSelectWs={onSelectWs}
           onClose={() => setWsPickerOpen(false)}
         />
       ) : null}
-      {wsPickerOpen && wsPickerMode === "create" ? (
+      {wsPickerOpen && wsPickerMode !== "switch" ? (
         <NewWorkspaceDialog
+          {...(wsPickerMode === "import"
+            ? { importZip: (ws, file, signal) => importWorkspaceZip(props.request, ws, file, signal) }
+            : {})}
           creator={cloudWorkspaceCreator}
           listDatastores={listDatastoresForCreate}
           // Issue #257: writes a new workspace's kind scaffold (SKILL.md,

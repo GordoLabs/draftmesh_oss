@@ -47,6 +47,8 @@ export type DaemonRequest = (
     signal?: AbortSignal;
     method?: string;
     body?: string;
+    /** A picked file sent as the body, as it is (the workspace zip import). Never set with `body`. */
+    fileBody?: Blob;
     headers?: Record<string, string>;
     /**
      * Review iteration 1: `doc-read-store.ts`'s `silentRefresh()` can issue a
@@ -361,7 +363,7 @@ export function createConnectionStore(deps: ConnectionStoreDeps): ConnectionStor
     const send = (path: string, init: Parameters<DaemonRequest>[1], bearer: string): Promise<Response> =>
       fetchFn(`${base}${path}`, {
         method: init?.method,
-        body: init?.body,
+        body: init?.fileBody ?? init?.body,
         headers: { ...(init?.headers ?? {}), authorization: `Bearer ${bearer}` },
         signal: init?.signal,
         ...(init?.cache !== undefined ? { cache: init.cache } : {}),
