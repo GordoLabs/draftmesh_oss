@@ -271,6 +271,16 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
         sessionSockets.closeSession(sessionId);
       },
     };
+    if (config.email !== undefined) {
+      // A dynamic import keeps the mail library out of servers that send none.
+      const { createSmtpMailer } = await import("./smtp-mailer.js");
+      const mailer = createSmtpMailer(config.email);
+      ctx.sendEmail = mailer.send;
+      // Not awaited: a mail server that is down must not hold up the start.
+      void mailer.problem().then((problem) => {
+        if (problem !== null) log(`Email is set up but does not work yet: ${problem}`);
+      });
+    }
     // Assigned in step 8; nothing asks before the server listens.
     let admin: InstanceAdmin;
     let noneOwner: (() => Promise<MemberRecord>) | undefined;

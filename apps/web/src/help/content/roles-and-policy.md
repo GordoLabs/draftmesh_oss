@@ -29,7 +29,7 @@ No agent can manage members, agents, tokens, policy, storage or sign-in, whateve
 How people sign in is set by `auth.provider` in `draftmesh.config.yml`:
 
 - **`none`**: there is no sign-in. Everyone who opens the server is the same local owner. The server only accepts connections from the computer it runs on in this mode.
-- **`builtin`**: people have accounts on this server. An owner invites them with invite links made in **Settings** → **Members**: choose **Editor** or **Commenter**, optionally add the person's email, and send them the link, which is shown once. They create their account from the link. To make someone an owner, change their role after they join.
+- **`builtin`**: people have accounts on this server. An owner invites them with invite links made in **Settings** → **Members**: choose **Editor** or **Commenter**, optionally add the person's email, and send them the link, which is shown once. They create their account from the link. To make someone an owner, change their role after they join. Someone who forgets their password chooses **Forgot your password?** on the sign-in page and gets a link by email, if whoever runs the server has set up `email` in the same file.
 
 Other sign-in providers can be set in the same file; invite links work with every provider except `none`. A server can also be tied to a company's directory: its people then join without an invite.
 

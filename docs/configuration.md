@@ -79,7 +79,7 @@ server:
 | `server.port` | `DRAFTMESH_PORT` | `4400` | The port, 0 to 65535 (0 takes any free port). `draftmesh start --port` overrides both. |
 | `server.publicOrigin` | `DRAFTMESH_PUBLIC_ORIGIN` | none | The address people use to reach the server, as a bare origin such as `https://docs.example.com` (no path, query or fragment). With none, it is `http://<bind>:<port>` once the server is listening. Links the server prints, sign-in cookies and the Host allowlist follow it. |
 | `server.webDist` | (none) | none | A folder holding a built web UI (`index.html`). With none, the UI bundled with the package is served; without a UI only the API is served. |
-| `server.trustedProxy` | `DRAFTMESH_TRUSTED_PROXY` | `false` | Set `true` only behind a proxy that sets or appends to `X-Forwarded-For`: the sign-in rate limits (builtin password sign-in, requests to join, the oidc and workos flows, `/cli/token`) then key on the client address that header names instead of the proxy's. The bundled `docker-compose.yml` sets it for Caddy. |
+| `server.trustedProxy` | `DRAFTMESH_TRUSTED_PROXY` | `false` | Set `true` only behind a proxy that sets or appends to `X-Forwarded-For`: the sign-in rate limits (builtin password sign-in, password resets, requests to join, the oidc and workos flows, `/cli/token`) then key on the client address that header names instead of the proxy's. The bundled `docker-compose.yml` sets it for Caddy. |
 | `server.manageDatastores` | `DRAFTMESH_MANAGE_DATASTORES` | `true` | Lets an owner add and remove datastores in Settings → Storage (see [Datastores added in Settings](#datastores-added-in-settings)). Set `false` to turn that off: datastores already added stay listed and can still be picked for new workspaces. |
 
 ### `auth`
@@ -106,6 +106,19 @@ server:
 | `auth.workos.joinRole` | `DRAFTMESH_WORKOS_JOIN_ROLE` | `commenter` | The role people of that organization join with: `commenter` or `editor`. |
 
 Only the chosen provider's block is read, but the keys of both blocks are checked.
+
+### `email`
+
+With none of these set, the server sends no email. See [Password reset](#password-reset).
+
+| Key | Environment variable | Default | Meaning |
+|---|---|---|---|
+| `email.host` | `DRAFTMESH_EMAIL_HOST` | (required for email) | The SMTP server's host name, such as `smtp.example.com`. |
+| `email.from` | `DRAFTMESH_EMAIL_FROM` | (required for email) | The sender: `docs@example.com`, or `Docs <docs@example.com>` to show a name. The SMTP server must let you send as it. |
+| `email.security` | `DRAFTMESH_EMAIL_SECURITY` | `starttls` | `starttls` upgrades to an encrypted connection and refuses a server that can't. `tls` is encrypted from the start. `none` is plain text, for a relay on your own network. |
+| `email.port` | `DRAFTMESH_EMAIL_PORT` | follows `email.security` | 587 for `starttls`, 465 for `tls`, 25 for `none`. |
+| `email.username` | `DRAFTMESH_EMAIL_USERNAME` | none | The SMTP account, if the server wants one. |
+| `email.password` | `DRAFTMESH_EMAIL_PASSWORD` | none | Its password. Prefer the environment variable to the file. Refused with `email.security: none`, unless the SMTP server is on this computer. |
 
 ### `meta`
 
@@ -376,6 +389,37 @@ connects theirs again through WorkOS, which needs `authkitDomain`. Without it, t
 token. Agent and personal tokens keep working. Apps connected through WorkOS are not listed under
 **Connected apps**; end their access in WorkOS, or disable the member in DraftMesh.
 
+### Password reset
+
+With `builtin` sign-in and [`email`](#email) set up, the sign-in page has a **Forgot your password?** link.
+Someone types their email address, gets a link, and chooses a new password. Without `email` there is no
+such link.
+
+```yaml
+# env: DRAFTMESH_EMAIL_PASSWORD=example-password
+server:
+  bind: 0.0.0.0
+  publicOrigin: "https://docs.example.com"
+auth:
+  provider: builtin
+email:
+  host: smtp.example.com
+  username: docs@example.com
+  from: "Docs <docs@example.com>"
+```
+
+- A link works once, for one hour. A person can have three unused links at a time; asking for more sends
+  nothing until one expires.
+- Choosing a new password signs the person out of every browser, and they get an email saying it changed.
+  Personal tokens, agents and connected apps keep working.
+- The page answers the same whether or not an address has an account. When someone says no email came, look
+  at the server's log, which names a failed send without the address.
+- When the server starts, it checks that it can reach and sign in to the SMTP server, and logs what is wrong.
+
+DigitalOcean [blocks ports 25, 465 and 587](https://docs.digitalocean.com/support/why-is-smtp-blocked/) on
+Droplets. There, use an email service that also takes `starttls` on another port, often 2525, and set
+`email.port` to it.
+
 ### Requests to join
 
 By default the only way in is an invite from an owner. Set `auth.allowRegistration: true` to also let
@@ -386,7 +430,7 @@ people ask to join:
   have verified their email, unless `auth.oidc.requireVerifiedEmail` is `false`.
 
 Nobody gets in until an owner approves the request in **Settings** → **Members** and picks a role, editor
-or commenter. DraftMesh sends no email, so owners need to look there, and need to tell the person once
+or commenter. DraftMesh sends no email about requests, so owners need to look there, and need to tell the person once
 they are approved.
 
 Each request has a code, such as `K7QF-3MXD`, which the person sees when they ask. With `builtin`, anyone

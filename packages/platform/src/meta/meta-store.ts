@@ -217,6 +217,14 @@ export interface MetaStore {
     /** Deletes the request. The deleted row, or null when unknown (already decided). */
     remove(id: string): Promise<RegistrationRecord | null>;
   };
+  passwordResets: {
+    /** false, storing nothing, when the member already holds `maxLive` unexpired ones. */
+    create(input: { tokenHash: string; memberId: string; now: number; expiresAt: number; maxLive: number }): Promise<boolean>;
+    /** Whose password an unexpired token can change; null when unknown, expired, or its member can't sign in with a password. */
+    find(tokenHash: string, now: number): Promise<MemberRecord | null>;
+    remove(tokenHash: string): Promise<boolean>;
+    deleteExpired(now: number): Promise<number>;
+  };
   sessions: {
     create(input: NewSession): Promise<SessionRecord>;
     getByTokenHash(tokenHash: string): Promise<SessionRecord | null>;
@@ -334,6 +342,12 @@ export interface MetaStore {
   }): Promise<RegistrationRequestResult>;
   /** Creates the member with `role` from the request and deletes every request for that email. No session. One transaction. */
   approveRegistration(input: { id: string; role: InviteRole; now: number }): Promise<ApproveRegistrationResult>;
+  /**
+   * Uses a password reset token (one `passwordResets.find` would accept, else null): sets the password,
+   * deletes every reset the member holds and revokes their sessions. One transaction.
+   */
+  resetPassword(input: { tokenHash: string; passwordHash: string; now: number }):
+    Promise<{ member: MemberRecord; revokedSessionIds: string[] } | null>;
   /** Creates the agent and its first token together. */
   createAgentWithToken(input: { agent: NewAgent; token: Omit<NewToken, "agentId" | "memberId" | "kind"> }):
     Promise<{ agent: AgentRecord; token: TokenRecord }>;

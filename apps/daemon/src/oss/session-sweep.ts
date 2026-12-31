@@ -12,7 +12,7 @@ export interface SessionSweep {
 }
 
 /**
- * Delete expired sessions and app connections once now and then every `intervalMs` on an unref'd timer (it never keeps
+ * Delete expired sessions, app connections and password resets once now and then every `intervalMs` on an unref'd timer (it never keeps
  * the process alive). Every run is best effort: a failure is logged, never thrown, so neither boot
  * nor a later tick (even one racing `meta.close()`) can fail or crash the server.
  */
@@ -27,6 +27,7 @@ export function startSessionSweep(
     try {
       await meta.sessions.deleteExpired(now());
       await meta.oauthGrants.deleteExpired(now());
+      await meta.passwordResets.deleteExpired(now());
     } catch (err) {
       if (!stopped) opts.log(`Could not delete expired sessions and app connections: ${err instanceof Error ? err.message : String(err)}`);
     }

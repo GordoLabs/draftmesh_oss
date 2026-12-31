@@ -387,6 +387,16 @@ class SqliteMetaStore implements MetaStore {
     return this.getMember(id)!;
   }
 
+  private findPasswordReset(tokenHash: string, now: number): MemberRecord | null {
+    const r = this.one(
+      `SELECT m.* FROM password_reset p JOIN member m ON m.id = p.member_id
+       WHERE p.token_hash = ? AND p.expires_at > ? AND m.disabled_at IS NULL AND m.password_hash IS NOT NULL`,
+      tokenHash,
+      now,
+    );
+    return r ? toMember(r) : null;
+  }
+
   private countCredentialedOwnersSync(): number {
     const r = this.one(
       `SELECT COUNT(*) AS n FROM member
@@ -622,6 +632,25 @@ class SqliteMetaStore implements MetaStore {
       const r = this.one("DELETE FROM registration WHERE id = ? RETURNING *", id);
       return r ? toRegistration(r) : null;
     },
+  };
+
+  // ---- password resets ----
+
+  readonly passwordResets: MetaStore["passwordResets"] = {
+    create: async (input) =>
+      this.run(
+        `INSERT INTO password_reset (token_hash, member_id, expires_at)
+         SELECT ?, ?, ? WHERE (SELECT COUNT(*) FROM password_reset WHERE member_id = ? AND expires_at > ?) < ?`,
+        input.tokenHash,
+        input.memberId,
+        input.expiresAt,
+        input.memberId,
+        input.now,
+        input.maxLive,
+      ) > 0,
+    find: async (tokenHash, now) => this.findPasswordReset(tokenHash, now),
+    remove: async (tokenHash) => this.run("DELETE FROM password_reset WHERE token_hash = ?", tokenHash) > 0,
+    deleteExpired: async (now) => this.run("DELETE FROM password_reset WHERE expires_at <= ?", now),
   };
 
   // ---- sessions ----
@@ -1111,6 +1140,21 @@ class SqliteMetaStore implements MetaStore {
         input.now,
       );
       return { ok: true, member };
+    });
+  }
+
+  async resetPassword(input: Parameters<MetaStore["resetPassword"]>[0]): ReturnType<MetaStore["resetPassword"]> {
+    return this.tx(() => {
+      const member = this.findPasswordReset(input.tokenHash, input.now);
+      if (member === null) return null;
+      this.run("UPDATE member SET password_hash = ? WHERE id = ?", input.passwordHash, member.id);
+      this.run("DELETE FROM password_reset WHERE member_id = ?", member.id);
+      const revoked = this.all(
+        "UPDATE session SET revoked_at = ? WHERE member_id = ? AND revoked_at IS NULL RETURNING id",
+        input.now,
+        member.id,
+      );
+      return { member: this.getMember(member.id)!, revokedSessionIds: revoked.map((r) => str(r.id)) };
     });
   }
 

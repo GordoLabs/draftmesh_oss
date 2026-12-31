@@ -1,12 +1,12 @@
 /**
  * Server-rendered pages for the OSS `builtin` auth provider (p2 auth-pages): first-run owner setup
- * through the one-time setup link, sign-in, sign-out and invite acceptance, as plain HTML forms with
+ * through the one-time setup link, sign-in, sign-out, password reset and invite acceptance, as plain HTML forms with
  * no JavaScript. `builtin.ts` wires these routes onto the provider; the logic (hashing, sessions,
  * setup / invite tokens, rate limiting) lives in `builtin-core.ts`.
  *
  * Security rules this file keeps:
  *  - Every response (pages AND redirects) carries `PAGE_SECURITY_HEADERS`: no caching, no Referer
- *    (the setup and invite tokens ride in the URL), no framing, a CSP with no script source at all.
+ *    (the setup, invite and reset tokens ride in the URL), no framing, a CSP with no script source at all.
  *  - Every interpolated value goes through `escapeHtml`. A submitted password is never echoed.
  *  - Form CSRF is a pre-session double submit: the GET that renders a form ensures a csrf cookie
  *    and embeds the same value in a hidden field; the POST requires field === cookie. Logout also
@@ -27,7 +27,7 @@ import type {
   CookiePolicy,
   IssuedSession,
 } from "../provider.js";
-import { clientKey, clientKeyInfo, createSlidingWindowLimiter } from "../client-rate-limit.js";
+import { clientKey, clientKeyInfo, createSlidingWindowLimiter, type RateDecision } from "../client-rate-limit.js";
 import { sanitizeReturnTo } from "../return-to.js";
 import { mintSessionToken } from "../session-token.js";
 
@@ -51,6 +51,10 @@ export const REGISTER_CLIENT_LIMIT = 10;
 export const REGISTER_GLOBAL_LIMIT = 100;
 const REGISTER_MAX_KEYS = 10_000;
 
+/** Requests for a password reset email per window, counted like requests to join. */
+export const FORGOT_CLIENT_LIMIT = 10;
+export const FORGOT_GLOBAL_LIMIT = 100;
+
 export const PAGE_SECURITY_HEADERS: Readonly<Record<string, string>> = Object.freeze({
   "Cache-Control": "no-store",
   "Referrer-Policy": "same-origin",
@@ -60,7 +64,7 @@ export const PAGE_SECURITY_HEADERS: Readonly<Record<string, string>> = Object.fr
     "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
 });
 
-/** The builtin provider's routes, "METHOD /path". `ownsRoute` is true for exactly these, plus REGISTER_ROUTES when enabled. */
+/** The builtin provider's routes, "METHOD /path". `ownsRoute` is true for exactly these, plus REGISTER_ROUTES and RESET_ROUTES when enabled. */
 export const BUILTIN_ROUTES: readonly string[] = Object.freeze([
   "GET /auth/setup",
   "POST /auth/setup",
@@ -73,6 +77,14 @@ export const BUILTIN_ROUTES: readonly string[] = Object.freeze([
 
 /** Owned only with auth.allowRegistration; otherwise they do not exist (404). */
 export const REGISTER_ROUTES: readonly string[] = Object.freeze(["GET /auth/register", "POST /auth/register"]);
+
+/** Owned only when the server can send email; otherwise they do not exist (404). */
+export const RESET_ROUTES: readonly string[] = Object.freeze([
+  "GET /auth/forgot",
+  "POST /auth/forgot",
+  "GET /auth/reset",
+  "POST /auth/reset",
+]);
 
 // ---------------------------------------------------------------------------
 // HTML helpers
@@ -211,6 +223,8 @@ export function renderLoginForm(input: {
   error?: string | null;
   /** auth.allowRegistration: link to the request-to-join page. */
   allowRegistration?: boolean;
+  /** The server can send email: link to the forgot-password page. */
+  passwordReset?: boolean;
 }): string {
   return layout(
     "Sign in",
@@ -225,7 +239,41 @@ export function renderLoginForm(input: {
       "</form>" +
       (input.allowRegistration === true ? '<p>New here? <a href="/auth/register">Request an account</a></p>' +
           '<p class="muted">Already asked? You can sign in once an owner approves your request.</p>' : "") +
-      '<p class="muted">Forgot your password? Ask the owner of this DraftMesh to reset your account.</p>',
+      (input.passwordReset === true
+        ? '<p><a href="/auth/forgot">Forgot your password?</a></p>'
+        : '<p class="muted">Forgot your password? Ask the person who runs this DraftMesh to turn on password reset emails.</p>'),
+  );
+}
+
+export function renderForgotForm(input: { csrf: string; email?: string; error?: string | null }): string {
+  return layout(
+    "Reset your password",
+    "<h1>Reset your password</h1>" +
+      '<p class="muted">Enter your email and we will send you a link to choose a new password.</p>' +
+      errorBlock(input.error) +
+      '<form method="post" action="/auth/forgot">' +
+      hidden("csrf", input.csrf) +
+      field({ name: "email", label: "Email", type: "email", autocomplete: "email", value: input.email, maxlength: 254 }) +
+      '<button type="submit">Send reset link</button>' +
+      "</form>" +
+      '<p><a href="/auth/login">Back to sign in</a></p>',
+  );
+}
+
+export function renderResetForm(input: { token: string; csrf: string; error?: string | null }): string {
+  return layout(
+    "Choose a new password",
+    "<h1>Choose a new password</h1>" +
+      '<p class="muted">This signs you out everywhere. Then sign in with the new password.</p>' +
+      errorBlock(input.error) +
+      '<form method="post" action="/auth/reset">' +
+      hidden("csrf", input.csrf) +
+      hidden("token", input.token) +
+      field({ name: "password", label: "New password", type: "password", autocomplete: "new-password", minlength: 10 }) +
+      `<p class="muted">${PASSWORD_HINT}</p>` +
+      field({ name: "confirm", label: "Confirm new password", type: "password", autocomplete: "new-password", minlength: 10 }) +
+      '<button type="submit">Change password</button>' +
+      "</form>",
   );
 }
 
@@ -317,6 +365,7 @@ export const ERROR_MESSAGES: Readonly<Record<BuiltinAuthError, string>> = Object
   invalid_email: "Enter a valid email address.",
   invalid_name: "Enter a display name of up to 120 characters.",
   registration_full: "This DraftMesh is not taking new requests right now. Try again later, or ask an owner for an invitation.",
+  invalid_reset: "This link has expired or was already used. Ask for a new one.",
 });
 
 const PASSWORD_MISMATCH = "The two passwords do not match.";
@@ -571,12 +620,31 @@ export function createBuiltinRoutes(
   const sendPage = pageSender(ctx.product);
   const trustedProxy = opts.trustedProxy === true;
   const allowRegistration = opts.allowRegistration === true;
-  const routeSet: ReadonlySet<string> = new Set([...BUILTIN_ROUTES, ...(allowRegistration ? REGISTER_ROUTES : [])]);
+  const passwordReset = ctx.sendEmail !== undefined;
+  const routeSet: ReadonlySet<string> = new Set([
+    ...BUILTIN_ROUTES,
+    ...(allowRegistration ? REGISTER_ROUTES : []),
+    ...(passwordReset ? RESET_ROUTES : []),
+  ]);
   const now = (): number => ctx.now?.() ?? Date.now();
-  const registerLimiter = (limit: number, maxKeys: number) =>
-    createSlidingWindowLimiter({ limit, windowMs: REGISTER_RATE_WINDOW_MS, maxKeys, now });
-  const registerClientLimiter = registerLimiter(REGISTER_CLIENT_LIMIT, REGISTER_MAX_KEYS);
-  const registerGlobalLimiter = registerLimiter(REGISTER_GLOBAL_LIMIT, 1);
+  /** Counts one request. Per client first, so one client at its limit spends none of the shared budget. */
+  const admission = (clientLimit: number, globalLimit: number) => {
+    const limiter = (limit: number, maxKeys: number) =>
+      createSlidingWindowLimiter({ limit, windowMs: REGISTER_RATE_WINDOW_MS, maxKeys, now });
+    const perClient = limiter(clientLimit, REGISTER_MAX_KEYS);
+    const global = limiter(globalLimit, 1);
+    return (req: Req): RateDecision => {
+      const client = clientKeyInfo(req, trustedProxy);
+      const own: RateDecision = client.shared ? { ok: true } : perClient.hit(client.key);
+      return own.ok ? global.hit("*") : own;
+    };
+  };
+  const admitRegister = admission(REGISTER_CLIENT_LIMIT, REGISTER_GLOBAL_LIMIT);
+  const admitForgot = admission(FORGOT_CLIENT_LIMIT, FORGOT_GLOBAL_LIMIT);
+  const tooManyRequests = (req: Req, res: Res, retryAfterSeconds: number, message: string): void => {
+    res.setHeader("Retry-After", String(retryAfterSeconds));
+    sendPage(req, res, 429, renderMessagePage({ title: "Too many requests", message }));
+  };
   const ownsRoute = (method: string, pathname: string): boolean =>
     routeSet.has(`${method.toUpperCase()} ${pathname}`);
 
@@ -667,7 +735,7 @@ export function createBuiltinRoutes(
       return;
     }
     const { csrf, setCookie } = await ensureFormCsrf(core, ctx, req);
-    sendPage(req, res, 200, renderLoginForm({ csrf, returnTo, allowRegistration }), setCookie);
+    sendPage(req, res, 200, renderLoginForm({ csrf, returnTo, allowRegistration, passwordReset }), setCookie);
   };
 
   const postLogin = async (req: Req, res: Res): Promise<void> => {
@@ -702,7 +770,7 @@ export function createBuiltinRoutes(
         req,
         res,
         401,
-        renderLoginForm({ csrf: form.csrf, returnTo, email, error: ERROR_MESSAGES.invalid_credentials, allowRegistration }),
+        renderLoginForm({ csrf: form.csrf, returnTo, email, error: ERROR_MESSAGES.invalid_credentials, allowRegistration, passwordReset }),
       );
       return;
     }
@@ -822,18 +890,10 @@ export function createBuiltinRoutes(
       rerender(PASSWORD_MISMATCH);
       return;
     }
-    // Before any hashing. Per client first, so one client at its limit spends none of the shared budget.
-    const client = clientKeyInfo(req, trustedProxy);
-    const perClient = client.shared ? ({ ok: true } as const) : registerClientLimiter.hit(client.key);
-    const admitted = perClient.ok ? registerGlobalLimiter.hit("*") : perClient;
+    // Before any hashing.
+    const admitted = admitRegister(req);
     if (!admitted.ok) {
-      res.setHeader("Retry-After", String(admitted.retryAfterSeconds));
-      sendPage(
-        req,
-        res,
-        429,
-        renderMessagePage({ title: "Too many requests", message: "Too many requests to join. Wait a few minutes and try again." }),
-      );
+      tooManyRequests(req, res, admitted.retryAfterSeconds, "Too many requests to join. Wait a few minutes and try again.");
       return;
     }
     const result = await core.register({ email, displayName, password });
@@ -855,6 +915,98 @@ export function createBuiltinRoutes(
           "If the owner cannot find your code, too many requests may have been waiting: send yours again later. " +
           "If you already have an account, you can sign in now.",
         link: { href: "/auth/login", text: "Go to sign in" },
+      }),
+    );
+  };
+
+  // ---- /auth/forgot and /auth/reset (when the server can send email) -------
+  // Open to someone signed in too: it is also how they change a password.
+
+  const getForgot = async (req: Req, res: Res): Promise<void> => {
+    if (await core.setupRequired()) {
+      sendRedirect(req, res, 302, "/auth/setup");
+      return;
+    }
+    const { csrf, setCookie } = await ensureFormCsrf(core, ctx, req);
+    sendPage(req, res, 200, renderForgotForm({ csrf }), setCookie);
+  };
+
+  const postForgot = async (req: Req, res: Res): Promise<void> => {
+    const form = await readCheckedForm(req, res, core.cookies());
+    if (form === null) return;
+    const admitted = admitForgot(req);
+    if (!admitted.ok) {
+      tooManyRequests(req, res, admitted.retryAfterSeconds, "Too many password reset requests. Wait a few minutes and try again.");
+      return;
+    }
+    const email = str(form.fields, "email");
+    const result = await core.requestPasswordReset(email);
+    if (!result.ok) {
+      sendPage(req, res, 400, renderForgotForm({ csrf: form.csrf, email, error: ERROR_MESSAGES[result.error] }));
+      return;
+    }
+    // The same page whether or not the email is known.
+    sendPage(
+      req,
+      res,
+      200,
+      renderMessagePage({
+        title: "Check your email",
+        message:
+          "If that address has an account here, a link to choose a new password is on its way. It works once, for one hour. " +
+          "Nothing after a few minutes? Check your spam folder and that you typed the address you sign in with.",
+        link: { href: "/auth/login", text: "Back to sign in" },
+      }),
+    );
+  };
+
+  const sendInvalidReset = (req: Req, res: Res): void =>
+    sendPage(
+      req,
+      res,
+      400,
+      renderMessagePage({
+        title: "This link no longer works",
+        message: ERROR_MESSAGES.invalid_reset,
+        link: { href: "/auth/forgot", text: "Get a new link" },
+      }),
+    );
+
+  const getReset = async (req: Req, res: Res, url: URL): Promise<void> => {
+    const token = url.searchParams.get("token") ?? "";
+    // Only looks: mail scanners open links too, so opening one must not use it up.
+    if (!(await core.passwordResetUsable(token))) {
+      sendInvalidReset(req, res);
+      return;
+    }
+    const { csrf, setCookie } = await ensureFormCsrf(core, ctx, req);
+    sendPage(req, res, 200, renderResetForm({ token, csrf }), setCookie);
+  };
+
+  const postReset = async (req: Req, res: Res): Promise<void> => {
+    const form = await readCheckedForm(req, res, core.cookies());
+    if (form === null) return;
+    const token = str(form.fields, "token");
+    const password = str(form.fields, "password");
+    const rerender = (error: string): void => sendPage(req, res, 400, renderResetForm({ token, csrf: form.csrf, error }));
+    if (password !== str(form.fields, "confirm")) {
+      rerender(PASSWORD_MISMATCH);
+      return;
+    }
+    const result = await core.resetPassword({ resetToken: token, password });
+    if (!result.ok) {
+      if (result.error === "invalid_reset") sendInvalidReset(req, res);
+      else rerender(ERROR_MESSAGES[result.error]);
+      return;
+    }
+    sendPage(
+      req,
+      res,
+      200,
+      renderMessagePage({
+        title: "Password changed",
+        message: "Sign in with your new password.",
+        link: { href: "/auth/login", text: "Sign in" },
       }),
     );
   };
@@ -889,6 +1041,18 @@ export function createBuiltinRoutes(
           break;
         case "POST /auth/register":
           if (allowRegistration) return await postRegister(req, res);
+          break;
+        case "GET /auth/forgot":
+          if (passwordReset) return await getForgot(req, res);
+          break;
+        case "POST /auth/forgot":
+          if (passwordReset) return await postForgot(req, res);
+          break;
+        case "GET /auth/reset":
+          if (passwordReset) return await getReset(req, res, url);
+          break;
+        case "POST /auth/reset":
+          if (passwordReset) return await postReset(req, res);
           break;
       }
       sendPage(req, res, 404, renderMessagePage({ title: "Not found", message: "There is nothing at this address." }));
