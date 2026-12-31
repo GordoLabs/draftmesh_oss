@@ -104,6 +104,7 @@ const referenceRows: RefRow[] = tableRows(section("## Reference")).map((cells) =
 // Probes: one valid sample per documented key path
 
 const OIDC_BASE = { issuer: "https://id.example.com", clientId: "draftmesh" };
+const EMAIL_BASE = { host: "smtp.example.com", from: "docs@example.com" };
 const WORKOS_BASE = { clientId: "client_example", apiKey: "example-api-key" };
 
 interface Probe {
@@ -157,6 +158,12 @@ const SAMPLES: Record<string, { value: unknown; context?: Record<string, unknown
   "auth.workos.name": { value: "Example", context: { auth: { provider: "workos", workos: WORKOS_BASE } } },
   "auth.workos.organizationId": { value: "org_example", context: { auth: { provider: "workos", workos: WORKOS_BASE } } },
   "auth.workos.joinRole": { value: "editor", context: { auth: { provider: "workos", workos: WORKOS_BASE } } },
+  "email.host": { value: "mail.example.com", context: { email: EMAIL_BASE } },
+  "email.from": { value: "Team <team@example.com>", context: { email: EMAIL_BASE } },
+  "email.security": { value: "tls", context: { email: EMAIL_BASE } },
+  "email.port": { value: 2525, context: { email: EMAIL_BASE } },
+  "email.username": { value: "mailer", context: { email: { ...EMAIL_BASE, password: "example-password" } } },
+  "email.password": { value: "example-password", context: { email: { ...EMAIL_BASE, username: "mailer" } } },
   "meta.url": { value: "sqlite::memory:" },
   defaultStore: { value: "file:./docs" },
   "workspaces.<name>.store": { value: "file:./notes" },
@@ -220,7 +227,8 @@ describe("docs/configuration.md", () => {
       expect(comparable(fromEnv), row.key).toEqual(comparable(fromFile));
       // And the env value really is what moved the config (not a no-op). A required key's file
       // without it does not load at all, which proves the same.
-      const required = ["auth.oidc.issuer", "auth.oidc.clientId", "auth.workos.clientId", "auth.workos.apiKey"];
+      const required = ["auth.oidc.issuer", "auth.oidc.clientId", "auth.workos.clientId", "auth.workos.apiKey",
+        "email.host", "email.from", "email.username", "email.password"];
       if (required.includes(row.key)) {
         await expect(loadYaml(stringifyYaml(base), {}, dir), row.key).rejects.toBeInstanceOf(ConfigError);
       } else {
@@ -240,6 +248,7 @@ describe("docs/configuration.md", () => {
     const defaults = await loadOssConfig({ cwd: tmp(), env: {} });
     const oidc = (await loadYaml(stringifyYaml({ auth: { provider: "oidc", oidc: OIDC_BASE } }))).auth.oidc!;
     const workos = (await loadYaml(stringifyYaml({ auth: { provider: "workos", workos: WORKOS_BASE } }))).auth.workos!;
+    const email = (await loadYaml(stringifyYaml({ email: EMAIL_BASE }))).email!;
     const actual: Record<string, unknown> = {
       "server.bind": defaults.server.bind,
       "server.port": defaults.server.port,
@@ -248,6 +257,9 @@ describe("docs/configuration.md", () => {
       "server.trustedProxy": defaults.server.trustedProxy,
       "server.manageDatastores": defaults.server.manageDatastores,
       "auth.allowRegistration": defaults.auth.allowRegistration,
+      "email.security": email.security,
+      "email.username": email.username,
+      "email.password": email.password,
       "meta.url": defaults.meta.url,
       maxDocumentBytes: defaults.maxDocumentBytes,
       // defaultStore: the implicit workspace's store is the stated default as written.

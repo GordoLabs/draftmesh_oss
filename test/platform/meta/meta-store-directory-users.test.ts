@@ -34,7 +34,7 @@ it("adds the table to a version 3 file, keeping its rows", async () => {
     const member = await old.members.create({ email: "o@example.com", displayName: "O", role: "owner" });
     await old.close();
     const db = new DatabaseSync(file);
-    db.exec("DROP TABLE directory_user; PRAGMA user_version = 3");
+    db.exec("DROP TABLE password_reset; DROP TABLE directory_user; PRAGMA user_version = 3");
     db.close();
     const s = await openSqliteMetaStore(file);
     expect(await s.members.list()).toEqual([member]);

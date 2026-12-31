@@ -2,11 +2,11 @@
 // baseline; older → run MIGRATIONS in order; SCHEMA_VERSION → open; newer → refuse.
 //
 // Conventions: snake_case columns, INTEGER epoch-ms times, TEXT ids. Rows are never
-// hard-deleted except sessions and connected apps (deleteExpired), kv entries and registration requests (deleted once
-// decided, so a declined person's password hash does not linger).
+// hard-deleted except sessions and connected apps (deleteExpired), kv entries, password resets (deleted once used or
+// expired) and registration requests (deleted once decided, so a declined person's password hash does not linger).
 
 /** The schema version this build creates and opens. */
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 /** Pragmas applied to every connection (busy timeout is set via the constructor option). */
 export const CONNECTION_PRAGMAS = ["PRAGMA foreign_keys = ON"] as const;
@@ -87,8 +87,21 @@ CREATE INDEX directory_user_external_id ON directory_user(external_id);
 CREATE INDEX directory_user_email ON directory_user(email);
 `;
 
+/**
+ * Password reset links sent by email (builtin). Stored only as sha256 hashes. A member can hold a few
+ * at once, so asking again never breaks a link already in their inbox; using one deletes them all.
+ */
+const PASSWORD_RESET_DDL = `
+CREATE TABLE password_reset (
+  token_hash TEXT PRIMARY KEY,
+  member_id  TEXT NOT NULL REFERENCES member(id) ON DELETE CASCADE,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX password_reset_member_id ON password_reset(member_id);
+`;
+
 /** MIGRATIONS[v] takes a version v database to v + 1. Each runs inside one transaction. */
-export const MIGRATIONS: Readonly<Record<number, string>> = { 1: REGISTRATION_DDL, 2: OAUTH_DDL, 3: DIRECTORY_DDL };
+export const MIGRATIONS: Readonly<Record<number, string>> = { 1: REGISTRATION_DDL, 2: OAUTH_DDL, 3: DIRECTORY_DDL, 4: PASSWORD_RESET_DDL };
 
 /** Baseline DDL, executed inside one transaction on a fresh database. */
 export const BASELINE_DDL = `
@@ -198,4 +211,4 @@ CREATE TABLE kv (
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (namespace, key)
 );
-${REGISTRATION_DDL}${OAUTH_DDL}${DIRECTORY_DDL}`;
+${REGISTRATION_DDL}${OAUTH_DDL}${DIRECTORY_DDL}${PASSWORD_RESET_DDL}`;

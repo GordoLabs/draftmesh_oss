@@ -17,6 +17,8 @@ export interface AuthProduct {
   look?: { logo: string; style: string };
 }
 
+export interface OutgoingEmail { to: string; subject: string; text: string }
+
 export interface AuthProviderContext {
   meta: MetaStore;
   /** Default: DraftMesh and its document roles. */
@@ -27,6 +29,8 @@ export interface AuthProviderContext {
   /** Operator-facing terminal output (the setup link is printed through this). */
   log(line: string): void;
   now?(): number;
+  /** Present when the server has email set up. Rejects when the message was not handed over. */
+  sendEmail?(email: OutgoingEmail): Promise<void>;
   /**
    * Called after a browser session is revoked (sign-out), so the host can close the live
    * connections it opened (the /v1/events sockets). Optional; a throwing hook never fails the revoke.
@@ -57,7 +61,7 @@ export interface AuthProvider {
   start(): Promise<void>;
   /** Cookie authentication; null for no/invalid/expired/revoked session or disabled member. Never throws on bad input. */
   authenticate(req: http.IncomingMessage): Promise<AuthenticatedMember | null>;
-  /** True for the provider's own routes (builtin: /auth/setup, /auth/login, /auth/logout, /auth/invite, and /auth/register when enabled). */
+  /** True for the provider's own routes (builtin: /auth/setup, /auth/login, /auth/logout, /auth/invite, /auth/register when enabled, and /auth/forgot and /auth/reset when the server can send email). */
   ownsRoute(method: string, pathname: string): boolean;
   /** Serve an owned route. The front has already applied the Host allowlist and, for POST, the Origin rule. */
   handleRoute(req: http.IncomingMessage, res: http.ServerResponse): Promise<void>;
@@ -98,7 +102,7 @@ export type BuiltinAuthError =
   | "invalid_setup_token" | "already_claimed" | "invalid_credentials" | "rate_limited"
   | "invalid_invite" | "invite_expired" | "email_taken" | "email_mismatch"
   | "weak_password" | "invalid_email" | "invalid_name"
-  | "registration_full";
+  | "registration_full" | "invalid_reset";
 export type BuiltinResult<T> = { ok: true; value: T } | { ok: false; error: BuiltinAuthError };
 
 export interface BuiltinAuthCore {
@@ -114,6 +118,16 @@ export interface BuiltinAuthCore {
    * for this request, which the requester passes to the owner so the owner knows whose it is.
    */
   register(input: { email: string; displayName: string; password: string }): Promise<BuiltinResult<{ code: string }>>;
+  /**
+   * Email a one-time link for choosing a new password (needs ctx.sendEmail; the caller gates on it).
+   * Resolves before looking anyone up, so neither the answer nor its timing tells whether the email is
+   * known. The lookup and the send go on after it, and a failure there is only logged.
+   */
+  requestPasswordReset(email: string): Promise<BuiltinResult<null>>;
+  /** Whether a reset link still works. Does not use it up. */
+  passwordResetUsable(resetToken: string): Promise<boolean>;
+  /** Use a reset link: sets the password and signs the person out everywhere. Signs nobody in. */
+  resetPassword(input: { resetToken: string; password: string }): Promise<BuiltinResult<null>>;
   logout(sessionId: string): Promise<void>;
   /** Cookie header → active member + live session (touches lastSeenAt at most once per minute). */
   authenticateCookie(cookieHeader: string | string[] | undefined): Promise<AuthenticatedMember | null>;

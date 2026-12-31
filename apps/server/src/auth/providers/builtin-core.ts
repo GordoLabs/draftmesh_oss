@@ -11,6 +11,8 @@
  *    (`invalid_credentials`) after the same amount of scrypt work.
  *  - A request to join is a MetaStore registration, never a member, so it can sign nobody in, and
  *    neither asking nor signing in reveals whether an email is known.
+ *  - A password reset link goes only to the member's own address, works once and for an hour, and is
+ *    stored only as its hash. Asking for one never reveals whether an email is known.
  *  - Failed logins are rate limited per (remoteKey, email) BEFORE any hashing.
  *  - Nothing here logs or records a password, raw token, or hash.
  */
@@ -34,6 +36,7 @@ import type {
   BuiltinResult,
   CookiePolicy,
   IssuedSession,
+  OutgoingEmail,
 } from "../provider.js";
 import { cookiePolicyFor } from "../oss-cookies.js";
 import { checkPasswordStrength, dummyPasswordHash, hashPassword, verifyPassword } from "../password.js";
@@ -51,6 +54,10 @@ export const SESSION_TOUCH_INTERVAL_MS = 60 * 1000;
 export const REGISTRATION_MAX_PENDING = 200;
 /** An undecided request to join is dropped after this long. */
 export const REGISTRATION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** Password reset link lifetime, and how many unused ones a member can hold: at most that many emails an hour. */
+export const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
+export const PASSWORD_RESET_MAX_LIVE = 3;
 
 /** No 0/O, 1/I/L or U: the code is read out and compared by people. 30 symbols. */
 const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -179,6 +186,58 @@ export function createBuiltinAuthCore(ctx: AuthProviderContext): BuiltinAuthCore
     };
   };
 
+  const productName = ctx.product?.name ?? "DraftMesh";
+  const origin = (): string => ctx.publicOrigin().replace(/\/+$/, "");
+
+  const onSessionRevoked = (sessionId: string): void => {
+    try {
+      ctx.onSessionRevoked?.(sessionId);
+    } catch {
+      // Closing live connections is best effort; the session is already revoked.
+    }
+  };
+
+  /** false when it could not be sent. The log says why without the address, the text or the link. */
+  const trySend = async (what: string, email: OutgoingEmail): Promise<boolean> => {
+    try {
+      if (ctx.sendEmail === undefined) throw new Error("email is not set up");
+      await ctx.sendEmail(email);
+      return true;
+    } catch (err) {
+      const { code, responseCode } = err as { code?: unknown; responseCode?: unknown };
+      const why = [code, responseCode].filter((v) => typeof v === "string" || typeof v === "number").join(" ");
+      ctx.log(`auth: could not send ${what} (${why || (err instanceof Error ? err.name : "error")})`);
+      return false;
+    }
+  };
+
+  const sendPasswordReset = async (email: string): Promise<void> => {
+    const member = await meta.members.getByEmail(email);
+    if (member === null || member.email === null || member.disabledAt !== null || member.passwordHash === null) return;
+    const token = mintSessionToken();
+    const tokenHash = hashSessionToken(token);
+    const at = now();
+    const stored = await meta.passwordResets.create({
+      tokenHash,
+      memberId: member.id,
+      now: at,
+      expiresAt: at + PASSWORD_RESET_TTL_MS,
+      maxLive: PASSWORD_RESET_MAX_LIVE,
+    });
+    if (!stored) return;
+    const sent = await trySend("a password reset email", {
+      to: member.email,
+      subject: `Reset your ${productName} password`,
+      text:
+        `Someone asked to reset the password of your ${productName} account at ${origin()}.\n\n` +
+        `To choose a new password, open this link. It works once, for one hour:\n\n` +
+        `${origin()}/auth/reset?token=${token}\n\n` +
+        "If this wasn't you, ignore this email. Your password stays the same.\n",
+    });
+    // A link nobody received must not count against the next try.
+    if (!sent) await meta.passwordResets.remove(tokenHash);
+  };
+
   return {
     cookies,
 
@@ -201,8 +260,7 @@ export function createBuiltinAuthCore(ctx: AuthProviderContext): BuiltinAuthCore
           throw err;
         }
       }
-      const origin = ctx.publicOrigin().replace(/\/+$/, "");
-      return { token, url: `${origin}/auth/setup?token=${token}`, expiresAt };
+      return { token, url: `${origin()}/auth/setup?token=${token}`, expiresAt };
     },
 
     async claimOwner(input): Promise<BuiltinResult<IssuedSession>> {
@@ -288,13 +346,51 @@ export function createBuiltinAuthCore(ctx: AuthProviderContext): BuiltinAuthCore
       return { ok: true, value: { code } };
     },
 
+    async requestPasswordReset(rawEmail: string): Promise<BuiltinResult<null>> {
+      const email = validateEmail(rawEmail);
+      if (email === null) return { ok: false, error: "invalid_email" };
+      void sendPasswordReset(email).catch((err: unknown) => {
+        ctx.log(`auth: a password reset request failed (${err instanceof Error ? err.name : "error"})`);
+      });
+      return { ok: true, value: null };
+    },
+
+    async passwordResetUsable(resetToken: string): Promise<boolean> {
+      return isUsableToken(resetToken) && (await meta.passwordResets.find(hashSessionToken(resetToken), now())) !== null;
+    },
+
+    async resetPassword(input): Promise<BuiltinResult<null>> {
+      if (!isUsableToken(input.resetToken)) return { ok: false, error: "invalid_reset" };
+      const tokenHash = hashSessionToken(input.resetToken);
+      // Before any hashing, so a made-up token costs nothing. The store checks again as it uses the token.
+      if ((await meta.passwordResets.find(tokenHash, now())) === null) return { ok: false, error: "invalid_reset" };
+      if (checkPasswordStrength(input.password) !== "ok") return { ok: false, error: "weak_password" };
+      const passwordHash = await hashPassword(input.password);
+      const at = now();
+      const result = await meta.resetPassword({ tokenHash, passwordHash, now: at });
+      if (result === null) return { ok: false, error: "invalid_reset" };
+      const { member, revokedSessionIds } = result;
+      for (const id of revokedSessionIds) onSessionRevoked(id);
+      // Someone who failed to sign in too often and then chose a new password must be able to use it.
+      for (const key of [...failures.keys()]) {
+        if (key.slice(key.indexOf("|") + 1) === member.email) failures.delete(key);
+      }
+      await audit({ actorId: member.id, actorKind: "member", action: "auth.password_reset", at });
+      if (member.email !== null) {
+        void trySend("a password change notice", {
+          to: member.email,
+          subject: `Your ${productName} password was changed`,
+          text:
+            `The password of your ${productName} account at ${origin()} was just changed, and every browser was signed out.\n\n` +
+            `If this wasn't you, reset it again at ${origin()}/auth/forgot and tell the owner of this ${productName}.\n`,
+        });
+      }
+      return { ok: true, value: null };
+    },
+
     async logout(sessionId: string): Promise<void> {
       await meta.sessions.revoke(sessionId, now());
-      try {
-        ctx.onSessionRevoked?.(sessionId);
-      } catch {
-        // Closing live connections is best effort; the session is already revoked.
-      }
+      onSessionRevoked(sessionId);
     },
 
     async authenticateCookie(cookieHeader): Promise<AuthenticatedMember | null> {

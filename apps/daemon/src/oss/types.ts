@@ -54,6 +54,17 @@ export interface StoreRegistry {
 
 // ---------- §7 config ----------
 
+/** How to hand mail to an SMTP server. */
+export interface EmailConfig {
+  host: string;
+  port: number;
+  /** starttls: must upgrade before anything is sent. tls: encrypted from the start. none: plain text. */
+  security: "starttls" | "tls" | "none";
+  username: string | null;       // both or neither
+  password: string | null;
+  from: { name: string; address: string };
+}
+
 export interface OssConfig {
   server: {
     bind: string;                  // default "127.0.0.1"
@@ -78,6 +89,8 @@ export interface OssConfig {
     /** Present iff provider === "workos". */
     workos?: WorkosProviderConfig;
   };
+  /** Absent: the server sends no email. */
+  email?: EmailConfig;
   meta: { url: string };                      // default "sqlite:./.draftmesh/meta.db"
   /** Directory relative paths resolve against: the config file's dir, else cwd. */
   baseDir: string;

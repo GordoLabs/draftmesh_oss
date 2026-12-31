@@ -14,6 +14,7 @@ import type { AuthProviderKind } from "@draftmesh/server/auth/provider";
 import { ConfigError, type OssConfig } from "./types.js";
 import { parseStoreUrl, StoreUrlError } from "./store-url.js";
 import { parseAuthProviderConfig } from "./auth-config.js";
+import { parseEmailConfig } from "./email-config.js";
 import type { StoreUrl } from "./types.js";
 
 const DEFAULT_BIND = "127.0.0.1";
@@ -25,7 +26,7 @@ const DEFAULT_MAX_DOCUMENT_BYTES = 5_000_000;
 const DEFAULT_FILE = "draftmesh.config.yml";
 const MAX_WORKSPACE_NAME = 120;
 
-const TOP_KEYS = ["server", "auth", "meta", "defaultStore", "workspaces", "maxDocumentBytes"];
+const TOP_KEYS = ["server", "auth", "email", "meta", "defaultStore", "workspaces", "maxDocumentBytes"];
 const SERVER_KEYS = ["bind", "port", "publicOrigin", "webDist", "trustedProxy", "manageDatastores"];
 const AUTH_KEYS = ["provider", "allowRegistration", "oidc", "workos"];
 const META_KEYS = ["url"];
@@ -372,6 +373,9 @@ export async function loadOssConfig(opts: { cwd: string; env: NodeJS.ProcessEnv;
   // auth.oidc / auth.workos (p6 §15): both blocks key-checked; only the active provider's is parsed and returned.
   const providerConfig = parseAuthProviderConfig(auth, env, provider);
 
+  // email: how to send mail; absent when nothing is set.
+  const email = parseEmailConfig(mappingAt(top.email, "email"), env);
+
   // meta.url (relative sqlite paths stay as written; the MetaStore opener resolves against baseDir)
   const metaUrl = envValue(env, "DRAFTMESH_META_URL") ?? stringAt(meta.url, "meta.url") ?? DEFAULT_META_URL;
 
@@ -464,6 +468,7 @@ export async function loadOssConfig(opts: { cwd: string; env: NodeJS.ProcessEnv;
   return {
     server: { bind, port, publicOrigin, webDist, trustedProxy, manageDatastores },
     auth: { provider, allowRegistration, ...providerConfig },
+    ...(email !== undefined ? { email } : {}),
     meta: { url: metaUrl },
     baseDir,
     defaultStore,
