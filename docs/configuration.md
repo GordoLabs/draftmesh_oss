@@ -418,7 +418,7 @@ email:
 
 DigitalOcean [blocks ports 25, 465 and 587](https://docs.digitalocean.com/support/why-is-smtp-blocked/) on
 Droplets. There, use an email service that also takes `starttls` on another port, often 2525, and set
-`email.port` to it.
+`email.port` to it. Amazon SES takes 2587; [amazon-ses.md](amazon-ses.md) has its setup from start to finish.
 
 ### Requests to join
 
