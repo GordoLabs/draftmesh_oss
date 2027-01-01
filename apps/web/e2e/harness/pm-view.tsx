@@ -20,6 +20,7 @@ import { EditorSurface } from "../../src/editor/editor-view";
 //   ?mount=pm-view                 "# Plan / The quick brown fox." (no marker)
 //   ?mount=pm-view&seed=marker     the same, one open comment on "brown"
 //   ?mount=pm-view&seed=list       a heading and a four-item list (#208 part B)
+//   ?mount=pm-view&seed=tables     a paragraph, then a small, a locked, a wordy and an over-wide table
 //
 // A "Code" button swaps the PM surface for the CodeMirror buffer (surface
 // "code", read-only) over the same bytes, as document-view does in Code mode.
@@ -48,6 +49,16 @@ const LIST_DOC =
   "- **R2.** Every step is resumable\n" +
   "- **R3.** Invitations sent during setup are delivered\n" +
   "- **R4.** Setup is idempotent\n";
+const WORDS = "A fairly long sentence that has to wrap inside its cell once the table runs out of room";
+const row = (cells: string[]): string => `| ${cells.join(" | ")} |\n`;
+// The second table's rows are uneven, so the projection locks it as an island.
+const TABLES_DOC = [
+  "A paragraph before the tables.\n",
+  row(["A", "B"]) + row(["---", "---"]) + row(["1", "2"]),
+  row(["A", "B"]) + row(["---", "---"]) + row(["1", "2", "3"]),
+  row(["One", "Two", "Three"]) + row(["---", "---", "---"]) + row([WORDS, WORDS, WORDS]),
+  row(Array.from({ length: 16 }, (_, i) => `Column header ${i}`)) + row(Array(16).fill("---")) + row(Array(16).fill("x")),
+].join("\n");
 
 declare global {
   interface Window {
@@ -60,6 +71,7 @@ function seedDoc(): string {
   const seed = new URLSearchParams(window.location.search).get("seed");
   if (seed === "marker") return MARKER_DOC;
   if (seed === "list") return LIST_DOC;
+  if (seed === "tables") return TABLES_DOC;
   return PLAIN_DOC;
 }
 
