@@ -16,8 +16,9 @@
 // refusals re-applied at the store below so the door never reaches more than
 // `/v1` does.
 //
-// Deliberately absent (their tools stay unregistered): createWorkspace,
-// semantic, diagnostics and workspaceMap. `inboxScopes` is served: one
+// Deliberately absent (their tools stay unregistered): semantic, diagnostics
+// and workspaceMap. `createWorkspace` is offered to a connected app (OAuth)
+// alone, and only when the person it acts for may create a workspace. `inboxScopes` is served: one
 // workspace sweep per row the caller's own listing carries, each resolved
 // through doc-access like query_markers, so read_inbox adds no reach.
 // Phase 4: `listPeople`, `mentionables` and whoami's `may` come from
@@ -27,6 +28,7 @@
 // ---------------------------------------------------------------------------
 
 import type * as http from "node:http";
+import type { WorkspaceSummary } from "@draftmesh/contracts";
 import type {
   McpInboxScopes,
   McpMentionableRoster,
@@ -37,7 +39,7 @@ import type {
 } from "@draftmesh/mcp";
 import type { ToolName } from "@draftmesh/mcp/registry";
 import type { AgentIdentity } from "@draftmesh/mcp/identity";
-import type { DocError, DocOp, DocPrincipal, DocResult, DocStore } from "@draftmesh/engine/docs/doc-store";
+import type { DocAccessContext, DocError, DocOp, DocPrincipal, DocResult, DocStore } from "@draftmesh/engine/docs/doc-store";
 import { apiTokenStampId } from "@draftmesh/engine/docs/author-stamp";
 import type { PolicyEvaluator, PolicyPrincipal } from "@draftmesh/engine/policy/types";
 import { DOC_OP_ACTION, type OssDocAccess, type OssPerson } from "@draftmesh/server/docs/doc-access-types";
@@ -51,6 +53,7 @@ import {
   type OssCaller,
 } from "@draftmesh/server/oss/identity";
 import { serveMcpOverHttp } from "../mcp/route.js";
+import type { CreateWorkspaceInput } from "../types.js";
 import type { OssMcpHandler } from "./types.js";
 
 export interface OssMcpDoorOptions {
@@ -59,6 +62,8 @@ export interface OssMcpDoorOptions {
   /** The public origin ("http://127.0.0.1:4400", no trailing slash). A getter because port 0 resolves after listen. */
   publicOrigin: string | (() => string);
   policy: PolicyEvaluator;
+  /** What POST /v1/workspaces runs. doc-access decides the call. Absent = no app can create a workspace. */
+  createWorkspace?(ctx: DocAccessContext, input: CreateWorkspaceInput): Promise<DocResult<WorkspaceSummary>>;
 }
 
 /**
@@ -102,7 +107,8 @@ export const OSS_MCP_TOOL_POLICY = {
   delete_doc: "allow",
   rollback_doc: "allow",
 
-  create_workspace: "deny",
+  // The surface offers it to connected apps only: see `createWorkspace` below.
+  create_workspace: "allow",
   get_health: "deny",
 } as const satisfies Record<ToolName, "allow" | "deny">;
 
@@ -191,6 +197,9 @@ export function createOssMcpSurface(opts: OssMcpDoorOptions, caller: OssCaller):
   const docPrincipal: DocPrincipal =
     caller.kind === "agent" ? agentWritePrincipal(caller.agent) : memberPrincipal(caller.member);
   const identity = writeIdentityFor(caller);
+  const { createWorkspace } = opts;
+  const mayCreateWorkspace =
+    caller.kind === "member" && caller.via === "oauth" && policy.evaluate(principal, "create_workspace", null) !== "deny";
 
   const reachesDocOp = (op: DocOp): boolean => {
     const action = DOC_OP_ACTION[op] as (typeof DOC_OP_ACTION)[DocOp] | undefined;
@@ -214,6 +223,10 @@ export function createOssMcpSurface(opts: OssMcpDoorOptions, caller: OssCaller):
     },
 
     principal: () => docPrincipal,
+
+    ...(createWorkspace !== undefined && mayCreateWorkspace
+      ? { createWorkspace: (input: CreateWorkspaceInput) => createWorkspace(ctx, input) }
+      : {}),
 
     // read_inbox: what is waiting on THIS caller across every workspace its
     // own listing carries (the same rows list_workspaces answers). Each scope

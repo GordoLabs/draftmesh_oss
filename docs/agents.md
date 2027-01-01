@@ -15,7 +15,8 @@ a terminal. In **Settings** → **Agents** → **Connect an AI tool**, pick the 
 you give the tool the server's address, which ends in `/mcp`, and your browser opens a DraftMesh page
 that asks you to approve it.
 
-The tool then acts for you, with your role, in every workspace you can open. It doesn't count as you
+The tool then acts for you, with your role, in every workspace you can open. If you are an owner or an
+editor, it can also create workspaces. It doesn't count as you
 where a person must decide: see [Personal tokens and connected apps](#personal-tokens-and-connected-apps).
 To give a tool a narrower role than yours, or a name of its own, [add an agent](#adding-an-agent) instead.
 
