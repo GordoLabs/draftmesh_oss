@@ -704,9 +704,9 @@ del.dm-suggest-pending {
    Covers the two surfaces that draw a markdown body inside the card: the PM
    surface (View, Suggest and Edit; code is an island there, and a table is an
    island or, in Edit, a `.pm-table-wrap`), and ProseMarkdown (history preview,
-   View latest). Code view is raw source and keeps the full width. Top-level
-   prose blocks carry no horizontal margin of their own, so
-   `margin-inline: auto` changes nothing but the centring. */
+   View latest; a table there is in a `.dm-table-wrap`). Code view is raw source
+   and keeps the full width. Top-level prose blocks carry no horizontal margin
+   of their own, so `margin-inline: auto` changes nothing but the centring. */
 [data-dm-wide-canvas]
   .ProseMirror
   > :not(
@@ -715,9 +715,43 @@ del.dm-suggest-pending {
     .pm-island[data-kind="FencedCode"],
     .pm-island[data-kind="CodeBlock"]
   ),
-[data-dm-wide-canvas] [data-dm-render-root] > :not(table, pre) {
+[data-dm-wide-canvas] [data-dm-render-root] > :not(.dm-table-wrap, table, pre) {
   max-width: 42rem;
   margin-inline: auto;
+}
+/* A table starts at the prose's left edge, not the card's: its box (Edit's, an
+   island's, or ProseMarkdown's) is a flex row whose ::before is the gap between
+   the two edges. A table too wide for the room right of that gap wraps its
+   cells first (the huge shrink factor); only one that still does not fit takes
+   the gap's width too, and then scrolls. */
+[data-dm-wide-canvas]
+  :is(
+    .ProseMirror > .pm-table-wrap,
+    .ProseMirror > .pm-island[data-kind="Table"] [data-dm-render-root],
+    [data-dm-render-root] > .dm-table-wrap
+  ) {
+  display: flex;
+}
+[data-dm-wide-canvas]
+  :is(
+    .ProseMirror > .pm-table-wrap,
+    .ProseMirror > .pm-island[data-kind="Table"] [data-dm-render-root],
+    [data-dm-render-root] > .dm-table-wrap
+  )::before {
+  content: "";
+  flex: 0 1 max(0px, (100% - 42rem) / 2);
+}
+[data-dm-wide-canvas] .prose-dm table {
+  flex-shrink: 99999;
+}
+/* The other two boxes already scroll (.pm-table-wrap, .pm-island-content). */
+[data-dm-wide-canvas] [data-dm-render-root] > .dm-table-wrap {
+  overflow-x: auto;
+}
+/* A locked table's notice and its "Edit in code view" button line up too. */
+[data-dm-wide-canvas] .ProseMirror > .pm-island[data-kind="Table"] > :not(.pm-island-content) {
+  max-width: 42rem;
+  margin-left: max(0px, (100% - 42rem) / 2);
 }
 
 /* LAYOUT-006: Markdown typography for the .prose-dm render surface.

@@ -30,6 +30,8 @@ describe("WEB-013 table render structure", () => {
     const { container } = render(<ProseMarkdown content={TABLE_DOC} />);
     const table = container.querySelector(".prose-dm table");
     expect(table).not.toBeNull();
+    // The box the wide canvas lines up with the prose (e2e/table-alignment.spec.ts).
+    expect(table!.parentElement!.className).toBe("dm-table-wrap");
     expect(table!.querySelector("thead")).not.toBeNull();
     expect(table!.querySelector("tbody")).not.toBeNull();
 

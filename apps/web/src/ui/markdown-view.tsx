@@ -37,7 +37,7 @@ import type {
 } from "react";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown";
-import type { Components } from "react-markdown";
+import type { Components, ExtraProps } from "react-markdown";
 import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
 import rehypeSlug from "rehype-slug";
@@ -577,7 +577,16 @@ function ProseLink(props: Parameters<typeof DmLink>[0]): JSX.Element {
   return <DmLink {...props} externalGlyph="textless" />;
 }
 
-const PROSE_COMPONENTS: Components = { a: ProseLink, img: DmImage, span: DmSpan };
+/** A table in its own box, so the wide canvas can line it up with the prose (styles.css, `.dm-table-wrap`). */
+function ProseTable({ node: _node, ...rest }: JSX.IntrinsicElements["table"] & ExtraProps): JSX.Element {
+  return (
+    <div className="dm-table-wrap">
+      <table {...rest} />
+    </div>
+  );
+}
+
+const PROSE_COMPONENTS: Components = { a: ProseLink, img: DmImage, span: DmSpan, table: ProseTable };
 
 export function ProseMarkdown(props: { content: string }): JSX.Element {
   // Issue #208 part A: parse the MARKER-STRIPPED text, stamp raw offsets.
