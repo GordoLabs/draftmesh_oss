@@ -351,7 +351,39 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
         sessionSockets.closeMember(memberId);
       },
     });
-    const mcp = createOssMcpDoor({ access: docAccess, installId, publicOrigin, policy });
+    const createWorkspace = async (
+      ctxIn: DocAccessContext,
+      input: CreateWorkspaceInput,
+    ): Promise<DocResult<WorkspaceSummary>> => {
+      // Only the name (and the datastore id, a lookup key) reach doc-access: originPath is a retired
+      // device-sync hint.
+      const created = await docAccess.createWorkspace(ctxIn, {
+        name: input.name,
+        ...(input.datastore !== undefined ? { datastore: input.datastore } : {}),
+      });
+      if (!created.ok) return created;
+      let row = created.value;
+      // The workspace exists now: a facts refusal is logged and the created row still answered,
+      // never a half-reported create.
+      if (input.kind !== undefined) {
+        try {
+          await facts.setKind(row.ws, input.kind, ctxIn);
+          row = { ...row, kind: input.kind };
+        } catch (err) {
+          log(`Workspace "${row.path}" was created, but its kind was not set: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      for (const parent of input.partOf ?? []) {
+        try {
+          await facts.link(row.ws, parent, ctxIn);
+        } catch (err) {
+          log(`Workspace "${row.path}" was created, but not linked under ${parent}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+      return { ok: true, value: row };
+    };
+
+    const mcp = createOssMcpDoor({ access: docAccess, installId, publicOrigin, policy, createWorkspace });
     const internalToken = mintToken();
     // Browser-approval `draftmesh login`, under every provider (none: the local owner approves).
     const cli = createCliAuthorize({ meta: metaStore, admin, publicOrigin, log, trustedProxy: config.server.trustedProxy });
@@ -425,38 +457,6 @@ export async function composeOssHost(config: OssConfig, opts: ComposeOssHostOpti
       if (!listed.ok) return listed;
       const kinds = await facts.getMany(listed.value.map((row) => row.ws));
       return { ok: true, value: listed.value.map((row) => ({ ...row, kind: kinds.get(row.ws)?.kind ?? null })) };
-    };
-
-    const createWorkspace = async (
-      ctxIn: DocAccessContext,
-      input: CreateWorkspaceInput,
-    ): Promise<DocResult<WorkspaceSummary>> => {
-      // Only the name (and the datastore id, a lookup key) reach doc-access: originPath is a retired
-      // device-sync hint.
-      const created = await docAccess.createWorkspace(ctxIn, {
-        name: input.name,
-        ...(input.datastore !== undefined ? { datastore: input.datastore } : {}),
-      });
-      if (!created.ok) return created;
-      let row = created.value;
-      // The workspace exists now: a facts refusal is logged and the created row still answered,
-      // never a half-reported create.
-      if (input.kind !== undefined) {
-        try {
-          await facts.setKind(row.ws, input.kind, ctxIn);
-          row = { ...row, kind: input.kind };
-        } catch (err) {
-          log(`Workspace "${row.path}" was created, but its kind was not set: ${err instanceof Error ? err.message : String(err)}`);
-        }
-      }
-      for (const parent of input.partOf ?? []) {
-        try {
-          await facts.link(row.ws, parent, ctxIn);
-        } catch (err) {
-          log(`Workspace "${row.path}" was created, but not linked under ${parent}: ${err instanceof Error ? err.message : String(err)}`);
-        }
-      }
-      return { ok: true, value: row };
     };
 
     let front: OssFront | undefined;

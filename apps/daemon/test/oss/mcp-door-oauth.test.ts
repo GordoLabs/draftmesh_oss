@@ -114,6 +114,27 @@ describe("OSS /mcp door: the oauth caller", () => {
     expect(me.note).toContain("Writes are stamped with the client");
   });
 
+  it("createWorkspace: only for a connected app, only when its member may, and decided by doc-access", async () => {
+    const createWorkspace: OssMcpDoorOptions["createWorkspace"] = (ctx, { name }) => w.access.createWorkspace(ctx, { name });
+    const doorOpts = { ...w.doorOpts, createWorkspace };
+    expect(createOssMcpSurface(w.doorOpts, w.oauth).createWorkspace).toBeUndefined();
+    expect(createOssMcpSurface(doorOpts, w.pat).createWorkspace).toBeUndefined();
+
+    const surface = createOssMcpSurface(doorOpts, w.oauth);
+    const made = unwrap(await surface.createWorkspace!({ name: "Our deployments" }), "create");
+    expect(made.path).toBe("Our deployments");
+    expect((await w.meta.workspaces.get(made.ws))?.createdBy).toBe(w.member.id);
+    expect(await surface.createWorkspace!({ name: "Our deployments" })).toMatchObject({ ok: false, error: { code: "already_exists" } });
+
+    const commenter = await w.meta.members.create({ email: "cy@example.com", displayName: "Cy", role: "commenter", externalSubject: null });
+    const reading = { ...w.oauth, member: commenter } as OssCaller;
+    expect(createOssMcpSurface(doorOpts, reading).createWorkspace).toBeUndefined();
+
+    // Demoted after the surface was built: doc-access reads the member again.
+    await w.meta.members.update(w.member.id, { role: "commenter" });
+    expect(await surface.createWorkspace!({ name: "Another" })).toMatchObject({ ok: false, error: { code: "forbidden" } });
+  });
+
   it("writeIdentityFor names the client, or a generic MCP client when the token carries none", () => {
     const id = writeIdentityFor(w.oauth);
     expect(id.name.endsWith("(OAuth)")).toBe(true);

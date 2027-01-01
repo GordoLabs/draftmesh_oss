@@ -160,6 +160,32 @@ describe("email + password sign-in", () => {
     expect(app.state.tokens!.refresh_token).not.toBe(before.refresh_token);
   });
 
+  it("the app creates a workspace for the person, and saves a document there", async () => {
+    const client = new Client({ name: "e2e", version: "1.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${origin}/mcp`), { authProvider: app.provider }));
+    const call = async (name: string, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
+      const result = (await client.callTool({ name, arguments: args })) as CallToolResult;
+      const first = result.content[0];
+      if (result.isError === true || first?.type !== "text") throw new Error(`${name} failed: ${JSON.stringify(result.content)}`);
+      return JSON.parse(first.text) as Record<string, unknown>;
+    };
+    try {
+      const made = await call("create_workspace", { name: "Our deployments", kind: "project" });
+      expect(made).toMatchObject({ path: "Our deployments", kind: "project", access: "owner" });
+      await call("save_doc", { workspaceId: made["ws"], path: "deployments.md", content: "# Deployments\n" });
+      expect((await call("read_doc", { workspaceId: made["ws"], path: "deployments.md" }))["content"]).toBe("# Deployments\n");
+      await expect(call("create_workspace", { name: "Our deployments" })).rejects.toThrow("already_exists");
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("the approval page says what the app may do", async () => {
+    const opened = new URL(app.state.opened!);
+    const page = await owner.go(opened.toString());
+    expect(page.text).toContain("<li>Create workspaces</li>");
+  });
+
   it("the token opens /mcp only: not /v1, discovery or the instance routes", async () => {
     const bearer = app.state.tokens!.access_token;
     expect((await initialize(origin, bearer)).status).toBe(200);

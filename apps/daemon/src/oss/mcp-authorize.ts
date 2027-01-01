@@ -178,10 +178,11 @@ const STYLE = [
   ".muted{color:#5c5c57;font-size:.9rem}",
 ].join("");
 
-const ROLE_CAN: Readonly<Record<MemberRecord["role"], string>> = {
-  owner: "Read, comment on, change and delete documents",
-  editor: "Read, comment on, change and delete documents",
-  commenter: "Read documents and comment on them",
+const EDITS = ["Read, comment on, change and delete documents, in every workspace you can open", "Create workspaces"];
+const ROLE_CAN: Readonly<Record<MemberRecord["role"], readonly string[]>> = {
+  owner: EDITS,
+  editor: EDITS,
+  commenter: ["Read documents and comment on them, in every workspace you can open"],
 };
 
 function renderApprovalPage(input: { request: string; member: MemberRecord; name: string; redirectUri: string }): string {
@@ -202,7 +203,7 @@ function renderApprovalPage(input: { request: string; member: MemberRecord; name
     `<h1>${escapeHtml(title)}</h1>` +
     `<p>You are signed in as ${escapeHtml(member.displayName)}${member.email !== null ? ` (${escapeHtml(member.email)})` : ""}. ` +
     "The app will be able to:</p>" +
-    `<ul><li>${escapeHtml(ROLE_CAN[member.role])}, in every workspace you can open</li></ul>` +
+    `<ul>${ROLE_CAN[member.role].map((can) => `<li>${escapeHtml(can)}</li>`).join("")}</ul>` +
     "<p>Its work is marked as done by an app for you. Where a decision needs a person, it has to ask you.</p>" +
     where +
     `<form method="post" action="${escapeHtml(OAUTH_AUTHORIZE_PATH)}">` +

@@ -317,7 +317,7 @@ describe("OSS /mcp door: tool registration", () => {
     for (const t of ["list_people", "request_sign_off", "approve_doc", "rename_doc", "delete_doc", "rollback_doc"]) {
       expect(collabTools).toContain(t);
     }
-    // Still unregistered: no seam on this door.
+    // Still unregistered: no diagnostics seam on this door, and only a connected app may create a workspace.
     for (const t of ["create_workspace", "get_health"]) {
       expect(collabTools).not.toContain(t);
     }
@@ -336,7 +336,8 @@ describe("OSS /mcp door: tool registration", () => {
     for (const t of ["approve_doc", "rename_doc", "delete_doc", "rollback_doc", "request_sign_off", "list_people"]) {
       expect(policy[t], t).toBe("allow");
     }
-    expect(policy.create_workspace).toBe("deny");
+    // For connected apps alone (mcp-door-oauth.test.ts): the surface decides.
+    expect(policy.create_workspace).toBe("allow");
     expect(policy.get_health).toBe("deny");
     for (const t of [
       "remember", "link_workspace", "unlink_workspace", "relate_workspace", "unrelate_workspace",

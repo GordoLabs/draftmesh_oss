@@ -10,7 +10,7 @@ In **Settings** → **Agents** → **Connect an AI tool**:
 2. Follow the steps shown. You give the tool this server's address, or use a link that does it for you.
 3. Your browser opens a DraftMesh page that says which app is asking and where your approval goes. If you just started connecting it, choose **Approve**. On some servers the page is your sign-in provider's instead.
 
-The tool works for you, with your role, in every workspace you can open. What it writes is marked as its own, and it isn't treated as you in person: when a person must make a decision, do it signed in to DraftMesh.
+The tool works for you, with your role, in every workspace you can open. If you are an owner or an editor, it can also create workspaces. What it writes is marked as its own, and it isn't treated as you in person: when a person must make a decision, do it signed in to DraftMesh.
 
 **Connected apps** lists the tools you approved. **Disconnect** stops one at once. Owners can see and disconnect everyone's. Where your sign-in provider approves apps, they aren't listed here, and are disconnected at the provider.
 
