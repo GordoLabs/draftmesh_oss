@@ -1601,9 +1601,11 @@ async function paletteJumpToTextHit(): Promise<void> {
   });
   const row = await waitFor(
     () => {
-      const options = within(screen.getByRole("listbox", { name: "Text matches" })).getAllByRole("option");
-      if (options.length === 0) throw new Error("no text hits yet");
-      return options[0]!;
+      const options = within(screen.getByRole("listbox", { name: "Documents" })).getAllByRole("option");
+      // The document is listed by its name first; only the text match jumps.
+      const hit = options.find((option) => option.textContent?.includes("…Plan…"));
+      if (hit === undefined) throw new Error("no text hits yet");
+      return hit;
     },
     { timeout: 3000 }
   );

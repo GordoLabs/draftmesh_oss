@@ -24,7 +24,7 @@ const BOOT_URL = "/?mount=search-palette-app&openWs=ws-e2e-search";
 
 const palette = (page: Page) => page.locator("[data-dm-command-palette]");
 const paletteInput = (page: Page) =>
-  page.getByRole("combobox", { name: "Search file names, text, and related passages in this workspace" });
+  page.getByRole("combobox", { name: "Search titles, file names, text, and related passages" });
 
 /** Wait for the shell to finish booting the fake daemon, so Cmd-K is pressed
  *  against a mounted ProtectedShell with a workspace already selected.
@@ -59,21 +59,21 @@ test("Cmd/Ctrl-K opens the command palette", async ({ page }) => {
   const dialog = palette(page);
   await expect(dialog).toHaveAttribute("role", "dialog");
   await expect(dialog).toHaveAttribute("aria-modal", "true");
-  await expect(dialog.getByRole("heading", { name: "Files" })).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: "Documents" })).toBeVisible();
 });
 
-test("a file-name fragment shows a Files hit, and Enter opens that document", async ({ page }) => {
+test("a file-name fragment finds the document, and Enter opens that document", async ({ page }) => {
   await bootShell(page);
   await openPalette(page);
 
   // "meeting" matches notes/meeting-notes.md by path only — the fake search
   // endpoint answers a zero-hit `loaded` result for it, so the single row in
-  // the list is the client-side Files hit. Opening the palette is also what
+  // the list is the client-side name match. Opening the palette is also what
   // warms the doc list here: the Files pane starts collapsed in this harness,
   // so this exercises the paletteOpen-gated ensureWorkspace path.
   await paletteInput(page).fill("meeting");
 
-  const fileRows = page.locator('[data-dm-palette-row="name"]');
+  const fileRows = page.locator('[data-dm-palette-row="document"]');
   await expect(fileRows).toHaveCount(1);
   await expect(fileRows.first()).toContainText("meeting-notes.md");
 
@@ -117,11 +117,10 @@ test("a prose query shows a Text match with a snippet, and Enter opens the docum
   // the debounced text hit from POST /v1/workspaces/{ws}/search.
   await paletteInput(page).fill("rollback");
 
-  const textRows = page.locator('[data-dm-palette-row="text"]');
+  const textRows = page.locator('[data-dm-palette-row="document"]');
   await expect(textRows).toHaveCount(1);
   await expect(textRows.first()).toContainText("runbook.md");
   await expect(textRows.first()).toContainText("revert the release");
-  await expect(page.locator('[data-dm-palette-row="name"]')).toHaveCount(0);
 
   await page.keyboard.press("Enter");
   await expect(palette(page)).toHaveCount(0);

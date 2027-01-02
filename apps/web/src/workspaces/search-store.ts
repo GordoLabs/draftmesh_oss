@@ -108,6 +108,8 @@ export type SearchTextState =
        * them would put a suggestion on screen that cannot work.
        */
       partial?: boolean;
+      /** Nothing matched as typed; `hits` are for this corrected query. */
+      correctedQuery?: string;
       /** How many documents were never reached. Only meaningful with `partial`. */
       notSearched?: number;
     }
@@ -129,7 +131,7 @@ export type SearchTextState =
  *
  * The one thing `unavailable` may carry is a `reason` — see the variant. It
  * is a fact about the host, not an error, and the palette only ever uses it
- * to finish a sentence the Text matches section was already saying.
+ * to finish a sentence the Documents section was already saying.
  */
 export type SearchSemanticState =
   | { status: "idle" }
@@ -212,6 +214,8 @@ function semanticUnavailableReason(status: number, body: unknown): SemanticUnava
 export interface SearchLanes {
   text?: boolean;
   semantic?: boolean;
+  /** Search only under this folder. The caller passes `docs` already narrowed to it. */
+  folder?: string;
 }
 
 export interface SearchState {
@@ -334,6 +338,8 @@ export function parseSearchResponsePage(raw: unknown): SearchResponsePage | null
   // is still being built.
   const indexPartial = rec["indexPartial"];
   if (indexPartial !== undefined && typeof indexPartial !== "boolean") return null;
+  const correctedQuery = rec["correctedQuery"];
+  if (correctedQuery !== undefined && typeof correctedQuery !== "string") return null;
   const notSearched = rec["notSearched"];
   if (
     notSearched !== undefined &&
@@ -368,6 +374,7 @@ export function parseSearchResponsePage(raw: unknown): SearchResponsePage | null
   if (typeof partial === "boolean") page.partial = partial;
   if (typeof indexPartial === "boolean") page.indexPartial = indexPartial;
   if (typeof notSearched === "number") page.notSearched = notSearched;
+  if (typeof correctedQuery === "string") page.correctedQuery = correctedQuery;
   return page;
 }
 
@@ -403,6 +410,7 @@ export function createSearchStore(deps: SearchStoreDeps): SearchStore {
   // an unchanged query cannot restart the debounce. NUL-joined because it can
   // never occur in a workspace id or a typed query.
   let lastKey: string | null = null;
+  let lastDocs: readonly DocListItem[] = [];
 
   function setState(next: SearchState): void {
     state = next;
@@ -456,7 +464,7 @@ export function createSearchStore(deps: SearchStoreDeps): SearchStore {
     return `/v1/workspaces/${encodeURIComponent(ws)}/search`;
   }
 
-  async function runTextSearch(gen: number, ws: string, query: string): Promise<void> {
+  async function runTextSearch(gen: number, ws: string, query: string, folder: string | undefined): Promise<void> {
     const controller = new AbortController();
     activeController = controller;
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -482,7 +490,13 @@ export function createSearchStore(deps: SearchStoreDeps): SearchStore {
         headers: { "Content-Type": "application/json" },
         // The query travels in the BODY, never the URL — search terms are
         // document prose and must not land in request logs (see http.ts).
-        body: JSON.stringify({ query, mode: "text", limit: textLimit }),
+        body: JSON.stringify({
+          query,
+          mode: "text",
+          limit: textLimit,
+          correctTypos: true,
+          ...(folder !== undefined ? { folder } : {}),
+        }),
       });
     } catch {
       clearTimeout(timer);
@@ -519,10 +533,15 @@ export function createSearchStore(deps: SearchStoreDeps): SearchStore {
       return;
     }
 
+    // A corrected query names files too: "postgress" finds use-postgres.md.
+    if (page.correctedQuery !== undefined && state.nameHits.length === 0) {
+      setState({ ...state, nameHits: rankNameHits(lastDocs, page.correctedQuery, nameLimit) });
+    }
     setTextState({
       status: "loaded",
       hits: page.hits,
       truncated: page.truncated,
+      ...(page.correctedQuery !== undefined ? { correctedQuery: page.correctedQuery } : {}),
       ...(page.partial === true
         ? {
             partial: true,
@@ -545,7 +564,7 @@ export function createSearchStore(deps: SearchStoreDeps): SearchStore {
    * every unhappy path ends in the same payload-free `unavailable`, because the
    * palette has nothing different to say about any of them.
    */
-  async function runSemanticSearch(gen: number, ws: string, query: string): Promise<void> {
+  async function runSemanticSearch(gen: number, ws: string, query: string, folder: string | undefined): Promise<void> {
     const controller = new AbortController();
     semanticController = controller;
     // The long budget lives HERE, not in the shared `timeoutMs`: this is the
@@ -570,7 +589,12 @@ export function createSearchStore(deps: SearchStoreDeps): SearchStore {
         signal: controller.signal,
         headers: { "Content-Type": "application/json" },
         // Body, never the URL — same privacy rule as the text lane.
-        body: JSON.stringify({ query, mode: "semantic", limit: semanticLimit }),
+        body: JSON.stringify({
+          query,
+          mode: "semantic",
+          limit: semanticLimit,
+          ...(folder !== undefined ? { folder } : {}),
+        }),
       });
     } catch {
       clearTimeout(timer);
@@ -606,7 +630,7 @@ export function createSearchStore(deps: SearchStoreDeps): SearchStore {
     const page = parseSearchResponsePage(body);
     // parseSearchResponsePage accepts all three modes, so the mode guard is
     // ours to make: a text-mode body landing in semanticState would duplicate
-    // the Text matches section under a "Related" heading.
+    // the Documents section under a "Related" heading.
     if (page === null || page.mode !== "semantic") {
       unavailable();
       return;
@@ -653,14 +677,20 @@ export function createSearchStore(deps: SearchStoreDeps): SearchStore {
     // guard below and never issue the request the user just asked for.
     // Prefixed onto the workspace half of the key (the NUL still separates the
     // query, which is the only half that can contain arbitrary text).
-    const laneKey = `${ws}::${textLane ? "t" : "-"}${semanticLane ? "s" : "-"}`;
+    const folder = lanes?.folder;
+    const laneKey = `${ws}::${textLane ? "t" : "-"}${semanticLane ? "s" : "-"}::${folder ?? ""}`;
+    lastDocs = docs;
     const key = `${laneKey}\u0000${trimmed}`;
 
     // Re-entry guard: the palette re-renders (and re-calls) as docs-store drains
     // pages. Same workspace, same query → refresh the ranking against the longer
     // doc list and leave the debounce/generation/in-flight request alone.
     if (key === lastKey) {
-      setState({ ...state, query, nameHits: rankNameHits(docs, trimmed, nameLimit) });
+      const typed = rankNameHits(docs, trimmed, nameLimit);
+      const corrected = state.textState.status === "loaded" ? state.textState.correctedQuery : undefined;
+      const nameHits =
+        typed.length === 0 && corrected !== undefined ? rankNameHits(docs, corrected, nameLimit) : typed;
+      setState({ ...state, query, nameHits });
       return;
     }
     lastKey = key;
@@ -690,7 +720,7 @@ export function createSearchStore(deps: SearchStoreDeps): SearchStore {
       semanticTimer = setTimeout(() => {
         semanticTimer = null;
         if (gen !== generation) return; // superseded while the timer was pending
-        const run = runSemanticSearch(gen, ws, trimmed)
+        const run = runSemanticSearch(gen, ws, trimmed, folder)
           .catch(() => {
             if (gen !== generation) return;
             setSemanticState({ status: "unavailable" });
@@ -708,7 +738,7 @@ export function createSearchStore(deps: SearchStoreDeps): SearchStore {
       if (gen !== generation) return; // superseded while the timer was pending
       // .catch net keeps the never-rejects contract; runTextSearch is written
       // not to throw, so this is last-resort only.
-      const run = runTextSearch(gen, ws, trimmed)
+      const run = runTextSearch(gen, ws, trimmed, folder)
         .catch(() => {
           if (gen !== generation) return;
           setTextState({ status: "failed", failure: { kind: "unreachable" } });

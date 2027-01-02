@@ -627,7 +627,7 @@ async function paletteJumpToTextHit(): Promise<void> {
   });
   const row = await waitFor(
     () => {
-      const list = screen.getByRole("listbox", { name: "Text matches" });
+      const list = screen.getByRole("listbox", { name: "Documents" });
       const options = within(list).getAllByRole("option");
       if (options.length === 0) throw new Error("no text hits yet");
       return options[0]!;

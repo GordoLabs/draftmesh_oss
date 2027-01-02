@@ -139,7 +139,7 @@ describe("navigating from the header closes Settings", () => {
     });
     const dialog = await screen.findByRole("dialog", { name: "Search this workspace" });
     fireEvent.change(within(dialog).getByRole("combobox"), { target: { value: "README" } });
-    const row = await waitFor(() => within(dialog).getByRole("option", { name: /README\.md/ }));
+    const row = await waitFor(() => within(dialog).getByTitle("README.md"));
     // The palette activates a row on mousedown (the input keeps focus).
     await act(async () => {
       fireEvent.mouseDown(row);

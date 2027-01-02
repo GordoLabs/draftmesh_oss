@@ -1255,7 +1255,7 @@ export function tryParseMarkersQuery(params: URLSearchParams): ParseResult<Marke
 // honestly typed as SearchMode. A VALID-but-unwired mode ("semantic") passes
 // straight through so the engine can answer "semantic search is not available".
 
-const SEARCH_BODY_KEYS = new Set(["query", "mode", "limit"]);
+const SEARCH_BODY_KEYS = new Set(["query", "mode", "limit", "folder", "correctTypos"]);
 const SEARCH_MODES: ReadonlySet<string> = new Set<SearchMode>(["name", "text", "semantic"]);
 
 export function tryParseSearchBody(raw: unknown): ParseResult<SearchRequestBody> {
@@ -1287,6 +1287,18 @@ export function tryParseSearchBody(raw: unknown): ParseResult<SearchRequestBody>
       return { ok: false, error: '"limit" must be a number' };
     }
     result.limit = limit;
+  }
+
+  const folder = raw["folder"];
+  if (folder !== undefined) {
+    if (typeof folder !== "string") return { ok: false, error: '"folder" must be a string' };
+    result.folder = folder;
+  }
+
+  const correctTypos = raw["correctTypos"];
+  if (correctTypos !== undefined) {
+    if (typeof correctTypos !== "boolean") return { ok: false, error: '"correctTypos" must be a boolean' };
+    result.correctTypos = correctTypos;
   }
 
   return { ok: true, value: result };

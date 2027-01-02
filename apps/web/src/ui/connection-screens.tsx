@@ -3910,11 +3910,11 @@ export function ProtectedShell(props: {
     if (open && activeWs !== null) sweepForOpenSurface(activeWs);
   }
 
-  function onPaletteActivate(hit: SearchHit): void {
-    const ws = activeWs;
-    if (ws === null) return;
+  function onPaletteActivate(hit: SearchHit, ws: string): void {
     setPaletteOpen(false);
-    openFromPalette(ws, hit.path);
+    // Another workspace starts its own trail, as opening it from the tree does.
+    if (ws === activeWs) openFromPalette(ws, hit.path);
+    else onOpenDoc(ws, hit.path);
     setPendingOffset(hit.offset === undefined ? null : { ws, path: hit.path, offset: hit.offset });
   }
 
@@ -4029,6 +4029,14 @@ export function ProtectedShell(props: {
     [inboxItems]
   );
   const waitingCount = waitingRowsHere.length;
+  /** What search's "All workspaces" asks. */
+  const paletteWorkspaces = useMemo(
+    () =>
+      workspacesState.status === "loaded"
+        ? workspacesState.workspaces.map((w) => ({ ws: w.ws, name: workspaceDisplayName(w) }))
+        : [],
+    [workspacesState]
+  );
 
   const updateItems: readonly UpdateItem[] = useMemo(
     () =>
@@ -4843,6 +4851,8 @@ export function ProtectedShell(props: {
         <CommandPalette
           ws={activeWs}
           initialQuery={paletteQuery}
+          folder={selectedDoc !== null && selectedDoc.ws === activeWs ? folderOf(selectedDoc.path) : ""}
+          workspaces={paletteWorkspaces}
           docs={paletteDocs}
           docsLoading={paletteDocsLoading}
           request={props.request}

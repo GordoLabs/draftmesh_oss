@@ -60,6 +60,7 @@ import {
 import { stripMarkerBytesInWindow } from "./strip-markers.js";
 import { derivedFor, openSweepReads, sweepAborted, sweepYielder } from "./sweep-reads.js";
 import type { PinnedSweepReader, SweepReadSeam } from "./sweep-reads.js";
+import { createSpellingCorrector } from "./search-spelling.js";
 
 /** The implementation's own list + doc read, which the sweep drives. */
 export interface SearchSweepSource extends DocSweepEnumeration {
@@ -501,7 +502,11 @@ export async function searchDocs(
     limit = req.limit;
   }
 
+  const prefix = (req.folder ?? "").replace(/\/+$/u, "");
+  const inFolder = (path: string): boolean => prefix === "" || path.startsWith(`${prefix}/`);
+
   let hits: SearchHit[] = [];
+  let correctedQuery: string | null = null;
   let indexPartial = false;
   if (req.mode === "semantic") {
     const semantic = deps?.semantic;
@@ -518,7 +523,7 @@ export async function searchDocs(
     }
     const result = await semantic.search({ source, workspaceId, query, limit });
     if (!result.ok) return result;
-    hits = result.value.hits;
+    hits = result.value.hits.filter((hit) => inFolder(hit.path));
     // Forwarded verbatim to the wire: an empty answer because the index is
     // still building is a different thing from an empty answer because nothing
     // matched, and only the client can act on the difference.
@@ -541,8 +546,25 @@ export async function searchDocs(
   let notSearched = 0;
   if (req.mode !== "semantic") {
     if (deps?.signal?.aborted === true) return sweepAborted();
-    const swept = await sweep(source, req.mode, query, deps);
+    const startedAt = Date.now();
+    let swept = await sweep(source, req.mode, query, inFolder, deps);
     if (!swept.ok) return swept;
+    // Only after a COMPLETE sweep found nothing: a partial one can't say that a
+    // word is unknown. All passes share the one wall-clock budget.
+    if (req.mode === "text" && req.correctTypos === true && swept.value.hits.length === 0 && swept.value.notSearched === 0) {
+      const budget = deps?.sweepBudgetMs ?? SEARCH_SWEEP_BUDGET_MS;
+      const remaining = (): SearchDeps => ({ ...deps, sweepBudgetMs: startedAt + budget - Date.now() });
+      const corrected = await correctQuery(source, query, inFolder, remaining());
+      if (!corrected.ok) return corrected;
+      if (corrected.value !== null) {
+        const again = await sweep(source, "text", corrected.value, inFolder, remaining());
+        if (!again.ok) return again;
+        if (again.value.hits.length > 0) {
+          correctedQuery = corrected.value;
+          swept = again;
+        }
+      }
+    }
     hits = swept.value.hits;
     notSearched = swept.value.notSearched;
   }
@@ -564,6 +586,7 @@ export async function searchDocs(
       // Semantic mode only (issue #515), and present only as true, for the
       // same reason as `partial` above.
       ...(indexPartial ? { indexPartial: true as const } : {}),
+      ...(correctedQuery !== null ? { correctedQuery } : {}),
     },
   };
 }
@@ -575,10 +598,49 @@ interface SweepResult {
   notSearched: number;
 }
 
+/** One text document's haystack, derived once per content address (issue #514). */
+function cachedHaystack(reader: PinnedSweepReader, path: string, key: string | undefined, content: string): string {
+  return derivedFor("search.haystack", reader.scope, path, key, () => {
+    const derived = searchHaystack(content);
+    return { value: derived, bytes: derived.length * 2 };
+  });
+}
+
+/**
+ * The query with each word the workspace never uses replaced by the closest one
+ * it does, or null when there is nothing to correct or a word has no close
+ * neighbour. Reads the same cached haystacks the sweep just matched against.
+ */
+async function correctQuery(
+  source: SearchSweepSource,
+  query: string,
+  inFolder: (path: string) => boolean,
+  deps: SearchDeps
+): Promise<DocResult<string | null>> {
+  const corrector = createSpellingCorrector(queryTerms(query));
+  if (!corrector.worthTrying) return { ok: true, value: null };
+  const { reader, listAll } = await openSweepReads(source);
+  const all = listAll !== undefined ? await listAll() : await enumerateAllDocs(source, LIST_PAGE_SIZE);
+  if (!all.ok) return all;
+  const deadline = Date.now() + (deps.sweepBudgetMs ?? SEARCH_SWEEP_BUDGET_MS);
+  const yieldLoop = sweepYielder();
+  for (const doc of all.value) {
+    await yieldLoop();
+    if (deps.signal?.aborted === true) return sweepAborted();
+    if (Date.now() >= deadline) return { ok: true, value: null };
+    if (!inFolder(doc.path) || formatDescriptorForPath(doc.path)?.encoding === "binary") continue;
+    const loaded = await reader.load(doc.path);
+    if (!loaded.ok || loaded.value.text === null) continue;
+    corrector.read(cachedHaystack(reader, doc.path, loaded.value.key, loaded.value.text));
+  }
+  return { ok: true, value: corrector.corrected() };
+}
+
 async function sweep(
   source: SearchSweepSource,
   mode: "name" | "text",
   query: string,
+  inFolder: (path: string) => boolean,
   deps?: SearchDeps
 ): Promise<DocResult<SweepResult>> {
   const hits: SearchHit[] = [];
@@ -594,6 +656,7 @@ async function sweep(
   }
   const all = pinnedList !== undefined ? await pinnedList() : await enumerateAllDocs(source, LIST_PAGE_SIZE);
   if (!all.ok) return all;
+  const docs = all.value.filter((doc) => inFolder(doc.path));
   const terms = queryTerms(query);
   // See SEARCH_SWEEP_BUDGET_MS. "name" mode reads nothing, so it is never
   // budgeted — an unreachable deadline rather than a branch at every document.
@@ -603,7 +666,7 @@ async function sweep(
   // #1642: the pinned reader resolves from memory, so without this a text
   // sweep over a cold workspace held the loop for every document's masking.
   const yieldLoop = mode === "text" ? sweepYielder() : null;
-  for (const doc of all.value) {
+  for (const doc of docs) {
     if (yieldLoop !== null) await yieldLoop();
     // A closed request (issue #514) stops before the next document — checked
     // ahead of the budget so an abandoned sweep never logs as a slow one.
@@ -611,16 +674,16 @@ async function sweep(
     // Checked BEFORE the work, not after, and once per document rather than
     // inside the arms: what the budget must prevent is STARTING another
     // read-plus-extract cycle, which is the step that can block on a network.
-    // `all.value` is materialized, so what remains is exact.
+    // `docs` is materialized, so what remains is exact.
     if (Date.now() >= deadline) {
       increment("docs.search.sweep_budget_exhausted");
       console.error("[search] text sweep stopped at its budget", {
         ...(deps?.workspaceId !== undefined ? { workspaceId: deps.workspaceId } : {}),
         budget_ms: budgetMs,
         docs_searched: reached,
-        docs_not_searched: all.value.length - reached,
+        docs_not_searched: docs.length - reached,
       });
-      return { ok: true, value: { hits, notSearched: all.value.length - reached } };
+      return { ok: true, value: { hits, notSearched: docs.length - reached } };
     }
     reached += 1;
     if (mode === "name" || reader === null) {
@@ -733,12 +796,7 @@ async function sweep(
     }
 
     if (terms.length === 0) continue;
-    // Issue #514: the haystack is derived once per (path, content address) and
-    // shared by every later query — an unchanged document is never re-masked.
-    const hay = derivedFor("search.haystack", reader.scope, doc.path, sweepDoc.key, () => {
-      const derived = searchHaystack(content);
-      return { value: derived, bytes: derived.length * 2 };
-    });
+    const hay = cachedHaystack(reader, doc.path, sweepDoc.key, content);
     const matches = matchesInHaystack(hay, terms);
     if (matches.length === 0) continue;
     const offset = (matches[0] as { offset: number }).offset;
