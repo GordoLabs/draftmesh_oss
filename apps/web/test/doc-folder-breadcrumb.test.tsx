@@ -321,7 +321,9 @@ describe("doc bar breadcrumb: the reveal", () => {
       docsPages: fullDocsPage,
     });
 
-    // Nothing is expanded yet: the nested chain is collapsed on a plain boot.
+    // Opening the document opened its folders. Fold them: the reveal has to
+    // bring them back.
+    fireEvent.click(screen.getByRole("button", { name: "Collapse all folders" }));
     expect(visibleFolderPaths()).not.toContain("specs/api");
 
     await press(crumb("specs/api"));

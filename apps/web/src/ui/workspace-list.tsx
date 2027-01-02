@@ -42,6 +42,7 @@ import {
 import type { WorkspaceSummary } from "@draftmesh/contracts";
 import { workspaceDisplayName } from "../workspaces/workspace-label";
 import { formatRelativeTime } from "./relative-time";
+import { WorkspaceTile } from "./workspace-tile";
 
 /** One row as rendered: which group it sits in, and under which key. */
 interface SwitcherRow {
@@ -87,6 +88,10 @@ export interface WorkspaceListProps {
    * that render an unfiltered list).
    */
   totalCount?: number;
+  /** Mark the row Enter opens from the search field: the first that can open. */
+  markFirst?: boolean;
+  /** ArrowUp on the first row: back to the search field. */
+  onLeaveTop?: () => void;
 }
 
 /**
@@ -153,7 +158,7 @@ function CheckMark(): JSX.Element {
 }
 
 export function WorkspaceList(props: WorkspaceListProps): JSX.Element {
-  const { workspaces, selectedWs, onSelectWs } = props;
+  const { workspaces, selectedWs, onSelectWs, onLeaveTop } = props;
   const now = props.now ?? Date.now();
   const nodeRefs = useRef<Map<string, HTMLElement>>(new Map());
 
@@ -190,6 +195,7 @@ export function WorkspaceList(props: WorkspaceListProps): JSX.Element {
   const rows: SwitcherRow[] = [...recentRows, ...ownedRows, ...sharedRows];
 
   const [activeKey, setActiveKey] = useState<string>(rows[0]?.key ?? "");
+  const markedKey = props.markFirst === true ? rows.find((r) => isOpenable(r.summary))?.key : undefined;
   const rowKeys = rows.map((r) => r.key);
   const clampedActive = rowKeys.includes(activeKey) ? activeKey : (rowKeys[0] ?? "");
 
@@ -218,6 +224,8 @@ export function WorkspaceList(props: WorkspaceListProps): JSX.Element {
           if (prev) {
             setActiveKey(prev.key);
             nodeRefs.current.get(prev.key)?.focus();
+          } else {
+            onLeaveTop?.();
           }
           break;
         }
@@ -234,7 +242,7 @@ export function WorkspaceList(props: WorkspaceListProps): JSX.Element {
           break;
       }
     },
-    [rows, clampedActive, onSelectWs]
+    [rows, clampedActive, onSelectWs, onLeaveTop]
   );
 
   function renderRow(row: SwitcherRow): JSX.Element {
@@ -269,17 +277,16 @@ export function WorkspaceList(props: WorkspaceListProps): JSX.Element {
           title={workspace.path}
           // Board .prow: 40px minimum, 14px gutter, the selected row in the
           // accent tint rather than a gray that vanishes at a glance.
-          className={`flex min-h-[40px] w-full min-w-0 items-center gap-2.5 px-3.5 py-1.5 text-left text-[13px] focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-400 ${
+          data-dm-enter-opens={markedKey === row.key ? "" : undefined}
+          className={`flex min-h-[44px] w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-left text-[13px] focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-400 ${
             !interactive
               ? "cursor-not-allowed bg-zinc-50 text-zinc-400"
-              : isSelected
+              : isSelected || markedKey === row.key
                 ? "cursor-pointer bg-accent-100"
                 : "cursor-pointer hover:bg-zinc-100"
           }`}
         >
-          <span className="flex h-4 w-4 shrink-0 items-center justify-center">
-            {isSelected ? <CheckMark /> : null}
-          </span>
+          <WorkspaceTile ws={workspace.ws} name={name} className="h-7 w-7" />
           <span
             className={`min-w-0 truncate font-medium ${
               isSelected ? "text-accent-700" : "text-zinc-800"
@@ -315,6 +322,11 @@ export function WorkspaceList(props: WorkspaceListProps): JSX.Element {
           {opened !== "" ? (
             <span className="ml-auto shrink-0 text-[12px] text-zinc-500">{opened}</span>
           ) : null}
+          {isSelected ? (
+            <span className={`flex h-4 w-4 shrink-0 items-center justify-center ${opened === "" ? "ml-auto" : ""}`}>
+              <CheckMark />
+            </span>
+          ) : null}
         </button>
       </li>
     );
@@ -325,7 +337,7 @@ export function WorkspaceList(props: WorkspaceListProps): JSX.Element {
     return (
       <li
         role="presentation"
-        className="dm-section-label px-2.5 pb-1 pt-2.5"
+        className="dm-section-label px-2 pb-1 pt-2.5"
       >
         {text}
       </li>
@@ -333,7 +345,7 @@ export function WorkspaceList(props: WorkspaceListProps): JSX.Element {
   }
 
   return (
-    <ul role="listbox" aria-label="Workspaces" className="m-0 list-none p-0">
+    <ul role="listbox" aria-label="Workspaces" className="m-0 list-none px-1.5 py-0">
       {recentRows.length > 0 ? heading("Recent") : null}
       {recentRows.map(renderRow)}
       {ownedRows.length > 0 ? heading(`All workspaces · ${props.totalCount ?? workspaces.length}`) : null}

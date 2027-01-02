@@ -205,11 +205,24 @@ export function renameFailureMessage(failure: ListFailure, to: string): string {
   }
 }
 
+/** The path a document has after moving into `folder` ("" is the top level). */
+export function movedPath(from: string, folder: string): string {
+  return folder === "" ? fileNameOf(from) : `${folder}/${fileNameOf(from)}`;
+}
+
+/** "Moved plan.md to specs." and, when links moved, how many documents. */
+export function movedToast(from: string, to: string, updatedCount: number): string {
+  const folder = folderOfPath(to);
+  const head = `Moved ${fileNameOf(from)} to ${folder === "" ? "the top level" : folder}.`;
+  return updatedCount <= 0 ? head : `${head} ${linksUpdated(updatedCount)}`;
+}
+
+function linksUpdated(count: number): string {
+  return count === 1 ? "Links in 1 document were updated." : `Links in ${count} documents were updated.`;
+}
+
 /** D7: "Renamed plan.md to roadmap.md." and, when links moved, how many documents. */
 export function renamedToast(from: string, to: string, updatedCount: number): string {
   const head = `Renamed ${fileNameOf(from)} to ${fileNameOf(to)}.`;
-  if (updatedCount <= 0) return head;
-  return updatedCount === 1
-    ? `${head} Links in 1 document were updated.`
-    : `${head} Links in ${updatedCount} documents were updated.`;
+  return updatedCount <= 0 ? head : `${head} ${linksUpdated(updatedCount)}`;
 }

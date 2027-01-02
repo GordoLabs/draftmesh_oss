@@ -189,19 +189,11 @@ describe("copy link to folder", () => {
       expect(window.location.search).toContain("doc=");
     });
 
-    // Expand down to the folder by hand (no `dir` param on this boot). Scoped
-    // to the Files tree: with a document open, the doc bar's own breadcrumb
-    // (issue #312) carries these same segment labels, so an unscoped text
-    // query is ambiguous.
+    // The open document's own folders are open, so the row is there. Scoped to
+    // the Files tree: the doc bar's breadcrumb (issue #312) carries the same
+    // segment labels.
     const tree = await screen.findByRole("tree", { name: "Files" });
-    const specs = await within(tree).findByText("specs");
-    await act(async () => {
-      specs.click();
-    });
-    const api = await within(tree).findByText("api");
-    await act(async () => {
-      api.click();
-    });
+    await within(tree).findByText("api");
 
     const button = await openRowMenu("specs/api");
     await act(async () => {

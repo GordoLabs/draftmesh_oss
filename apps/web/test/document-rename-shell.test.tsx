@@ -165,8 +165,10 @@ describe("a caller with whole-workspace Edit", () => {
     const renameAt = rowItems.indexOf(rename as Element);
     const deleteAt = rowItems.indexOf(del as Element);
     expect(renameAt).toBeGreaterThanOrEqual(0);
-    expect(deleteAt).toBe(renameAt + 2);
-    expect(rowItems[renameAt + 1]?.getAttribute("role")).toBe("separator");
+    // Rename…, Move to…, then the separator that sets Delete… apart.
+    expect(rowItems[renameAt + 1]?.getAttribute("data-dm-move-doc")).toBe("a.md");
+    expect(deleteAt).toBe(renameAt + 3);
+    expect(rowItems[renameAt + 2]?.getAttribute("role")).toBe("separator");
     closeRowMenu(rowMenu);
 
     const docMenu = openDocumentMenu();

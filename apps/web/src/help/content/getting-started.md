@@ -8,7 +8,19 @@ This guide describes the DraftMesh server you are connected to. What you can do 
 
 Documents live in **workspaces**. A workspace is a set of documents saved in one store, such as a folder on the server or a bucket (see **Workspaces, storage and export**).
 
-Click the workspace name in the header to open the workspace switcher, then click a workspace to open it. Its landing page lists its folders and documents.
+Click the workspace name at the top of the **Files** pane to open the workspace switcher, then click a workspace to open it, or type part of its name and press `Enter`. While the pane is folded, the workspace name is in the header. A workspace's landing page lists its folders and documents.
+
+## Finding your way around the files
+
+The **Files** pane on the left lists the open workspace's folders and documents by title. It remembers the folders you left open and its width, and it always shows where the open document is.
+
+- **Filter files** narrows the list as you type, by title or file name. `Enter` opens the first match, `↓` moves into the list and `Esc` clears it. When nothing matches, it offers to search inside the documents instead.
+- **Pin to top** keeps a document above the list. Pins are yours alone and stay in this browser.
+- **View options** switches between document titles and file names, and between A to Z and recently opened first. Beside it, one button folds every folder.
+- **Right-click** a row (or press `Shift F10`) for everything you can do with it. `F2` renames a document.
+- **Drag** a document onto a folder to move it, or choose **Move to…**. Links to it from other documents in the workspace are updated, and **Undo** puts it back. Renaming and moving need edit access to the workspace.
+
+A number on a row counts what is waiting on you in that document.
 
 ## Creating your first document
 

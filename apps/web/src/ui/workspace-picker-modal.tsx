@@ -2,7 +2,8 @@
 //
 // Phase 1 left this a modal that did two jobs at once: pick a workspace, and
 // administer the list of them. Phase 2 keeps only the first. What you see now
-// is a 400px popover anchored under the header's workspace button, holding a
+// is a 360px popover anchored under the workspace button (at the top of the Files
+// pane, or in the header while that pane is folded), holding a
 // search field, a "Recent" group, and every workspace by name with when you
 // last opened it. It shows no kind word and no kind filter chips; a
 // workspace's kind shows in its landing page header — the switcher only switches.
@@ -28,6 +29,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type JSX,
@@ -71,10 +73,14 @@ export interface WorkspacePickerModalProps {
    * Omitted (or 0) renders no chip.
    */
   waitingCount?: number;
+  /** The button that opened it: the popover hangs under it. */
+  anchorRef?: { readonly current: HTMLElement | null };
+  /** Changes when that button moves, so the popover follows it. */
+  anchorPlace?: string;
 }
 
 export function WorkspacePickerModal(props: WorkspacePickerModalProps): JSX.Element {
-  const { workspacesStore, onSelectWs, onClose } = props;
+  const { workspacesStore, onSelectWs, onClose, anchorRef, anchorPlace } = props;
   const workspacesState = useWorkspaces(workspacesStore);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
@@ -90,6 +96,17 @@ export function WorkspacePickerModal(props: WorkspacePickerModalProps): JSX.Elem
    */
   const [recent] = useState(() => readRecentWorkspaces());
   const [now] = useState(() => Date.now());
+
+  // Before paint, so it never shows anywhere but under its button.
+  useLayoutEffect(() => {
+    const popover = dialogRef.current;
+    const anchor = anchorRef?.current?.getBoundingClientRect();
+    if (popover === null || anchor === undefined) return;
+    const left = Math.min(anchor.left, window.innerWidth - popover.offsetWidth - 8);
+    popover.style.left = `${Math.max(8, left)}px`;
+    popover.style.top = `${anchor.bottom + 4}px`;
+    popover.style.maxHeight = `calc(100vh - ${anchor.bottom + 16}px)`;
+  }, [anchorRef, anchorPlace]);
 
   // Remember the opener for the lifetime of this mounted modal.
   useEffect(() => {
@@ -167,6 +184,20 @@ export function WorkspacePickerModal(props: WorkspacePickerModalProps): JSX.Elem
     onClose();
   }
 
+  /** Down goes into the list; Enter opens the first match of what was typed. */
+  function handleSearchKeyDown(e: ReactKeyboardEvent<HTMLInputElement>): void {
+    const list = dialogRef.current?.querySelector('[role="listbox"]');
+    if (e.key === "ArrowDown") {
+      const row = list?.querySelector<HTMLElement>('button[tabindex="0"]');
+      if (row == null) return;
+      e.preventDefault();
+      row.focus();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      list?.querySelector<HTMLElement>("[data-dm-enter-opens]")?.click();
+    }
+  }
+
   /**
    * The search field filters by NAME substring, case-insensitively — the one
    * thing a person types into a switcher. It filters the rows, not the
@@ -223,6 +254,8 @@ export function WorkspacePickerModal(props: WorkspacePickerModalProps): JSX.Elem
         // and a heading that counted it would drop to "· 1" beside a single
         // match and quietly agree that one is all there is.
         totalCount={workspacesState.workspaces.length}
+        markFirst={needle !== ""}
+        onLeaveTop={() => searchRef.current?.focus()}
         {...(props.waitingCount !== undefined ? { waitingCount: props.waitingCount } : {})}
       />
     );
@@ -234,8 +267,8 @@ export function WorkspacePickerModal(props: WorkspacePickerModalProps): JSX.Elem
        and dimming the whole document to change workspace overstates the act.
        It still catches the outside click that closes it. */
     <div role="presentation" className="fixed inset-0 z-50" onClick={handleBackdropClick}>
-      {/* The popover. Board `.pop`: 400px, 16px radius, anchored just below
-          the 60px header and roughly under the workspace button. */}
+      {/* The popover. Its place comes from the button that opened it (above);
+          the classes are where it sits with no button to hang from. */}
       <div
         ref={dialogRef}
         role="dialog"
@@ -243,7 +276,7 @@ export function WorkspacePickerModal(props: WorkspacePickerModalProps): JSX.Elem
         aria-label="Switch workspace"
         tabIndex={-1}
         data-dm-workspace-switcher
-        className="absolute left-2 top-[62px] flex max-h-[calc(100vh-80px)] w-[400px] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xl sm:left-[196px]"
+        className="absolute left-2 top-[62px] flex max-h-[calc(100vh-80px)] w-[360px] max-w-[calc(100vw-1rem)] flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xl"
         onKeyDown={handleKeyDown}
         onMouseDown={handleDialogMouseDown}
         // Prevent the backdrop click from firing when clicking inside.
@@ -274,7 +307,8 @@ export function WorkspacePickerModal(props: WorkspacePickerModalProps): JSX.Elem
             aria-label="Find a workspace"
             placeholder="Find a workspace…"
             onChange={(e) => setQuery(e.target.value)}
-            className="min-w-0 flex-1 bg-transparent text-[13px] text-zinc-900 placeholder:text-zinc-500 focus:outline-none"
+            onKeyDown={handleSearchKeyDown}
+            className="dm-bare-input min-w-0 flex-1 bg-transparent text-[13px] text-zinc-900 placeholder:text-zinc-500 focus:outline-none"
           />
         </div>
 
