@@ -354,6 +354,8 @@ export function rowMatchesQuery(row: PaletteRow, query: string): boolean {
 }
 
 export interface CommandPaletteProps {
+  /** What the search field starts with. */
+  initialQuery?: string;
   /**
    * Legacy flat command list. Kept for callers that have not moved to
    * `sections`; rendered as a trailing "Other" group, and never destructive.
@@ -413,7 +415,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
   );
   const state = useSearch(store);
 
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(props.initialQuery ?? "");
   /**
    * The user's own selection, or null for "they haven't moved it".
    *

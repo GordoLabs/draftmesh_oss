@@ -90,6 +90,14 @@ import { addressForDoc, addressForHome } from "../workspaces/doc-address";
 import { documentTitleFor } from "../workspaces/document-title";
 import { useDocumentTitle } from "../workspaces/use-document-title";
 import { folderDisclosureKeys } from "../workspaces/doc-tree";
+import { useWarmDocTitles } from "../workspaces/warm-doc-titles";
+import {
+  readFilesPaneWidth,
+  readOpenFolders,
+  renamePinnedDoc,
+  writeFilesPaneWidth,
+  writeOpenFolders,
+} from "../workspaces/file-tree-prefs";
 import {
   navCanGoBack,
   navCanGoForward,
@@ -112,8 +120,8 @@ import { createWorkspaceMapStore, type WorkspaceMapStore } from "../workspaces/w
 import { BrandLogo } from "./brand-logo";
 import { NewWorkspaceDialog } from "./new-workspace-dialog";
 import { WorkspacePickerModal } from "./workspace-picker-modal";
-import { WorkspaceFileTree } from "./document-tree";
-import { PlusIcon } from "./icons";
+import { FilesExplorer } from "./files-explorer";
+import { WorkspaceTile } from "./workspace-tile";
 import { NewDocumentDialog, type NewDocumentCreated } from "./new-document-dialog";
 import { useDocumentDelete } from "./document-delete-layer";
 import { useDocumentRename } from "./document-rename-layer";
@@ -528,6 +536,12 @@ const INITIAL_FILES_PANE: FilesPaneState = {
   pinned: false,
   width: FILES_PANE_DEFAULT_WIDTH,
 };
+
+/** The pane as it starts: docked, at the width this browser last left it. */
+function initialFilesPane(): FilesPaneState {
+  const width = readFilesPaneWidth();
+  return width === null ? INITIAL_FILES_PANE : { ...INITIAL_FILES_PANE, width: clampFilesPaneWidth(width) };
+}
 
 function filesPanePresentation(s: FilesPaneState): FilesPanePresentation {
   if (s.intent === "closed") return "user";
@@ -947,6 +961,15 @@ function ShellBody(props: {
   telemetry?: Telemetry;
   currentPrincipal?: CurrentPrincipal | null;
   onToggle: (key: string) => void;
+  /** Fold every folder of the selected workspace. */
+  onCollapseAllFolders: () => void;
+  /** Move a document to another folder; absent with `onRenameDoc`. */
+  onMoveDoc?: (ws: string, path: string, folder: string) => void;
+  onRequestMoveDoc?: (ws: string, path: string) => void;
+  /** Open search with a query already typed. */
+  onSearchText: (query: string) => void;
+  /** The workspace button, when it belongs at the top of the Files pane; else null. */
+  workspaceButton: JSX.Element | null;
   onOpenDoc: (ws: string, path: string) => void;
   /**
    * #313 D2: the deep link behind each document row's "Open in a new tab"
@@ -1069,8 +1092,8 @@ function ShellBody(props: {
 
   // ---------------------------------------------------------------------------
   // Files pane (#759). The state — presentation and width — is ProtectedShell's
-  // `filesPane` reducer; ShellBody only renders it. Session-only view state:
-  // never persisted, never restored.
+  // `filesPane` reducer; ShellBody only renders it. The width is remembered by
+  // this browser; folded or not is session-only.
   // ---------------------------------------------------------------------------
   const filesPresentation = filesPanePresentation(props.filesPane);
   const filesPaneWidth = props.filesPane.width;
@@ -1236,18 +1259,30 @@ function ShellBody(props: {
   // ---------------------------------------------------------------------------
   // Files section content — per selected workspace
   // ---------------------------------------------------------------------------
+  const waitingByDoc = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const row of props.waitingRows) counts.set(row.docPath, (counts.get(row.docPath) ?? 0) + 1);
+    return counts;
+  }, [props.waitingRows]);
   let filesSectionContent: JSX.Element;
   if (props.selectedWs === null) {
     filesSectionContent = (
-      <p className="px-3 py-2 text-[12px] text-zinc-400">Select a workspace</p>
+      <p className="px-3 py-2 text-[12px] text-zinc-500">Select a workspace</p>
     );
   } else {
     const filesStore = props.treeStore.ensureWorkspace(props.selectedWs);
     filesSectionContent = (
-      <>
-        <WorkspaceFileTree
+        <FilesExplorer
           ws={props.selectedWs}
           store={filesStore}
+          scrollRef={filesScrollRef}
+          waiting={waitingByDoc}
+          onCollapseAll={props.onCollapseAllFolders}
+          onSearchText={props.onSearchText}
+          {...(props.canCreateDoc ? { onNewDocument: () => props.onNewDocument(openDocFolder) } : {})}
+          {...(props.onOpenDeletedFiles !== undefined ? { onOpenDeletedFiles: props.onOpenDeletedFiles } : {})}
+          {...(props.onMoveDoc !== undefined ? { onMoveDoc: props.onMoveDoc } : {})}
+          {...(props.onRequestMoveDoc !== undefined ? { onRequestMove: props.onRequestMoveDoc } : {})}
           expanded={props.expanded}
           selectedDoc={props.selectedDoc}
           onToggle={props.onToggle}
@@ -1276,7 +1311,7 @@ function ShellBody(props: {
           {...(props.canCreateDoc
             ? { onNewDocumentHere: (_ws: string, folderPath: string) => props.onNewDocument(folderPath) }
             : {})}
-        />
+        >
         {/* "Copy link to folder" confirmation — auto-clears after 3s,
             matching document-view.tsx's section-link status timing. */}
         {props.copyFolderLinkMessage !== null ? (
@@ -1290,13 +1325,7 @@ function ShellBody(props: {
           </p>
         ) : null}
 
-        {/* #406 Phase 3: the manual-copy fallback that used to hang here, at
-            the BOTTOM of the pane, is gone. It renders under the row whose
-            link it holds now (document-tree.tsx's CopyLinkFallback) — a strip
-            400px away from the gesture that produced it read as a pane-level
-            error, and with the leaf rows now offering "Copy link" too it could
-            not have said which row it was about. */}
-      </>
+        </FilesExplorer>
     );
   }
 
@@ -1383,67 +1412,29 @@ function ShellBody(props: {
           }}
           onKeyDown={handleFilesKeyDown}
         >
-          <div className="flex shrink-0 items-center justify-between px-3 pt-3 pb-1.5">
-            <span className="dm-section-label">
-              Files
-            </span>
-            <div className="flex shrink-0 items-center gap-0.5">
-              {/* storage#90: PERSISTENT, never hover-gated. A control that has
-                  to be discovered by hovering has not been placed, it has been
-                  hidden — which is the finding this button answers. Prefilled
-                  with the open document's folder, so "new doc next to this
-                  one" needs no second decision. */}
-              {props.canCreateDoc && props.selectedWs !== null ? (
-                <button
-                  type="button"
-                  data-testid="files-new-document"
-                  aria-label="New document"
-                  title="New document"
-                  onClick={() => props.onNewDocument(openDocFolder)}
-                  className="shrink-0 rounded p-1 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
-                >
-                  <PlusIcon className="h-3.5 w-3.5" />
-                </button>
-              ) : null}
-              {/* #1648: the way to what was deleted from this workspace. The
-                  spec places it in "the workspace's row menu"; this pane shows
-                  one workspace and has no such row, so it sits here, beside
-                  the workspace's other act. Absent unless the host has
-                  document delete and the caller edits the whole workspace. */}
-              {props.onOpenDeletedFiles !== undefined && props.selectedWs !== null ? (
-                <button
-                  type="button"
-                  data-testid="files-deleted-files"
-                  aria-label="Deleted files…"
-                  title="Deleted files…"
-                  aria-haspopup="dialog"
-                  onClick={props.onOpenDeletedFiles}
-                  className="shrink-0 rounded p-1 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
-                >
-                  <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M2.5 4.5h11M6.5 4.5V3h3v1.5M4 4.5l.6 8.5h6.8l.6-8.5M6.7 7v3.5M9.3 7v3.5" />
-                  </svg>
-                </button>
-              ) : null}
-              <button
-                type="button"
-                aria-expanded={true}
-                aria-controls={FILES_REGION_ID}
-                aria-label="Collapse Files"
-                onClick={props.onCollapseFiles}
-                className="shrink-0 rounded p-1 text-zinc-400 hover:bg-zinc-200 hover:text-zinc-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
-              >
-                <span aria-hidden="true">◀</span>
-              </button>
+          <div className="flex shrink-0 items-center gap-1 px-2.5 pb-1 pt-2.5">
+            <div className="flex min-w-0 flex-1">
+              {props.workspaceButton ?? (
+                <span className="truncate px-1 text-[14px] font-semibold text-zinc-800">
+                  {props.selectedWorkspaceName}
+                </span>
+              )}
             </div>
+            <button
+              type="button"
+              aria-expanded={true}
+              aria-controls={FILES_REGION_ID}
+              aria-label="Collapse Files"
+              title="Collapse Files"
+              onClick={props.onCollapseFiles}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-zinc-500 hover:bg-zinc-200 hover:text-zinc-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400"
+            >
+              <svg aria-hidden="true" viewBox="0 0 16 16" className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M3.5 2.5h9a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-9a1 1 0 0 1 1-1ZM6.3 2.5v11M11 6 9 8l2 2" />
+              </svg>
+            </button>
           </div>
-          <div ref={filesScrollRef} className="dm-scroll min-h-0 flex-1 overflow-y-auto">
-            {/* UI review 2026-08-02: the pane header above already says
-                "Files" — the old inner "Files" disclosure doubled the label
-                for a pane with exactly one section. Content renders directly;
-                the pane-level collapse is the disclosure. */}
-            <div className="pb-2">{filesSectionContent}</div>
-          </div>
+          {filesSectionContent}
           {/* Horizontal resize handle — a ~4px hit area straddling the pane's
               right border. Pointer events (with capture, so a fast drag that
               leaves the element keeps tracking) plus ArrowLeft/ArrowRight for
@@ -1825,8 +1816,8 @@ export function ProtectedShell(props: {
   // never reads a stale state), emits the transition's telemetry OUTSIDE any
   // reducer or updater (StrictMode double-invokes those), then dispatches.
   // ---------------------------------------------------------------------------
-  const [filesPane, dispatchFilesPane] = useReducer(filesPaneReducer, INITIAL_FILES_PANE);
-  const filesPaneRef = useRef<FilesPaneState>(INITIAL_FILES_PANE);
+  const [filesPane, dispatchFilesPane] = useReducer(filesPaneReducer, null, initialFilesPane);
+  const filesPaneRef = useRef<FilesPaneState>(filesPane);
   const telemetryRef = useRef(props.telemetry);
   telemetryRef.current = props.telemetry;
   /** The last header fit report; null when nothing is measured (no document). */
@@ -1967,6 +1958,14 @@ export function ProtectedShell(props: {
     target?.focus();
   }, [focusFilesTreeRequest]);
 
+  // The width a person settled on, kept once the drag is over.
+  const settledWidthRef = useRef(filesPane.width);
+  useEffect(() => {
+    if (filesDragging || settledWidthRef.current === filesPane.width) return;
+    settledWidthRef.current = filesPane.width;
+    writeFilesPaneWidth(filesPane.width);
+  }, [filesPane.width, filesDragging]);
+
   const filesPresentationNow = filesPanePresentation(filesPane);
   const filesCanYield = filesPresentationNow === "docked" && !focusInFiles && !filesDragging;
   const filesPaneMax =
@@ -1975,8 +1974,35 @@ export function ProtectedShell(props: {
       : FILES_PANE_MAX_WIDTH;
 
   // Folder disclosure keys: `${ws}::folder::${folderPath}` form prevents
-  // cross-workspace bleed (NFR §66). Session-only, never persisted.
+  // cross-workspace bleed (NFR §66). This browser remembers each workspace's
+  // open folders; they are added back when the workspace is selected.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [restoredWs, setRestoredWs] = useState<string | null>(null);
+  const openFolders = useCallback((ws: string, folderPaths: readonly string[]): void => {
+    setExpanded((prev) => {
+      const missing = folderPaths
+        .flatMap((folderPath) => folderDisclosureKeys(ws, folderPath))
+        .filter((key) => !prev.has(key));
+      return missing.length === 0 ? prev : new Set([...prev, ...missing]);
+    });
+  }, []);
+  useEffect(() => {
+    if (selectedWs === null) return;
+    const prefix = `${selectedWs}::folder::`;
+    const paths = readOpenFolders(selectedWs);
+    setExpanded((prev) => (paths.length === 0 ? prev : new Set([...prev, ...paths.map((path) => prefix + path)])));
+    setRestoredWs(selectedWs);
+  }, [selectedWs]);
+  useEffect(() => {
+    // Never before the restore above has been applied: that would save the
+    // empty set over what was remembered.
+    if (selectedWs === null || restoredWs !== selectedWs) return;
+    const prefix = `${selectedWs}::folder::`;
+    writeOpenFolders(
+      selectedWs,
+      [...expanded].filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length))
+    );
+  }, [expanded, selectedWs, restoredWs]);
 
   // Issue #312: a pending doc-bar breadcrumb reveal, handed down to
   // WorkspaceFileTree. Nonce-keyed rather than value-compared: pressing the
@@ -2119,6 +2145,7 @@ export function ProtectedShell(props: {
   // Workspace-picker modal open/close state. The header and first-run action
   // can open it; the modal itself closes on select / Esc / backdrop.
   const [wsPickerOpen, setWsPickerOpen] = useState(false);
+  const workspaceButtonRef = useRef<HTMLButtonElement | null>(null);
   // Which of the two dialogs is open: the switcher, or the guided "New
   // workspace" dialog (issue #531), from scratch or from a zip. One replaces the other, never both. Every
   // close path returns this to "switch" (the effect below), so a later open
@@ -2137,6 +2164,8 @@ export function ProtectedShell(props: {
 
   // SEARCH Phase B: Cmd/Ctrl-K command palette.
   const [paletteOpen, setPaletteOpen] = useState(false);
+  /** What search opens with: the file filter hands over what was typed there. */
+  const [paletteQuery, setPaletteQuery] = useState("");
   /**
    * Epic #406: the open document's GATED verbs, published by DocumentView's
    * header through `onRegisterCommands`.
@@ -2260,6 +2289,9 @@ export function ProtectedShell(props: {
     prefetch();
     return () => { unsubscribe(); cancel(); };
   }, [activeWs, treeStore]);
+
+  // The landing page reads the map itself.
+  useWarmDocTitles(treeStore, props.request, landingOnScreen || grantFallbackDoc !== null ? null : activeWs);
 
   // SEARCH Phase B: the drained doc list the palette ranks names against.
   // Deliberately gated on `paletteOpen` — useWorkspaceDocs calls
@@ -3326,6 +3358,18 @@ export function ProtectedShell(props: {
     setCopyLinkFallback((prev) => (prev !== null && prev.ws !== selectedWs ? null : prev));
   }, [selectedWs]);
 
+  // However a document was opened (search, a link, Back), its row is on screen.
+  const openDocPath = selectedDoc?.path ?? null;
+  const openDocWs = selectedDoc?.ws ?? null;
+  useEffect(() => {
+    if (openDocPath !== null && openDocWs !== null) openFolders(openDocWs, [folderOf(openDocPath)]);
+  }, [openDocWs, openDocPath, openFolders]);
+
+  function onCollapseAllFolders(): void {
+    const prefix = `${selectedWs}::folder::`;
+    setExpanded((prev) => new Set([...prev].filter((key) => !key.startsWith(prefix))));
+  }
+
   function onToggle(key: string): void {
     setExpanded((prev) => {
       const next = new Set(prev);
@@ -3618,6 +3662,7 @@ export function ProtectedShell(props: {
       }
       if (document.querySelector('[role="dialog"][aria-modal="true"]') !== null) return;
       e.preventDefault();
+      setPaletteQuery("");
       setPaletteOpen(true);
     }
     document.addEventListener("keydown", handleKeyDown);
@@ -3941,7 +3986,12 @@ export function ProtectedShell(props: {
     request: props.request,
     openDoc: selectedDoc,
     guard: deleteGuardRef,
+    foldersOf: (ws) => {
+      const state = treeStore.getWorkspace(ws)?.getState();
+      return state?.status === "loaded" ? folderPathsOf(state.docs) : [];
+    },
     onRenamed: (ws, from, to, wasOpen) => {
+      renamePinnedDoc(ws, from, to);
       refreshWorkspaceDocs(ws);
       // Every Back/Forward step and the Recent lane follow the new name, so
       // none of them lands on the dead path.
@@ -4290,6 +4340,66 @@ export function ProtectedShell(props: {
     });
   }
 
+  /**
+   * The workspace button: the ONLY workspace switcher. It sits at the top of the
+   * docked Files pane, because what it changes is the list under it, and in the
+   * header while that pane is folded, floating or covered by Settings. One
+   * element either way, so every "switch workspace" path finds the same one.
+   */
+  const workspaceButtonInPane = filesPresentationNow === "docked" && settingsSection === null;
+  const workspaceButton = (
+    <button
+      ref={workspaceButtonRef}
+      type="button"
+      data-testid="header-workspace-trigger"
+      aria-haspopup="dialog"
+      aria-expanded={wsPickerOpen && wsPickerMode === "switch"}
+      onClick={() => setWsPickerOpen(true)}
+      title={selectedWorkspacePath ?? undefined}
+      /* #406 Phase 2: the badge is aria-hidden and the count reaches
+         assistive tech through an explicit label instead, so the button's
+         accessible name at zero is the workspace's name alone. */
+      {...(showWaitingOnWorkspaceButton && waitingCount > 0
+        ? { "aria-label": `${selectedWorkspaceName ?? "Open workspace"}, ${waitingCount} waiting` }
+        : {})}
+      className={`flex min-w-0 items-center gap-2 rounded-lg font-semibold text-zinc-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${
+        workspaceButtonInPane
+          ? "h-9 w-full px-1.5 text-[14px] hover:bg-zinc-200/60"
+          : "h-8 max-w-[9rem] shrink border border-zinc-200 bg-zinc-50 px-1.5 text-[12px] hover:border-zinc-300 hover:bg-zinc-100 sm:max-w-[14rem] sm:shrink-0"
+      }`}
+    >
+      {selectedWs !== null ? (
+        <WorkspaceTile
+          ws={selectedWs}
+          name={selectedWorkspaceName ?? ""}
+          className={workspaceButtonInPane ? "h-6 w-6" : "h-5 w-5 !text-[11px]"}
+        />
+      ) : null}
+      <span className="min-w-0 truncate">{selectedWorkspaceName ?? "Open workspace"}</span>
+      {showWaitingOnWorkspaceButton && waitingCount > 0 ? (
+        <span
+          aria-hidden="true"
+          data-testid="header-workspace-waiting"
+          className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-blue-600 px-1.5 text-[11px] font-bold tabular-nums text-white"
+        >
+          {waitingCount}
+        </span>
+      ) : null}
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 16 16"
+        className={`h-3.5 w-3.5 shrink-0 text-zinc-500 ${workspaceButtonInPane ? "ml-auto" : ""}`}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="m5 6 3-3 3 3M5 10l3 3 3-3" />
+      </svg>
+    </button>
+  );
+
   return (
     <main data-testid="protected-shell" className="flex h-screen flex-col overflow-hidden bg-zinc-50 text-zinc-900 focus:outline-none">
       {/* The header/body boundary is a hairline of ink (`border-divider`), like
@@ -4339,54 +4449,8 @@ export function ProtectedShell(props: {
           )}
           <span className="sr-only">DraftMesh</span>
         </h1>
-        {/* Workspace button: the ONLY workspace switcher now that the rail is
-            gone. Shows the selected workspace's folder name, or an invitation
-            when nothing is selected; opens the modal picker (open-only — the
-            modal owns every close path). */}
-        <button
-          type="button"
-          data-testid="header-workspace-trigger"
-          aria-haspopup="dialog"
-          aria-expanded={wsPickerOpen && wsPickerMode === "switch"}
-          onClick={() => setWsPickerOpen(true)}
-          title={selectedWorkspacePath ?? undefined}
-          /* #406 Phase 2: the badge is aria-hidden and the count reaches
-             assistive tech through an explicit label instead — so the button's
-             accessible name at zero is byte-identical to Phase 1's, which is
-             what 61 test files and every "switch workspace" habit rely on. */
-          {...(showWaitingOnWorkspaceButton && waitingCount > 0
-            ? {
-                "aria-label": `${selectedWorkspaceName ?? "Open workspace"}, ${waitingCount} waiting`,
-              }
-            : {})}
-          className="flex h-7 min-w-0 shrink max-w-[9rem] items-center gap-1.5 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 text-[12px] font-medium text-zinc-700 hover:border-zinc-300 hover:bg-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 sm:shrink-0 sm:max-w-[14rem]"
-        >
-          <svg
-            aria-hidden="true"
-            viewBox="0 0 16 16"
-            className="h-3.5 w-3.5 shrink-0 text-zinc-400"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-          >
-            <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.2l1.3 1.6h5.5A1.5 1.5 0 0 1 14 6.1v5.4A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z" />
-          </svg>
-          <span className="min-w-0 truncate">
-            {selectedWorkspaceName ?? "Open workspace"}
-          </span>
-          {showWaitingOnWorkspaceButton && waitingCount > 0 ? (
-            <span
-              aria-hidden="true"
-              data-testid="header-workspace-waiting"
-              className="flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-blue-600 px-1.5 text-[11px] font-bold tabular-nums text-white"
-            >
-              {waitingCount}
-            </span>
-          ) : null}
-          <span aria-hidden="true" className="shrink-0 text-[9px] text-zinc-400">
-            ▾
-          </span>
-        </button>
+        {/* The workspace button, here only while the Files pane is not docked. */}
+        {workspaceButtonInPane ? null : workspaceButton}
         {/* #406 Phase 3: HOME. This used to be "Map", which named a view — and
             the landing is now one page with a secondary Workspace map view
             (#773; its entry sits in the landing's own header), so the header
@@ -4459,7 +4523,10 @@ export function ProtectedShell(props: {
           <button
             type="button"
             data-testid="header-search-trigger"
-            onClick={() => setPaletteOpen(true)}
+            onClick={() => {
+              setPaletteQuery("");
+              setPaletteOpen(true);
+            }}
             aria-label="Search or jump to"
             className="flex h-7 min-w-11 max-w-md items-center justify-center gap-2 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 text-[12px] text-zinc-500 hover:border-zinc-300 hover:bg-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 sm:w-full sm:justify-start"
           >
@@ -4608,7 +4675,12 @@ export function ProtectedShell(props: {
         {...(documentDelete.offered ? { onDeleteDoc: documentDelete.requestDelete } : {})}
         {...(documentDelete.listOffered ? { onOpenDeletedFiles: documentDelete.openDeletedFiles } : {})}
         {...(canCreateDoc
-          ? { onRenameDoc: documentRename.requestRename, onRenameOpenDocument: documentRename.requestRename }
+          ? {
+              onRenameDoc: documentRename.requestRename,
+              onRenameOpenDocument: documentRename.requestRename,
+              onMoveDoc: documentRename.moveDocument,
+              onRequestMoveDoc: documentRename.requestMove,
+            }
           : {})}
         deletedFilesAuthority={selectedDeletedFiles}
         /* Always wired, and inert on their own: DocumentView registers its
@@ -4664,6 +4736,12 @@ export function ProtectedShell(props: {
         grantFallbackOpen={grantFallbackDoc !== null}
         onSelectWorkspace={onSelectWs}
         onToggle={onToggle}
+        onCollapseAllFolders={onCollapseAllFolders}
+        onSearchText={(query) => {
+          setPaletteQuery(query);
+          setPaletteOpen(true);
+        }}
+        workspaceButton={workspaceButtonInPane ? workspaceButton : null}
         onOpenDoc={onOpenDoc}
         {...(typeof window === "undefined" ? {} : { docHref: docDeepLinkHref })}
         onNavigateDoc={onNavigateDoc}
@@ -4695,6 +4773,8 @@ export function ProtectedShell(props: {
         <WorkspacePickerModal
           workspacesStore={workspacesStore}
           selectedWs={selectedWs}
+          anchorRef={workspaceButtonRef}
+          anchorPlace={workspaceButtonInPane ? "pane" : "header"}
           // #406 Phase 2: the SAME number the header's workspace badge shows,
           // from the same one-per-workspace sweep — the switcher rides it on
           // the current row so "N waiting" reads identically wherever it
@@ -4762,6 +4842,7 @@ export function ProtectedShell(props: {
       {paletteOpen ? (
         <CommandPalette
           ws={activeWs}
+          initialQuery={paletteQuery}
           docs={paletteDocs}
           docsLoading={paletteDocsLoading}
           request={props.request}

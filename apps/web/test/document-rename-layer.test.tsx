@@ -51,6 +51,7 @@ function mount(
     request,
     openDoc: over.open === true ? { ws: WS, path: "a.md" } : null,
     guard,
+    foldersOf: () => ["specs"],
     onRenamed,
   };
   function Shell(): JSX.Element {
@@ -59,6 +60,9 @@ function mount(
       <div>
         <button type="button" onClick={() => rename.requestRename(WS, "a.md")}>
           ask rename
+        </button>
+        <button type="button" onClick={() => rename.requestMove(WS, "a.md")}>
+          ask move
         </button>
         {rename.layer}
       </div>
@@ -186,5 +190,43 @@ describe("useDocumentRename", () => {
       vi.advanceTimersByTime(RENAME_TOAST_MS + 50);
     });
     expect(document.querySelector("[data-dm-rename-toast]")).toBeNull();
+  });
+
+  it("moves the open document to the chosen folder, and Undo moves it back", async () => {
+    const { events, calls, onRenamed } = mount(
+      [
+        http.get(DOC, () => docRead({ versionId: "v7" })),
+        http.get("*/v1/workspaces/:ws/docs/specs/a.md", () => docRead({ versionId: "v8" })),
+        http.post(RENAME, () => json({ versionId: "v8", updated: ["b.md"], skipped: [] })),
+      ],
+      { open: true }
+    );
+    fireEvent.click(screen.getByText("ask move"));
+    // Asking holds nothing: the move itself does, once a folder is chosen.
+    expect(events).toEqual([]);
+    fireEvent.change(screen.getByRole("combobox", { name: "Folder" }), { target: { value: "specs" } });
+    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(onRenamed).toHaveBeenCalledWith(WS, "a.md", "specs/a.md", true));
+    expect(events).toEqual([true, "flush", "renamed"]);
+    const toast = (): string => document.querySelector("[data-dm-rename-toast]")?.textContent ?? "";
+    await waitFor(() => expect(toast()).toContain("Moved a.md to specs. Links in 1 document were updated."));
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(toast()).toContain("Moved a.md to the top level."));
+    expect(onRenamed).toHaveBeenLastCalledWith(WS, "specs/a.md", "a.md", false);
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(calls.filter((c) => c.method === "POST")).toHaveLength(2);
+  });
+
+  it("a refused move releases the hold and says why", async () => {
+    const { events, onRenamed } = mount(
+      [http.get(DOC, () => docRead()), http.post(RENAME, () => envelopeResponse("bad_request", 400))],
+      { open: true }
+    );
+    fireEvent.click(screen.getByText("ask move"));
+    fireEvent.change(screen.getByRole("combobox", { name: "Folder" }), { target: { value: "specs" } });
+    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(document.querySelector("[data-dm-rename-toast]")?.getAttribute("role")).toBe("alert"));
+    expect(events).toEqual([true, "flush", false]);
+    expect(onRenamed).not.toHaveBeenCalled();
   });
 });

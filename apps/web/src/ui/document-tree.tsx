@@ -53,11 +53,15 @@
 
 import {
   Fragment,
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
+  type DragEvent,
   type JSX,
   type KeyboardEvent,
   type ReactNode,
@@ -67,13 +71,22 @@ import { docFormatForPath } from "@draftmesh/contracts";
 import type { DocTreeStore } from "../workspaces/doc-tree-store";
 import type { DocsStore } from "../workspaces/docs-store";
 import { useDocs } from "../workspaces/use-docs";
-import { buildDocTree, visibleNodes, type TreeFolderNode, type TreeLeafNode, type TreeNode } from "../workspaces/doc-tree";
+import {
+  buildDocTree,
+  fileNameOfPath,
+  filterDocs,
+  visibleNodes,
+  type TreeFolderNode,
+  type TreeLeafNode,
+  type TreeNode,
+} from "../workspaces/doc-tree";
+import type { FileTreeLabels } from "../workspaces/file-tree-prefs";
+import { HighlightedText, queryWords } from "./highlighted-text";
 import { workspaceDisplayName } from "../workspaces/workspace-label";
 import {
   BracesIcon,
   DocIcon,
   DriveIcon,
-  FolderIcon,
   GlobeIcon,
 } from "./icons";
 import {
@@ -106,6 +119,99 @@ import {
 // Arrow keys INSIDE the menu deliberately do NOT bubble — the exact inverse of
 // the old row buttons, where arrows bubbled so a keyboard user tabbing onto a
 // link was not stranded on it. A menu is not a place you pass through.
+
+// ---------------------------------------------------------------------------
+// What the Files pane adds to a row
+// ---------------------------------------------------------------------------
+//
+// Read by the rows through a context rather than threaded as props: FolderNode
+// is recursive, and every one of these would pass through it unchanged. The
+// defaults draw the plain tree.
+
+export interface TreeRowExtras {
+  /** What a document's row shows: its title, or its file name. */
+  labels: FileTreeLabels;
+  /** The words of the pane's filter, marked in the rows that match. */
+  filterWords: readonly string[];
+  pinned: ReadonlySet<string>;
+  /** Omitted: no "Pin" item. */
+  onTogglePin?: (path: string) => void;
+  /** Move a document into a folder ("" is the top level). Omitted: rows can't be dragged. */
+  onMoveDoc?: (ws: string, path: string, folder: string) => void;
+  /** "Move to…": ask for the folder. Omitted: no such item. */
+  onRequestMove?: (ws: string, path: string) => void;
+  /** How many things in each document are waiting on this person. */
+  waiting: ReadonlyMap<string, number>;
+}
+
+const NO_EXTRAS: TreeRowExtras = {
+  labels: "names",
+  filterWords: [],
+  pinned: new Set(),
+  waiting: new Map(),
+};
+
+export const TreeRowExtrasContext = createContext<TreeRowExtras>(NO_EXTRAS);
+
+/** The drag in progress: what is held, and the folder it is over. */
+interface TreeDrag {
+  over: string | null;
+  start: (e: DragEvent<HTMLElement>, path: string) => void;
+  end: () => void;
+  /** Handlers that make an element a way into `folder`. */
+  into: (folder: string) => {
+    onDragOver: (e: DragEvent<HTMLElement>) => void;
+    onDrop: (e: DragEvent<HTMLElement>) => void;
+  };
+}
+
+const TreeDragContext = createContext<TreeDrag | null>(null);
+
+/** The text of a document's row. A missing or blank title falls back to the file name. */
+export function treeLabel(doc: { path: string; title?: string }, name: string, labels: FileTreeLabels): string {
+  const title = labels === "titles" ? doc.title?.trim() : undefined;
+  return title === undefined || title === "" ? name : title;
+}
+
+const parentFolder = (path: string): string => {
+  const cut = path.lastIndexOf("/");
+  return cut === -1 ? "" : path.slice(0, cut);
+};
+
+function WaitingBadge(props: { id: string; count: number }): JSX.Element {
+  const label = `${props.count} waiting on you`;
+  return (
+    <span
+      id={props.id}
+      role="img"
+      aria-label={label}
+      title={label}
+      data-dm-row-waiting=""
+      className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center self-center rounded-full bg-accent-200 px-1.5 text-[11px] font-semibold tabular-nums text-accent-700"
+    >
+      {props.count}
+    </span>
+  );
+}
+
+/** One faint line per ancestor, under that ancestor's chevron. */
+function IndentGuides(props: { level: number }): JSX.Element | null {
+  if (props.level <= 1) return null;
+  return (
+    <>
+      {Array.from({ length: props.level - 1 }, (_, i) => (
+        <span
+          key={i}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-0 w-px bg-zinc-200"
+          style={{ left: `${i * 14 + 14}px` }}
+        />
+      ))}
+    </>
+  );
+}
+
+const rowIndent = (level: number): { paddingLeft: string } => ({ paddingLeft: `${(level - 1) * 14 + 7}px` });
 
 /** One row of the "⋯" menu. `href` makes it a link, otherwise a button. */
 interface RowMenuItem {
@@ -141,7 +247,7 @@ function MoreIcon(props: { className?: string }): JSX.Element {
 }
 
 const ROW_MENU_BUTTON_CLASSES =
-  "ml-auto inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-md text-zinc-500 transition-opacity hover:bg-zinc-200 hover:text-zinc-900 focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400";
+  "ml-auto inline-flex h-[22px] shrink-0 overflow-hidden items-center justify-center rounded-md text-zinc-500 transition-opacity hover:bg-zinc-200 hover:text-zinc-900 focus:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400";
 
 function RowMenuButton(props: {
   /** The row's display name — the button is named after it. */
@@ -184,8 +290,9 @@ function RowMenuButton(props: {
       // it — hidden rather than placed, the finding this control replaced.
       className={`${ROW_MENU_BUTTON_CLASSES} ${
         props.open
-          ? "opacity-100"
-          : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+          ? "w-[22px] opacity-100"
+          : // No width while hidden, so a long title gets the whole row.
+            "w-0 opacity-0 group-hover:w-[22px] group-hover:opacity-100 group-focus-within:w-[22px] group-focus-within:opacity-100"
       }`}
     >
       <MoreIcon className="h-3.5 w-3.5" />
@@ -204,12 +311,38 @@ function RowMenu(props: {
    * or a test that fires both ever sees it.
    */
   ownerRef: React.MutableRefObject<HTMLButtonElement | null>;
+  /** Where a right-click asked for the menu; null hangs it under the "⋯". */
+  at: { x: number; y: number } | null;
   /** `true` ⇒ put focus back on the row (Escape, or an item was chosen). */
   onClose: (returnFocusToRow: boolean) => void;
 }): JSX.Element {
-  const { items, onClose, ownerRef } = props;
+  const { items, onClose, ownerRef, at } = props;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<Map<number, HTMLElement>>(new Map());
+
+  // Fixed, so the pane's scroller never clips it, and turned upward when there
+  // is no room below. Measured before paint, and before the focus effect.
+  useLayoutEffect(() => {
+    const menu = containerRef.current;
+    if (menu === null) return;
+    const size = menu.getBoundingClientRect();
+    const owner = ownerRef.current?.getBoundingClientRect();
+    const below = at?.y ?? (owner === undefined ? 0 : owner.bottom + 2);
+    const above = at?.y ?? (owner === undefined ? 0 : owner.top - 2);
+    const left = at?.x ?? (owner === undefined ? 0 : owner.right - size.width);
+    const top = below + size.height > window.innerHeight - 8 ? above - size.height : below;
+    menu.style.left = `${Math.max(8, Math.min(left, window.innerWidth - size.width - 8))}px`;
+    menu.style.top = `${Math.max(8, top)}px`;
+  }, [at, ownerRef]);
+
+  // The row it belongs to moves away under a scroll, so the menu goes too.
+  useEffect(() => {
+    const onScroll = (e: Event): void => {
+      if (e.target instanceof Node && e.target.contains(ownerRef.current)) onClose(false);
+    };
+    document.addEventListener("scroll", onScroll, true);
+    return () => document.removeEventListener("scroll", onScroll, true);
+  }, [onClose, ownerRef]);
 
   // Opening a menu moves focus into it — otherwise the keyboard user who
   // pressed Shift+F10 is left standing on a row with an open menu they cannot
@@ -281,7 +414,7 @@ function RowMenu(props: {
       ref={containerRef}
       role="menu"
       aria-label={`Actions for ${props.name}`}
-      className="absolute right-1 top-full z-20 mt-0.5 min-w-[180px] rounded-lg border border-zinc-200 bg-white py-1 shadow-lg"
+      className="fixed z-50 min-w-[190px] rounded-lg border border-zinc-200 bg-white py-1 shadow-lg"
     >
       {items.map((item, index) => {
         // The row's own data hook (`data-dm-copy-folder-link`, …) travels with
@@ -458,12 +591,34 @@ function LeafRow(props: LeafRowProps): JSX.Element {
     onDismissCopyLinkFallback,
   } = props;
   const doc = node.doc;
+  const extras = useContext(TreeRowExtrasContext);
+  const drag = useContext(TreeDragContext);
+  const label = treeLabel(doc, node.name, extras.labels);
+  const waiting = extras.waiting.get(node.path) ?? 0;
+  // A row the filter kept for the name it isn't showing shows that name too.
+  const otherName = label === node.name ? doc.title?.trim() : node.name;
+  const matchedElsewhere =
+    extras.filterWords.length > 0 &&
+    otherName !== undefined &&
+    !extras.filterWords.every((w) => label.toLowerCase().includes(w.toLowerCase()));
   const nodeKey = `${ws}::leaf::${node.path}`;
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const rowElRef = useRef<HTMLElement | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const items: RowMenuItem[] = [];
+  if (extras.onTogglePin !== undefined) {
+    const pinned = extras.pinned.has(node.path);
+    items.push({
+      key: "pin",
+      label: pinned ? "Unpin" : "Pin to top",
+      ariaLabel: pinned ? `Unpin ${node.name}` : `Pin ${node.name} to the top`,
+      dataAttr: "data-dm-pin-doc",
+      dataValue: node.path,
+      onSelect: () => extras.onTogglePin?.(node.path),
+    });
+  }
   if (onCopyDocLink !== undefined) {
     items.push({
       key: "copy-link",
@@ -494,6 +649,16 @@ function LeafRow(props: LeafRowProps): JSX.Element {
       onSelect: () => onRenameDoc(ws, node.path),
     });
   }
+  if (extras.onRequestMove !== undefined) {
+    items.push({
+      key: "move",
+      label: "Move to…",
+      ariaLabel: `Move ${node.name} to another folder…`,
+      dataAttr: "data-dm-move-doc",
+      dataValue: node.path,
+      onSelect: () => extras.onRequestMove?.(ws, node.path),
+    });
+  }
   if (onDeleteDoc !== undefined) {
     items.push({
       key: "delete",
@@ -506,13 +671,15 @@ function LeafRow(props: LeafRowProps): JSX.Element {
     });
   }
 
-  function openMenu(): void {
+  function openMenu(at: { x: number; y: number } | null = null): void {
     onActivateRow?.(nodeKey);
+    setMenuAt(at);
     setMenuOpen(true);
   }
 
   function toggleMenu(): void {
     onActivateRow?.(nodeKey);
+    setMenuAt(null);
     setMenuOpen((prev) => !prev);
   }
 
@@ -526,6 +693,7 @@ function LeafRow(props: LeafRowProps): JSX.Element {
   // fields are omitted line-by-line — a missing one never leaves a dangling
   // label. Multi-line via "\n", which title attributes render as such.
   const tooltip = [
+    label === node.name ? null : label,
     node.path,
     doc.createdAt !== undefined ? `Created ${formatModifiedAt(doc.createdAt)}` : null,
     doc.modifiedAt !== undefined ? `Modified ${formatModifiedAt(doc.modifiedAt)}` : null,
@@ -543,7 +711,7 @@ function LeafRow(props: LeafRowProps): JSX.Element {
       <div role="none" className="relative">
       <div
         role="treeitem"
-        aria-labelledby={`${labelId}-name ${labelId}-date`}
+        aria-labelledby={`${labelId}-name ${labelId}-date${waiting > 0 ? ` ${labelId}-waiting` : ""}`}
         title={tooltip}
         aria-level={level}
         aria-selected={isSelected}
@@ -553,6 +721,15 @@ function LeafRow(props: LeafRowProps): JSX.Element {
           nodeRef(el);
         }}
         onClick={() => onOpen(ws, node.path)}
+        onContextMenu={(e) => {
+          if (items.length === 0) return;
+          e.preventDefault();
+          openMenu({ x: e.clientX, y: e.clientY });
+        }}
+        draggable={extras.onMoveDoc !== undefined}
+        onDragStart={(e) => drag?.start(e, node.path)}
+        onDragEnd={() => drag?.end()}
+        {...drag?.into(parentFolder(node.path))}
         onKeyDown={(e) => {
           if (items.length > 0 && isRowMenuKey(e)) {
             e.preventDefault();
@@ -560,11 +737,15 @@ function LeafRow(props: LeafRowProps): JSX.Element {
             openMenu();
             return;
           }
+          if (e.key === "F2" && onRenameDoc !== undefined) {
+            e.preventDefault();
+            onRenameDoc(ws, node.path);
+            return;
+          }
           onKeyDown(e);
         }}
-        className="group flex cursor-pointer items-baseline justify-between gap-2 rounded-md px-2 py-1 text-left hover:bg-zinc-200/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-400 aria-selected:bg-accent-200"
-        // Indent by level for visual hierarchy. Each level adds 12px padding.
-        style={{ paddingLeft: `${(level - 1) * 12 + 8}px` }}
+        className="group flex min-h-[30px] cursor-pointer items-center justify-between gap-1.5 rounded-md py-1 pr-1 text-left hover:bg-zinc-200/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-400 aria-selected:bg-accent-200"
+        style={rowIndent(level)}
       >
         {/* Document icon (decorative) — HTML, JSON and Google reference docs
             get distinct glyphs, since they behave differently: HTML is
@@ -588,19 +769,23 @@ function LeafRow(props: LeafRowProps): JSX.Element {
               because this is 13px body-size text: the blue is 4.8:1 on paper,
               accent-700 is 7.1:1. */}
           <span id={`${labelId}-name`} className="block truncate text-[13px] text-zinc-800 group-aria-selected:font-medium group-aria-selected:text-accent-700">
-            {node.name}
+            <HighlightedText text={label} words={extras.filterWords} />
+            {matchedElsewhere ? (
+              <span className="ml-1.5 text-[12px] text-zinc-500">
+                <HighlightedText text={otherName} words={extras.filterWords} />
+              </span>
+            ) : null}
           </span>
         </span>
+        {waiting > 0 ? <WaitingBadge id={`${labelId}-waiting`} count={waiting} /> : null}
         {/* Modified date only — byte size was noise at this width, and the
             row's title tooltip carries the fuller picture. Omitted entirely
             when the daemon didn't supply a timestamp. */}
         <span id={`${labelId}-date`} className="shrink-0 text-[11px] tabular-nums text-zinc-400">
           {doc.modifiedAt !== undefined ? formatModifiedAt(doc.modifiedAt) : null}
         </span>
-        {/* The one row action. `self-center` because this row is
-            items-baseline (the folder row is items-center) — the same idiom
-            the leading icon span uses. A row with nothing to offer gets no
-            button at all: absent, never present-and-disabled. */}
+        {/* The one row action. A row with nothing to offer gets no button at
+            all: absent, never present-and-disabled. */}
         {items.length > 0 ? (
           <span className="flex shrink-0 self-center items-center">
             <RowMenuButton
@@ -616,8 +801,9 @@ function LeafRow(props: LeafRowProps): JSX.Element {
           </span>
         ) : null}
       </div>
+      <IndentGuides level={level} />
       {menuOpen ? (
-        <RowMenu name={node.name} items={items} ownerRef={menuButtonRef} onClose={closeMenu} />
+        <RowMenu name={node.name} items={items} ownerRef={menuButtonRef} at={menuAt} onClose={closeMenu} />
       ) : null}
       </div>
       {copyLinkFallback != null && copyLinkFallback.path === node.path ? (
@@ -689,6 +875,7 @@ function FolderNode(props: FolderNodeProps): JSX.Element {
     onDismissCopyLinkFallback,
   } = props;
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const rowElRef = useRef<HTMLElement | null>(null);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
   // Composite key namespaces disclosure by workspace id so two workspaces that
@@ -698,6 +885,13 @@ function FolderNode(props: FolderNodeProps): JSX.Element {
   const nodeKey = `${ws}::folder::${node.path}`;
   const isOpen = expanded.has(nodeKey);
   const isFocused = activeNodeKey === nodeKey;
+  const extras = useContext(TreeRowExtrasContext);
+  const drag = useContext(TreeDragContext);
+  // An open folder's documents carry their own counts.
+  let waiting = 0;
+  if (!isOpen) {
+    for (const [path, count] of extras.waiting) if (path.startsWith(`${node.path}/`)) waiting += count;
+  }
 
   const items: RowMenuItem[] = [];
   if (onCopyFolderLink !== undefined) {
@@ -721,13 +915,15 @@ function FolderNode(props: FolderNodeProps): JSX.Element {
     });
   }
 
-  function openMenu(): void {
+  function openMenu(at: { x: number; y: number } | null = null): void {
     onActivateRow?.(nodeKey);
+    setMenuAt(at);
     setMenuOpen(true);
   }
 
   function toggleMenu(): void {
     onActivateRow?.(nodeKey);
+    setMenuAt(null);
     setMenuOpen((prev) => !prev);
   }
 
@@ -743,7 +939,7 @@ function FolderNode(props: FolderNodeProps): JSX.Element {
       <div role="none" className="relative">
       <div
         role="treeitem"
-        aria-labelledby={labelId}
+        aria-labelledby={waiting > 0 ? `${labelId} ${labelId}-waiting` : labelId}
         aria-level={level}
         aria-expanded={isOpen}
         tabIndex={isFocused ? 0 : -1}
@@ -757,6 +953,12 @@ function FolderNode(props: FolderNodeProps): JSX.Element {
           }
         }}
         onClick={() => onToggle(nodeKey)}
+        onContextMenu={(e) => {
+          if (items.length === 0) return;
+          e.preventDefault();
+          openMenu({ x: e.clientX, y: e.clientY });
+        }}
+        {...drag?.into(node.path)}
         onKeyDown={(e) => {
           if (items.length > 0 && isRowMenuKey(e)) {
             e.preventDefault();
@@ -766,21 +968,25 @@ function FolderNode(props: FolderNodeProps): JSX.Element {
           }
           onKeyDown(e);
         }}
-        className="group flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-left hover:bg-zinc-200/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-400"
-        style={{ paddingLeft: `${(level - 1) * 12 + 8}px` }}
+        data-dm-drop-target={drag?.over === node.path ? "" : undefined}
+        className="group flex min-h-[30px] cursor-pointer items-center gap-1.5 rounded-md py-1 pr-1 text-left hover:bg-zinc-200/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-zinc-400 data-[dm-drop-target]:bg-accent-100 data-[dm-drop-target]:ring-2 data-[dm-drop-target]:ring-inset data-[dm-drop-target]:ring-accent"
+        style={rowIndent(level)}
       >
-        {/* Expand/collapse chevron */}
-        <span
+        {/* The chevron alone says "folder": it turns, and documents have none. */}
+        <svg
           aria-hidden="true"
-          className="shrink-0 text-[10px] text-zinc-400 select-none transition-transform"
-          style={{ transform: isOpen ? "rotate(90deg)" : "rotate(0deg)" }}
+          viewBox="0 0 16 16"
+          className={`h-3.5 w-3.5 shrink-0 text-zinc-400 motion-safe:transition-transform ${isOpen ? "rotate-90" : ""}`}
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
         >
-          ▶
-        </span>
-        <span aria-hidden="true" className="shrink-0 text-zinc-400 select-none">
-          <FolderIcon className="h-3.5 w-3.5" />
-        </span>
-        <span id={labelId} className="truncate text-[13px] font-medium text-zinc-700">{node.name}</span>
+          <path d="m6 4 4 4-4 4" />
+        </svg>
+        <span id={labelId} className="min-w-0 flex-1 truncate text-[13px] font-semibold text-zinc-800">{node.name}</span>
+        {waiting > 0 ? <WaitingBadge id={`${labelId}-waiting`} count={waiting} /> : null}
         {/* The one row action — `ml-auto` lives on the button itself. */}
         {items.length > 0 ? (
           <RowMenuButton
@@ -795,8 +1001,9 @@ function FolderNode(props: FolderNodeProps): JSX.Element {
           />
         ) : null}
       </div>
+      <IndentGuides level={level} />
       {menuOpen ? (
-        <RowMenu name={node.name} items={items} ownerRef={menuButtonRef} onClose={closeMenu} />
+        <RowMenu name={node.name} items={items} ownerRef={menuButtonRef} at={menuAt} onClose={closeMenu} />
       ) : null}
       </div>
       {copyLinkFallback != null && copyLinkFallback.path === node.path ? (
@@ -1419,6 +1626,8 @@ export function DocumentTree(props: DocumentTreeProps): JSX.Element {
 interface WftVisibleEntry {
   key: string;
   kind: "folder" | "leaf";
+  /** What the row shows, for jumping to it by typing. */
+  label: string;
   folderPath?: string;
   docPath?: string;
 }
@@ -1426,7 +1635,8 @@ interface WftVisibleEntry {
 function buildWftVisibleList(
   ws: string,
   roots: TreeNode[],
-  expanded: ReadonlySet<string>
+  expanded: ReadonlySet<string>,
+  labels: FileTreeLabels
 ): WftVisibleEntry[] {
   const entries: WftVisibleEntry[] = [];
   const flat = visibleNodes(roots, (folderPath) =>
@@ -1437,12 +1647,14 @@ function buildWftVisibleList(
       entries.push({
         key: `${ws}::folder::${node.path}`,
         kind: "folder",
+        label: node.name,
         folderPath: node.path,
       });
     } else {
       entries.push({
         key: `${ws}::leaf::${node.path}`,
         kind: "leaf",
+        label: treeLabel(node.doc, node.name, labels),
         docPath: node.path,
       });
     }
@@ -1450,7 +1662,24 @@ function buildWftVisibleList(
   return entries;
 }
 
+/** Every folder's disclosure key under `roots`. */
+function allFolderKeys(ws: string, roots: readonly TreeNode[]): string[] {
+  return roots.flatMap((node) =>
+    node.kind === "folder" ? [`${ws}::folder::${node.path}`, ...allFolderKeys(ws, node.children)] : []
+  );
+}
+
+/** How long a held document rests on a closed folder before it opens. */
+const DRAG_OPEN_MS = 600;
+
 export interface WorkspaceFileTreeProps {
+  /**
+   * Keep only the documents whose title or file name holds every word, with
+   * the folders they sit in open. Empty shows everything.
+   */
+  filter?: string;
+  /** Documents to list ahead of the rest of their folder, lowest first. */
+  rankOf?: (path: string) => number | undefined;
   ws: string;
   /** Per-ws store; caller obtains via treeStore.ensureWorkspace(ws). */
   store: DocsStore;
@@ -1535,9 +1764,9 @@ export function WorkspaceFileTree(props: WorkspaceFileTreeProps): JSX.Element {
   const {
     ws,
     store,
-    expanded,
+    expanded: openFolders,
     selectedDoc,
-    onToggle,
+    onToggle: onToggleFolder,
     onOpenDoc,
     onCopyFolderLink,
     onNewDocumentHere,
@@ -1549,8 +1778,12 @@ export function WorkspaceFileTree(props: WorkspaceFileTreeProps): JSX.Element {
     onRenameDoc,
     copyLinkFallback,
     onDismissCopyLinkFallback,
+    filter = "",
+    rankOf,
   } = props;
   const docsState = useDocs(store);
+  const extras = useContext(TreeRowExtrasContext);
+  const filtering = filter.trim() !== "";
 
   // Safety-net: open if idle (caller normally pre-initializes via ensureWorkspace).
   useEffect(() => {
@@ -1561,10 +1794,34 @@ export function WorkspaceFileTree(props: WorkspaceFileTreeProps): JSX.Element {
 
   // Compute roots only when loaded; empty array otherwise.
   const roots: TreeNode[] =
-    docsState.status === "loaded" ? buildDocTree(docsState.docs) : [];
+    docsState.status === "loaded"
+      ? buildDocTree(filtering ? filterDocs(docsState.docs, filter) : docsState.docs, {
+          labelOf: (doc) => treeLabel(doc, fileNameOfPath(doc.path), extras.labels),
+          ...(rankOf !== undefined ? { rankOf: (doc) => rankOf(doc.path) } : {}),
+        })
+      : [];
+
+  // A filter opens every folder it keeps. Folding one then is part of looking
+  // through the results, so it is forgotten with the filter and never touches
+  // the folders the person left open.
+  const [foldedInFilter, setFoldedInFilter] = useState<{ filter: string; keys: ReadonlySet<string> }>({
+    filter: "",
+    keys: new Set(),
+  });
+  const folded = foldedInFilter.filter === filter ? foldedInFilter.keys : new Set<string>();
+  const expanded: ReadonlySet<string> = filtering
+    ? new Set(allFolderKeys(ws, roots).filter((key) => !folded.has(key)))
+    : openFolders;
+  const onToggle = filtering
+    ? (key: string): void => {
+        const keys = new Set(folded);
+        if (!keys.delete(key)) keys.add(key);
+        setFoldedInFilter({ filter, keys });
+      }
+    : onToggleFolder;
 
   // Flat visible list for keyboard navigation — recomputed each render.
-  const visibleList = buildWftVisibleList(ws, roots, expanded);
+  const visibleList = buildWftVisibleList(ws, roots, expanded, extras.labels);
 
   // Roving-tabindex active node — local component state.
   const [activeNodeKey, setActiveNodeKey] = useState<string>("");
@@ -1580,6 +1837,76 @@ export function WorkspaceFileTree(props: WorkspaceFileTreeProps): JSX.Element {
       setActiveNodeKey(clampedActive);
     }
   }, [clampedActive, activeNodeKey]);
+
+  // The open document's row: brought into view and made the tab stop ONCE per
+  // document, when its row first exists (the list may still be loading). Never
+  // focused, and never again, so scrolling away from it sticks.
+  const shownDocRef = useRef<string | null>(null);
+  const selectedKey =
+    selectedDoc !== null && selectedDoc.ws === ws ? `${ws}::leaf::${selectedDoc.path}` : null;
+  const selectedVisible = selectedKey !== null && visibleKeys.includes(selectedKey);
+  useEffect(() => {
+    if (selectedKey === null) shownDocRef.current = null;
+    if (selectedKey === null || !selectedVisible || shownDocRef.current === selectedKey) return;
+    shownDocRef.current = selectedKey;
+    setActiveNodeKey(selectedKey);
+    const el = nodeRefs.current.get(selectedKey);
+    // jsdom implements no scrollIntoView.
+    if (typeof el?.scrollIntoView === "function") el.scrollIntoView({ block: "nearest" });
+  }, [selectedKey, selectedVisible]);
+
+  // Dragging a document into a folder.
+  const heldRef = useRef<string | null>(null);
+  const openTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [dragOver, setDragOver] = useState<string | null>(null);
+  const clearOpenTimer = (): void => {
+    if (openTimerRef.current !== null) clearTimeout(openTimerRef.current);
+    openTimerRef.current = null;
+  };
+  useEffect(() => clearOpenTimer, []);
+  const endDrag = (): void => {
+    heldRef.current = null;
+    clearOpenTimer();
+    setDragOver(null);
+  };
+  const drag: TreeDrag = {
+    over: dragOver,
+    start: (e, path) => {
+      heldRef.current = path;
+      e.dataTransfer.effectAllowed = "move";
+      e.dataTransfer.setData("text/plain", path);
+    },
+    end: endDrag,
+    into: (folder) => ({
+      onDragOver: (e) => {
+        const held = heldRef.current;
+        // Something from outside the tree is not ours to take.
+        if (held === null) return;
+        e.stopPropagation();
+        const moves = parentFolder(held) !== folder;
+        if (moves) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "move";
+        }
+        const over = moves ? folder : null;
+        if (over === dragOver) return;
+        clearOpenTimer();
+        setDragOver(over);
+        const key = `${ws}::folder::${folder}`;
+        if (over !== null && over !== "" && !expanded.has(key)) {
+          openTimerRef.current = setTimeout(() => onToggle(key), DRAG_OPEN_MS);
+        }
+      },
+      onDrop: (e) => {
+        const held = heldRef.current;
+        if (held === null) return;
+        e.preventDefault();
+        e.stopPropagation();
+        endDrag();
+        if (parentFolder(held) !== folder) extras.onMoveDoc?.(ws, held, folder);
+      },
+    }),
+  };
 
   // ---------------------------------------------------------------------------
   // Issue #312: consume a pending folder reveal
@@ -1765,8 +2092,18 @@ export function WorkspaceFileTree(props: WorkspaceFileTreeProps): JSX.Element {
           }
           break;
         }
-        default:
+        default: {
+          // Typing a letter goes to the next row that starts with it.
+          if (e.key.length !== 1 || e.ctrlKey || e.metaKey || e.altKey) break;
+          const letter = e.key.toLowerCase();
+          const rest = [...visibleList.slice(currentIndex + 1), ...visibleList.slice(0, currentIndex + 1)];
+          const next = rest.find((entry) => entry.label.toLowerCase().startsWith(letter));
+          if (next === undefined) break;
+          e.preventDefault();
+          setActiveNodeKey(next.key);
+          nodeRefs.current.get(next.key)?.focus();
           break;
+        }
       }
     },
     [visibleList, clampedActive, expanded, onToggle, onOpenDoc, ws]
@@ -1888,13 +2225,28 @@ export function WorkspaceFileTree(props: WorkspaceFileTreeProps): JSX.Element {
   }
 
   return (
+    <TreeDragContext.Provider value={extras.onMoveDoc === undefined ? null : drag}>
     <ul
       role="tree"
       aria-label="Files"
-      className="list-none p-0 m-0"
-      onKeyDown={handleKeyDown}
+      data-dm-drop-target={dragOver === "" ? "" : undefined}
+      className="m-0 min-h-full list-none rounded-md p-0 data-[dm-drop-target]:bg-accent-100"
+      // Rows handle their own keys. Handling the bubbled event here as well ran
+      // every key twice (Enter opened a folder and shut it again) and took Enter
+      // away from the "⋯" menu's items.
+      onKeyDown={(e) => {
+        if (e.target === e.currentTarget) handleKeyDown(e);
+      }}
+      // However a row got focus, a click included, the arrow keys go on from it.
+      onFocus={(e) => {
+        for (const [key, el] of nodeRefs.current) {
+          if (el === e.target) setActiveNodeKey(key);
+        }
+      }}
+      {...(extras.onMoveDoc === undefined ? {} : drag.into(""))}
     >
       {content}
     </ul>
+    </TreeDragContext.Provider>
   );
 }

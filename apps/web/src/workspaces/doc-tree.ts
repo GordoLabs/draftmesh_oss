@@ -15,8 +15,10 @@
 //   onOpenDoc. store doc.path directly.
 // - De-dupe: docs-store already de-dupes across pages via seenPaths; a repeated
 //   leaf path here would simply overwrite — acceptable.
-// - Ordering: folders before leaves at each level, then by name ascending
-//   (a < b). Deterministic for stable test assertions and roving-tabindex order.
+// - Ordering: folders before leaves at each level, then by what the row SHOWS
+//   (`labelOf`), case-insensitively and with numbers in numeric order, so
+//   "ADR 2" sits above "ADR 10". A README leads its folder. `rankOf` can put
+//   documents ahead of that order (the pane's "Recently opened first").
 // - A path with 0 non-empty segments is skipped defensively (cannot key a leaf).
 //
 // visibleNodes() flattens the tree to the currently-visible nodes in DOM order,
@@ -50,11 +52,45 @@ export interface TreeLeafNode {
 
 export type TreeNode = TreeFolderNode | TreeLeafNode;
 
+export interface DocTreeOrder {
+  /** The text a document's row shows. Defaults to its file name. */
+  labelOf?: (doc: DocListItem) => string;
+  /** Lower comes first; documents without a rank follow the ranked ones. */
+  rankOf?: (doc: DocListItem) => number | undefined;
+}
+
+const NATURAL = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+
+/** Natural order, falling back to code units so that equal-looking names never tie. */
+function compareNames(a: string, b: string): number {
+  return NATURAL.compare(a, b) || (a < b ? -1 : a > b ? 1 : 0);
+}
+
+/** A path's last segment. */
+export function fileNameOfPath(path: string): string {
+  return path.split("/").filter((s) => s.length > 0).at(-1) ?? path;
+}
+
+const isReadme = (name: string): boolean => /^readme\.(md|markdown)$/i.test(name);
+
+/**
+ * The documents a typed filter keeps: every word must occur in the document's
+ * title or file name. Folder names are left out on purpose, or one word would
+ * keep everything under the folder it names.
+ */
+export function filterDocs(docs: readonly DocListItem[], filter: string): DocListItem[] {
+  const words = filter.toLowerCase().split(/\s+/).filter((w) => w !== "");
+  return docs.filter((doc) => {
+    const hay = `${doc.title ?? ""}\n${fileNameOfPath(doc.path)}`.toLowerCase();
+    return words.every((word) => hay.includes(word));
+  });
+}
+
 /**
  * Build the root child list from a flat DocListItem[]. Pure, O(total segments).
- * Folders before leaves at each level; within each group, sorted by name.
+ * Folders before leaves at each level; see the ordering invariant above.
  */
-export function buildDocTree(docs: DocListItem[]): TreeNode[] {
+export function buildDocTree(docs: readonly DocListItem[], order: DocTreeOrder = {}): TreeNode[] {
   // foldersByPath tracks all folders keyed on their accumulated workspace-relative
   // path, so every level of the hierarchy shares a single canonical node.
   const foldersByPath = new Map<string, TreeFolderNode>();
@@ -128,14 +164,26 @@ export function buildDocTree(docs: DocListItem[]): TreeNode[] {
     childrenOf(parentPath).push(leaf);
   }
 
-  // Sort each level: folders before leaves, then by name ascending.
+  function compareLeaves(a: TreeLeafNode, b: TreeLeafNode): number {
+    const rank =
+      (order.rankOf?.(a.doc) ?? Number.MAX_SAFE_INTEGER) - (order.rankOf?.(b.doc) ?? Number.MAX_SAFE_INTEGER);
+    if (rank !== 0) return rank;
+    const readme = Number(isReadme(b.name)) - Number(isReadme(a.name));
+    if (readme !== 0) return readme;
+    return (
+      compareNames(order.labelOf?.(a.doc) ?? a.name, order.labelOf?.(b.doc) ?? b.name) ||
+      compareNames(a.name, b.name)
+    );
+  }
+
+  // Sort each level: folders before leaves.
   // Write sorted children into each folder node and return the root list.
   function sortedChildren(parentPath: string): TreeNode[] {
     const nodes = childrenByParent.get(parentPath) ?? [];
     const folders = nodes.filter((n): n is TreeFolderNode => n.kind === "folder");
     const leaves = nodes.filter((n): n is TreeLeafNode => n.kind === "leaf");
-    folders.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-    leaves.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    folders.sort((a, b) => compareNames(a.name, b.name));
+    leaves.sort(compareLeaves);
     return [...folders, ...leaves];
   }
 

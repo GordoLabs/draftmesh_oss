@@ -243,6 +243,12 @@ body {
   outline: none;
 }
 
+/* An input inside a drawn field: the field shows the focus, so a second box
+   around the text inside it would only double the line. */
+.dm-bare-input:focus-visible {
+  outline: none;
+}
+
 /* Selection is a Mist-weight blue: the kit's "selected backgrounds" field,
    mixed rather than flat so it still reads over a code block or a table row.
    18% keeps secondary copy at ~4:1 while selected; 24% dropped it to 3.3. */
