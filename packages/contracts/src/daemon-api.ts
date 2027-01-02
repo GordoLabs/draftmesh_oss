@@ -1384,6 +1384,15 @@ export interface SearchRequestBody {
   query: string;
   mode: SearchMode;
   limit?: number;
+  /** Only documents under this folder, workspace-relative; a trailing slash is optional. */
+  folder?: string;
+  /**
+   * `mode:"text"` only: when no document matches the query as typed, search
+   * again with each unknown word replaced by the closest word the workspace
+   * does contain. The response then carries `correctedQuery`. Opt-in, because
+   * a caller that takes "no hits" as an answer must not be handed other hits.
+   */
+  correctTypos?: boolean;
 }
 
 /**
@@ -1447,6 +1456,11 @@ export interface SearchResponsePage {
    * silent-wrong-answer this field exists to end.
    */
   partial?: boolean;
+  /**
+   * `mode:"text"` with `correctTypos` only: nothing matched the query as typed,
+   * and `hits` are for THIS query instead. A client must say so.
+   */
+  correctedQuery?: string;
   /** How many documents the budget stopped the sweep from reading. */
   notSearched?: number;
   /**

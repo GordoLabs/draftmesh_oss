@@ -25,18 +25,21 @@ The filter is a view over the versions already loaded, so switching it back lose
 
 Press `⌘ K` (`Ctrl K`), or click the search box in the header.
 
-Before you type, the palette lists your **recent documents** — up to eight, the ones you opened most recently in this browser — so getting back to something is one keystroke. Once you type, results come in three groups:
+Before you type, the palette lists your **recent documents** — up to eight, the ones you opened most recently in this browser — so getting back to something is one keystroke. Once you type, results come in two groups:
 
-- **Files** — file-name matches.
-- **Text matches** — full-text hits with a snippet.
-- **Related** — semantically related passages, found by meaning rather than exact words. The relatedness index is built the first time a workspace is searched by meaning; while semantic search is in use, saved edits are added to it within seconds. While that first build runs, Related says "Still indexing" and shows what it has found so far.
+- **Documents** — one row for each document whose title, path or text has your words, with the words marked. Opening a text match takes you to that place in the document.
+- **Related** — other documents with semantically related passages, found by meaning rather than exact words. The relatedness index is built the first time a workspace is searched by meaning; while semantic search is in use, saved edits are added to it within seconds. While that first build runs, Related says "Still indexing" and shows what it has found so far.
 
-Use `↑` `↓` to move, `Enter` to open, `Esc` to close. Search covers the workspace you have open.
+The buttons under the search box choose where to look: **This workspace**, **This folder** (the folder of the document you have open, and everything below it) or **All workspaces** (every workspace you can open, without Related). On a wide window, the matching part of the selected document is shown beside the list.
+
+If a word is misspelled and nothing in the documents' text matches, DraftMesh searches for the closest word your documents do use, and says so above the results.
+
+Use `↑` `↓` to move, `Enter` to open, `Esc` to close.
 
 ## If something goes wrong
 
 - **A save can't be applied** (someone else changed the document first): the toolbar reads **Conflict**, and DraftMesh never overwrites silently — re-open the latest version and your change can be re-applied. A refused save names who made the change and, for an assistant or the command line, the version the document is now on. When the toolbar reads **Conflict**, **Compare and combine** shows what you changed and what changed since you started side by side, lets you decide each overlapping passage, and saves the combined version; **Save my version** still replaces the saved document with your edits. Other failed saves read **Save failed**, and typing not yet saved reads **Unsaved changes**.
 - **"Some documents were not searched"**: a full-text search gives itself a few seconds and stops there rather than leaving you waiting, so on a very large workspace it can run out of time before it has read everything. What it did find is shown and is correct — it is just not the whole workspace, so don't read an empty result as proof that nothing matches. Searching again is the fix; narrowing the words is not, because the documents it missed were never read either.
-- **"Semantic search is not available on this DraftMesh"** (under an empty Text matches result): this DraftMesh has no meaning-based search wired, so only Files and Text matches are searched, and the Related group never appears; an agent asking its MCP door for mode "semantic" gets the same answer. With **"right now"** in the sentence, meaning-based search is wired but this DraftMesh could not run it for that query — usually because the model failed to load — so Related is absent until it can.
+- **"Semantic search is not available on this DraftMesh"** (when no documents match): this DraftMesh has no meaning-based search wired, so only titles, paths and text are searched, and the Related group never appears; an agent asking its MCP door for mode "semantic" gets the same answer. With **"right now"** in the sentence, meaning-based search is wired but this DraftMesh could not run it for that query — usually because the model failed to load — so Related is absent until it can.
 - **A comment lost its text**: it becomes an orphaned comment in the panel rather than disappearing.
 - **A bad edit shipped**: find the last good version in history and restore it.

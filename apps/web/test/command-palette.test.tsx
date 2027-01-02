@@ -32,8 +32,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DocListItem, SearchHit } from "@draftmesh/contracts";
-import { CommandPalette, buildPaletteEntries, paletteSnippetText, type PaletteRow } from "../src/ui/command-palette";
-import type { SearchTextState } from "../src/workspaces/search-store";
+import { CommandPalette, paletteSnippetText, type PaletteRow } from "../src/ui/command-palette";
 import { resolvePendingOffsetReveal } from "../src/ui/document-view";
 import { useWorkspaceDocs } from "../src/workspaces/use-workspace-docs";
 import { createDocTreeStore } from "../src/workspaces/doc-tree-store";
@@ -215,7 +214,7 @@ describe("CommandPalette overlay", () => {
       fireEvent.change(screen.getByRole("combobox"), { target: { value: "a" } });
     });
 
-    const files = screen.getByRole("listbox", { name: "Files" });
+    const files = screen.getByRole("listbox", { name: "Documents" });
     const rows = within(files).getAllByRole("option");
     expect(rows.length).toBeGreaterThan(0);
     expect(rows.map((r) => r.textContent)).toEqual(
@@ -224,10 +223,10 @@ describe("CommandPalette overlay", () => {
 
     // "idle" is NOT "loaded with zero hits" — nothing may claim "no matches"
     // for a search that was never attempted.
-    expect(screen.queryByText("No text matches.")).toBeNull();
+    expect(screen.queryByText("No documents match.")).toBeNull();
   });
 
-  it("moves one flat selection across both sections and Enter activates the right hit", async () => {
+  it("moves one selection over name and text matches and Enter activates the right hit", async () => {
     const activated: SearchHit[] = [];
     render(
       <CommandPalette
@@ -243,48 +242,19 @@ describe("CommandPalette overlay", () => {
 
     await typeAndSettle("api");
 
-    const nameRows = within(screen.getByRole("listbox", { name: "Files" })).getAllByRole("option");
-    const textRows = within(screen.getByRole("listbox", { name: "Text matches" })).getAllByRole("option");
-    expect(textRows).toHaveLength(1);
-    expect(textRows[0]!.textContent).toContain("…api call…");
+    const rows = within(screen.getByRole("listbox", { name: "Documents" })).getAllByRole("option");
+    // The name matched first; the document found by its text comes after it.
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.textContent).toContain("api-design.md");
+    expect(rows[1]!.textContent).toContain("…api call…");
 
     const input = screen.getByRole("combobox");
-    // The first row of the FIRST section starts selected.
-    expect(nameRows[0]!.getAttribute("aria-selected")).toBe("true");
-
-    // Arrow past the end of the Files section into Text matches — one flat
-    // index, not a per-section one.
-    for (let i = 0; i < nameRows.length; i += 1) {
-      fireEvent.keyDown(input, { key: "ArrowDown" });
-    }
+    expect(rows[0]!.getAttribute("aria-selected")).toBe("true");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
     await act(async () => {});
-    expect(
-      within(screen.getByRole("listbox", { name: "Text matches" }))
-        .getAllByRole("option")[0]!
-        .getAttribute("aria-selected")
-    ).toBe("true");
-
-    // Enter activates the entry in the SECOND section — which is the only way
-    // a divergence between the rendered lists and the nav index would show.
+    expect(rows[1]!.getAttribute("aria-selected")).toBe("true");
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(activated).toHaveLength(1);
-    expect(activated[0]).toEqual({
-      path: "deep/guide.md",
-      score: 0.5,
-      snippet: "…api call…",
-      offset: 4321,
-      matchCount: 3,
-    });
-
-    // ArrowUp walks back across the section boundary.
-    fireEvent.keyDown(input, { key: "ArrowUp" });
-    await act(async () => {});
-    expect(
-      within(screen.getByRole("listbox", { name: "Files" }))
-        .getAllByRole("option")
-        .at(-1)!
-        .getAttribute("aria-selected")
-    ).toBe("true");
+    expect(activated).toEqual([{ path: "deep/guide.md", score: 0.5, snippet: "…api call…", offset: 4321, matchCount: 3 }]);
   });
 
   it("shows a quiet retry when the text search fails, and keeps the name hits", async () => {
@@ -311,7 +281,7 @@ describe("CommandPalette overlay", () => {
     const retry = screen.getByRole("button", { name: "Try again" });
     // ...beside the name hits, which a text failure must never clear.
     expect(
-      within(screen.getByRole("listbox", { name: "Files" })).getAllByRole("option").length
+      within(screen.getByRole("listbox", { name: "Documents" })).getAllByRole("option").length
     ).toBeGreaterThan(0);
 
     // With the retry button mounted the trap has TWO focusable controls, which
@@ -335,8 +305,8 @@ describe("CommandPalette overlay", () => {
 
     expect(screen.queryByText("No such workspace.")).toBeNull();
     expect(
-      within(screen.getByRole("listbox", { name: "Text matches" })).getAllByRole("option")
-    ).toHaveLength(1);
+      within(screen.getByRole("listbox", { name: "Documents" })).getAllByRole("option")
+    ).toHaveLength(2);
   });
 
   it("traps Tab inside the dialog and restores focus on unmount", async () => {
@@ -419,7 +389,7 @@ describe("CommandPalette overlay", () => {
       fireEvent.change(screen.getByRole("combobox"), { target: { value: "readme" } });
     });
     expect(screen.getByText("Loading this workspace's files…")).toBeTruthy();
-    expect(screen.queryByText("No matching file names.")).toBeNull();
+    expect(screen.queryByText("No documents match.")).toBeNull();
 
     // The page lands: the SAME query now ranks against it without retyping —
     // the store's re-entry guard recomputes nameHits on the longer list.
@@ -435,14 +405,15 @@ describe("CommandPalette overlay", () => {
     );
     await act(async () => {});
     expect(
-      within(screen.getByRole("listbox", { name: "Files" })).getAllByRole("option")[0]!.textContent
+      within(screen.getByRole("listbox", { name: "Documents" })).getAllByRole("option")[0]!.textContent
     ).toContain("readme.md");
 
     // And once the drain is done an unmatched query does say "no matches".
     await act(async () => {
       fireEvent.change(screen.getByRole("combobox"), { target: { value: "zzzz" } });
+      await vi.advanceTimersByTimeAsync(DEBOUNCE);
     });
-    expect(screen.getByText("No matching file names.")).toBeTruthy();
+    expect(screen.getByText("No documents match.")).toBeTruthy();
   });
 
   it("says what it needs instead of searching nothing when no workspace is selected", async () => {
@@ -553,7 +524,7 @@ describe("CommandPalette Related section", () => {
     // Section order in the DOM: Files, then Text matches, then Related — which
     // is also the order the flat keyboard index walks.
     const headings = Array.from(document.querySelectorAll("h2")).map((h) => h.textContent);
-    expect(headings).toEqual(["Files", "Text matches", "Related"]);
+    expect(headings).toEqual(["Documents", "Related"]);
   });
 
   it("shows a subtle loading row while the first (index-building) query runs", async () => {
@@ -613,7 +584,7 @@ describe("CommandPalette Related section", () => {
     expect(screen.queryByText(/unavailable/i)).toBeNull();
     // And the other two sections are untouched by it.
     const headings = Array.from(document.querySelectorAll("h2")).map((h) => h.textContent);
-    expect(headings).toEqual(["Files", "Text matches", "Related"]);
+    expect(headings).toEqual(["Documents", "Related"]);
   });
 
   // Issue #515: a query-led build that is still running answers with what it
@@ -697,7 +668,7 @@ describe("CommandPalette Related section", () => {
 
     expect(screen.queryByText(/Indexing this workspace/)).toBeNull();
     const headings = Array.from(document.querySelectorAll("h2")).map((h) => h.textContent);
-    expect(headings).toEqual(["Files", "Text matches"]);
+    expect(headings).toEqual(["Documents"]);
   });
 
   /**
@@ -743,16 +714,13 @@ describe("CommandPalette Related section", () => {
     expect(screen.queryByText("Related")).toBeNull();
     expect(screen.queryByText(/semantic search is not available/i)).toBeNull();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
-    // The other two sections are entirely unaffected.
+    // The name match and the text match are entirely unaffected.
     expect(
-      within(screen.getByRole("listbox", { name: "Files" })).getAllByRole("option").length
-    ).toBeGreaterThan(0);
-    expect(
-      within(screen.getByRole("listbox", { name: "Text matches" })).getAllByRole("option")
-    ).toHaveLength(1);
+      within(screen.getByRole("listbox", { name: "Documents" })).getAllByRole("option")
+    ).toHaveLength(2);
   });
 
-  // Issue #287: the palette said "No text matches." on a host whose own MCP
+  // Issue #287: the palette said "No documents match." on a host whose own MCP
   // door answered "semantic search is not available" in the same minute. The
   // empty text state now repeats the host's words — and ONLY when the host
   // actually said them.
@@ -774,7 +742,7 @@ describe("CommandPalette Related section", () => {
       await typeAndSettleAll("what could go wrong with this plan");
 
       expect(
-        screen.getByText("No text matches. Semantic search is not available on this DraftMesh.")
+        screen.getByText("No documents match. Semantic search is not available on this DraftMesh.")
       ).toBeTruthy();
       // Still no Related section, no banner of its own, no retry.
       expect(screen.queryByText("Related")).toBeNull();
@@ -815,7 +783,7 @@ describe("CommandPalette Related section", () => {
 
       expect(
         screen.getByText(
-          "No text matches. Semantic search is not available right now on this DraftMesh."
+          "No documents match. Semantic search is not available right now on this DraftMesh."
         )
       ).toBeTruthy();
       // Still no Related section, no banner of its own, no retry — and the
@@ -854,7 +822,7 @@ describe("CommandPalette Related section", () => {
 
       expect(
         screen.getByText(
-          "No text matches. Semantic search is not available right now on this DraftMesh."
+          "No documents match. Semantic search is not available right now on this DraftMesh."
         )
       ).toBeTruthy();
       // Hosted-only there is no verb to run, and the detail stays off screen.
@@ -864,7 +832,7 @@ describe("CommandPalette Related section", () => {
       expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
     });
 
-    it("stays 'No text matches.' when semantic search IS available and matched nothing", async () => {
+    it("stays 'No documents match.' when semantic search IS available and matched nothing", async () => {
       render(
         <CommandPalette
           ws={WS}
@@ -880,11 +848,11 @@ describe("CommandPalette Related section", () => {
 
       await typeAndSettleAll("what could go wrong with this plan");
 
-      expect(screen.getByText("No text matches.")).toBeTruthy();
+      expect(screen.getByText("No documents match.")).toBeTruthy();
       expect(screen.queryByText(/Semantic search is not available/)).toBeNull();
     });
 
-    it("stays 'No text matches.' on a transient semantic failure — that is not the host saying so", async () => {
+    it("stays 'No documents match.' on a transient semantic failure — that is not the host saying so", async () => {
       // A 503 is the lane being unavailable, not the host declaring it has no
       // semantic search; claiming the latter would be a different lie.
       render(
@@ -902,7 +870,7 @@ describe("CommandPalette Related section", () => {
 
       await typeAndSettleAll("what could go wrong with this plan");
 
-      expect(screen.getByText("No text matches.")).toBeTruthy();
+      expect(screen.getByText("No documents match.")).toBeTruthy();
       expect(screen.queryByText(/Semantic search is not available/)).toBeNull();
     });
   });
@@ -926,8 +894,8 @@ describe("CommandPalette Related section", () => {
     // present to prove the semantic outcome left it alone.
     await typeAndSettleAll("readme");
 
-    const nameRows = within(screen.getByRole("listbox", { name: "Files" })).getAllByRole("option");
-    const textRows = within(screen.getByRole("listbox", { name: "Text matches" })).getAllByRole("option");
+    const nameRows = within(screen.getByRole("listbox", { name: "Documents" })).getAllByRole("option");
+    const textRows = within(screen.getByRole("listbox", { name: "Documents" })).getAllByRole("option");
     const input = screen.getByRole("combobox");
 
     // Arrow all the way past Files AND Text matches into Related — the only way
@@ -951,7 +919,7 @@ describe("CommandPalette Related section", () => {
     fireEvent.keyDown(input, { key: "ArrowUp" });
     await act(async () => {});
     expect(
-      within(screen.getByRole("listbox", { name: "Text matches" }))
+      within(screen.getByRole("listbox", { name: "Documents" }))
         .getAllByRole("option")
         .at(-1)!
         .getAttribute("aria-selected")
@@ -997,94 +965,11 @@ describe("CommandPalette Related section", () => {
       />
     );
 
-    await typeAndSettleAll("ap"); // text floor is 2, semantic floor is 3
+    await typeAndSettleAll("zq"); // text floor is 2, semantic floor is 3
     expect(semanticCalls).toBe(0);
     expect(screen.queryByRole("listbox", { name: "Related" })).toBeNull();
     // The text lane DID run at two characters — the floors are independent.
-    expect(screen.getByText("Text matches")).toBeTruthy();
-    expect(screen.getByText("No text matches.")).toBeTruthy();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// buildPaletteEntries — the single ordering the keyboard and all three sections
-// share.
-// ---------------------------------------------------------------------------
-
-describe("buildPaletteEntries", () => {
-  const nameHit: SearchHit = { path: "a.md", score: 1 };
-  const textHit: SearchHit = { path: "b.md", score: 0.5, offset: 12, snippet: "x" };
-
-  it("puts name entries first and only includes text hits once loaded", () => {
-    expect(buildPaletteEntries([nameHit], { status: "idle" })).toEqual([
-      { kind: "name", hit: nameHit },
-    ]);
-    expect(buildPaletteEntries([nameHit], { status: "loading" })).toEqual([
-      { kind: "name", hit: nameHit },
-    ]);
-    expect(
-      buildPaletteEntries([nameHit], { status: "loaded", hits: [textHit], truncated: false })
-    ).toEqual([
-      { kind: "name", hit: nameHit },
-      { kind: "text", hit: textHit },
-    ]);
-  });
-
-  it("keeps a path that matched BOTH ways as two distinct entries", () => {
-    const same: SearchHit = { path: "a.md", score: 0.9, offset: 40 };
-    const entries = buildPaletteEntries([nameHit], {
-      status: "loaded",
-      hits: [same],
-      truncated: false,
-    });
-    // Not de-duplicated: opening at the top and revealing an offset are
-    // different outcomes, and collapsing them would drop the reveal.
-    expect(entries).toHaveLength(2);
-    expect(entries[0]!.hit.offset).toBeUndefined();
-    expect(entries[1]!.hit.offset).toBe(40);
-  });
-
-  const semanticHit: SearchHit = { path: "c.md", score: 0.8, offset: 77, snippet: "y" };
-
-  it("appends semantic entries LAST and only once loaded", () => {
-    const loadedText: SearchTextState = { status: "loaded", hits: [textHit], truncated: false };
-    // Omitting the third argument keeps the Phase B behaviour exactly.
-    expect(buildPaletteEntries([nameHit], loadedText)).toEqual([
-      { kind: "name", hit: nameHit },
-      { kind: "text", hit: textHit },
-    ]);
-    for (const pending of [{ status: "idle" }, { status: "loading" }, { status: "unavailable" }] as const) {
-      expect(buildPaletteEntries([nameHit], loadedText, pending)).toEqual([
-        { kind: "name", hit: nameHit },
-        { kind: "text", hit: textHit },
-      ]);
-    }
-    expect(
-      buildPaletteEntries([nameHit], loadedText, {
-        status: "loaded",
-        hits: [semanticHit],
-        truncated: false,
-      })
-    ).toEqual([
-      { kind: "name", hit: nameHit },
-      { kind: "text", hit: textHit },
-      { kind: "semantic", hit: semanticHit },
-    ]);
-  });
-
-  it("keeps semantic hits even while the TEXT half is still loading, so the index stays honest", () => {
-    // The two lanes land independently: semantic can arrive with text still in
-    // flight (or failed). The Related rows must still be walkable.
-    expect(
-      buildPaletteEntries([nameHit], { status: "loading" }, {
-        status: "loaded",
-        hits: [semanticHit],
-        truncated: false,
-      })
-    ).toEqual([
-      { kind: "name", hit: nameHit },
-      { kind: "semantic", hit: semanticHit },
-    ]);
+    expect(screen.getByText("No documents match.")).toBeTruthy();
   });
 });
 
@@ -1241,7 +1126,7 @@ describe("Cmd/Ctrl-K accelerator", () => {
       fireEvent.change(screen.getByRole("combobox"), { target: { value: "read" } });
     });
     expect(
-      within(screen.getByRole("listbox", { name: "Files" })).getAllByRole("option")[0]!.textContent
+      within(screen.getByRole("listbox", { name: "Documents" })).getAllByRole("option")[0]!.textContent
     ).toContain("readme.md");
 
     await act(async () => {
@@ -1337,7 +1222,7 @@ describe("command palette — partial text sweeps (issue #228)", () => {
 
     await typeAndSettle("zzzznothing");
 
-    expect(screen.getByText("No text matches.")).toBeTruthy();
+    expect(screen.getByText("No documents match.")).toBeTruthy();
     expect(screen.queryByTestId("text-partial")).not.toBeNull();
   });
 
@@ -1420,7 +1305,7 @@ describe("CommandPalette sections (epic #406)", () => {
     // The opening screen is NOT a dump of every verb in the app…
     expect(screen.queryByRole("option", { name: /New document/ })).toBeNull();
     // …and the "type to search" prompt stands down when there is real content.
-    expect(screen.queryByText("Type to search file names.")).toBeNull();
+    expect(screen.queryByText("Type to search titles, file names and text.")).toBeNull();
     expect(screen.getByRole("option", { name: /Priya Raman/ })).toBeTruthy();
     expect(document.body.textContent).toContain("requested your sign-off · personas.md");
     expect(document.body.textContent).toContain("2h");
@@ -1446,7 +1331,7 @@ describe("CommandPalette sections (epic #406)", () => {
 
   it("keeps the Files prompt when there is nothing else to open with", () => {
     renderPalette({ waiting: [], recents: [] });
-    expect(screen.getByText("Type to search file names.")).toBeTruthy();
+    expect(screen.getByText("Type to search titles, file names and text.")).toBeTruthy();
   });
 
   it("drops both lanes the moment the user types", () => {
@@ -1637,9 +1522,9 @@ describe("command palette — snippet text (issue #468)", () => {
         onClose={() => {}}
       />
     );
-    await typeAndSettle("api");
+    await typeAndSettle("retention");
 
-    const row = within(screen.getByRole("listbox", { name: "Text matches" })).getAllByRole("option")[0]!;
+    const row = within(screen.getByRole("listbox", { name: "Documents" })).getAllByRole("option")[0]!;
     const text = row.textContent ?? "";
     expect(text).toContain("Retention is covered in the policy");
     expect(text).toContain("api calls");
@@ -1715,7 +1600,7 @@ describe("command palette — document titles (issue #770)", () => {
   }
 
   function filesOptions(): HTMLElement[] {
-    const files = screen.queryByRole("listbox", { name: "Files" });
+    const files = screen.queryByRole("listbox", { name: "Documents" });
     return files === null ? [] : within(files).queryAllByRole("option");
   }
 
@@ -1787,12 +1672,14 @@ describe("command palette — document titles (issue #770)", () => {
     await type("notes/");
 
     const options = filesOptions();
-    expect(options.map((o) => o.textContent)).toEqual(["notes/blank-title.md", "notes/scratch-pad.md"]);
-    for (const option of options) expect(option.querySelector("[data-dm-palette-title]")).toBeNull();
+    const names = (): (string | null | undefined)[] =>
+      filesOptions().map((o) => o.querySelector("[data-dm-palette-title]")?.textContent);
+    expect(options).toHaveLength(2);
+    expect(names()).toEqual(["blank-title.md", "scratch-pad.md"]);
 
     // A blank title is not a title: its whitespace never matches a query.
     await type("blank");
-    expect(filesOptions().map((o) => o.textContent)).toEqual(["notes/blank-title.md"]);
+    expect(names()).toEqual(["blank-title.md"]);
   });
 });
 
@@ -1863,5 +1750,132 @@ describe("command palette — Settings rows (P5)", () => {
     expect(screen.queryByRole("dialog", { name: "Search this workspace" })).toBeNull();
     expect(new URLSearchParams(window.location.search).get("settings")).toBe(section);
     expect(await screen.findByRole("region", { name: "Settings" })).toBeTruthy();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Where search looks, spelling, and the preview
+// ---------------------------------------------------------------------------
+
+describe("command palette — one result per document", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  const titled = [
+    { path: "product/pricing.md", title: "Pricing and plans" },
+    { path: "product/roadmap.md", title: "Roadmap" },
+    { path: "notes/call.md", title: "Customer call" },
+  ];
+  const options = (): HTMLElement[] =>
+    within(screen.getByRole("listbox", { name: "Documents" })).getAllByRole("option");
+
+  /** Answers listings, documents and text searches for two workspaces; records what was asked. */
+  function world(search: (ws: string, body: Record<string, unknown>) => unknown) {
+    const asked: { url: string; body: Record<string, unknown> }[] = [];
+    const request: DaemonRequest = async (input, init) => {
+      const url = String(input);
+      const ws = /workspaces\/([^/]+)/.exec(url)?.[1] ?? "";
+      const json = (value: unknown): Response =>
+        new Response(JSON.stringify(value), { headers: { "content-type": "application/json" } });
+      if (url.includes("/search")) {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        asked.push({ url, body });
+        if (body["mode"] === "semantic") return json({ mode: "semantic", hits: [], truncated: false });
+        return json({ mode: "text", hits: [], truncated: false, ...(search(ws, body) as object) });
+      }
+      asked.push({ url, body: {} });
+      return json({ docs: [{ path: "deals/acme.md", title: "Acme pricing" }], nextCursor: null });
+    };
+    return { request, asked };
+  }
+
+  function open(request: DaemonRequest, onActivate = vi.fn()) {
+    render(
+      <CommandPalette
+        ws={WS}
+        docs={titled}
+        folder="product"
+        workspaces={[
+          { ws: WS, name: "Handbook" },
+          { ws: "ws-2", name: "Sales" },
+        ]}
+        request={request}
+        onActivate={onActivate}
+        onClose={() => {}}
+      />
+    );
+    return onActivate;
+  }
+
+  it("shows a document found by title and by text once, with the words marked and the text's place to open", async () => {
+    const hit = { path: "product/pricing.md", score: 1, snippet: "our pricing starts at", offset: 42 };
+    const onActivate = open(world(() => ({ hits: [hit] })).request);
+    await typeAndSettleAll("pricing");
+
+    expect(options()).toHaveLength(1);
+    expect([...options()[0]!.querySelectorAll("mark")].map((m) => m.textContent)).toEqual([
+      "Pricing",
+      "pricing",
+      "pricing",
+    ]);
+    fireEvent.keyDown(screen.getByRole("combobox"), { key: "Enter" });
+    expect(onActivate.mock.calls[0]?.[0]).toMatchObject({ path: "product/pricing.md", offset: 42 });
+    expect(onActivate.mock.calls[0]?.[1]).toBe(WS);
+  });
+
+  it("says which spelling it searched for", async () => {
+    open(
+      world(() => ({ correctedQuery: "customer", hits: [{ path: "notes/call.md", score: 1, snippet: "a customer" }] })).request
+    );
+    await typeAndSettleAll("custommer");
+    expect(document.querySelector("[data-dm-palette-corrected]")?.textContent).toBe(
+      "Nothing matches “custommer”. Showing results for customer."
+    );
+    expect(options()).toHaveLength(1);
+  });
+
+  it("'This folder' narrows names here and text on the host", async () => {
+    const { request, asked } = world(() => ({}));
+    open(request);
+    await typeAndSettleAll("ca");
+    expect(options()[0]!.textContent).toContain("Customer call");
+
+    fireEvent.click(screen.getByRole("button", { name: "This folder: product" }));
+    await typeAndSettleAll("roadmap");
+    expect(options().map((o) => o.title)).toEqual(["product/roadmap.md"]);
+    expect(asked.filter((a) => a.body["query"] === "roadmap").map((a) => a.body["folder"])).toEqual([
+      "product",
+      "product",
+    ]);
+  });
+
+  it("'All workspaces' names each workspace and opens the document there", async () => {
+    const onActivate = open(world(() => ({})).request);
+    fireEvent.click(screen.getByRole("button", { name: "All workspaces" }));
+    await typeAndSettleAll("pricing");
+    const sales = options().find((o) => o.textContent?.includes("Sales"))!;
+    expect(sales.textContent).toContain("Sales › deals › acme.md");
+    fireEvent.mouseDown(sales);
+    expect(onActivate).toHaveBeenCalledWith(expect.objectContaining({ path: "deals/acme.md" }), "ws-2");
+  });
+
+  it("keeps the chosen document selected when text matches arrive above it", async () => {
+    open(world(() => ({ hits: [{ path: "notes/call.md", score: 1, snippet: "rdm" }] })).request);
+    await act(async () => {
+      fireEvent.change(screen.getByRole("combobox"), { target: { value: "rdm" } });
+    });
+    const input = screen.getByRole("combobox");
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    const chosen = (): string | undefined => options().find((o) => o.getAttribute("aria-selected") === "true")?.title;
+    expect(chosen()).toBe("product/roadmap.md");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(DEBOUNCE);
+    });
+    expect(options()[0]!.title).toBe("notes/call.md");
+    expect(chosen()).toBe("product/roadmap.md");
   });
 });

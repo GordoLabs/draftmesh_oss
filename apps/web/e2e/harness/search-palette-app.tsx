@@ -80,7 +80,7 @@ function notFound(): Response {
 /** Deterministic stand-in for the engine's text search: the only query this
  *  fixture matches is "rollback" (case-insensitive, substring). Everything else
  *  is an honest zero-hit `loaded` result, so a spec that types a file-name
- *  fragment gets Files hits and an empty Text-matches section rather than
+ *  fragment gets name matches alone rather than
  *  accidental noise. */
 function textSearch(query: string): { path: string; score: number; snippet: string; offset: number; matchCount: number }[] {
   if (!query.toLowerCase().includes("rollback")) return [];

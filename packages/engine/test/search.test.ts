@@ -722,3 +722,29 @@ describe("searchDocs semantic mode", () => {
     expect(getCount("docs.search")).toBe(before);
   });
 });
+
+describe("folder and spelling", () => {
+  const docs = {
+    "eng/db.md": "We chose Postgres.",
+    "eng/deep/ops.md": "Postgres backups.",
+    "engine.md": "Postgres too.",
+  };
+
+  it("searches only below the folder, and never reads outside it", async () => {
+    const { source, reads } = makeSource(docs);
+    const result = await searchDocs(source, { query: "postgres", mode: "text", folder: "eng" });
+    expect(result.ok && result.value.hits.map((h) => h.path).sort()).toEqual(["eng/db.md", "eng/deep/ops.md"]);
+    expect(reads).not.toContain("engine.md");
+  });
+
+  it("corrects a typo only when asked and only when nothing matched", async () => {
+    const ask = (query: string, correctTypos?: boolean) =>
+      searchDocs(makeSource(docs).source, { query, mode: "text", ...(correctTypos ? { correctTypos } : {}) });
+    const plain = await ask("postgress");
+    expect(plain.ok && [plain.value.hits.length, plain.value.correctedQuery]).toEqual([0, undefined]);
+    const corrected = await ask("postgress", true);
+    expect(corrected.ok && [corrected.value.hits.length, corrected.value.correctedQuery]).toEqual([3, "postgres"]);
+    const right = await ask("backups", true);
+    expect(right.ok && [right.value.hits.length, right.value.correctedQuery]).toEqual([1, undefined]);
+  });
+});

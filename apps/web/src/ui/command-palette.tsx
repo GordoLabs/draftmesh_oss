@@ -1,41 +1,27 @@
 // Cmd/Ctrl-K command palette (SEARCH Phase B + Phase C semantic; epic #406
 // turned it into the app's keyboard door).
 //
-// Search sections, over ONE flat keyboard selection:
+// Search results, over ONE flat keyboard selection, one row per document
+// (workspaces/search-results.ts):
 //
-//   "Files"        — client-side fuzzy path matches, computed synchronously by
-//                    search-store from the already-drained doc list. Instant,
-//                    zero network. NO offset (name mode never reads content),
-//                    so activating one opens the document at the top.
-//   "Text matches" — the 200ms-debounced POST /v1/workspaces/{ws}/search with
-//                    mode:"text". These carry `offset` + `snippet`; activating
-//                    one opens the document AND reveals that offset.
-//   "Related"      — the 500ms-debounced mode:"semantic" POST: passages that
-//                    mean the same thing without sharing the words. Also carry
-//                    `offset` + `snippet`, so they activate identically.
+//   "Documents" — found by title or path (ranked here, instantly, from the
+//                 already-drained list) or by text (the 200ms-debounced
+//                 mode:"text" POST). A row whose text matched opens AT the match.
+//   "Related"   — the 500ms-debounced mode:"semantic" POST: passages that mean
+//                 the same thing without sharing the words, for documents the
+//                 first section does not already show.
 //
-// The sections never gate each other: a failed text search shows a quiet inline
-// retry NEXT TO the name hits, never instead of them. That asymmetry is the
-// whole point of ranking names locally — the palette stays useful when the
-// content search is loading, disabled, or broken.
+// The lanes never gate each other: a failed text search shows a quiet inline
+// retry NEXT TO the name matches, never instead of them.
 //
-// "Related" is quieter still. Semantic search is a bonus lane on top of two
-// that already answered, and a host may simply have no embedding model, so
-// EVERY failure renders as the section being ABSENT — no message, no retry
-// button, nothing for the user to do. See SearchSemanticState.
+// "Related" is quieter still. Semantic search is a bonus, and a host may simply
+// have no embedding model, so EVERY failure renders as the section being ABSENT.
+// One exception to that silence: when nothing matched and the host itself says
+// semantic search is not available, the empty line says so too (issue #287).
 //
-// One exception to that silence, and it lives in the Text matches section, not
-// in Related: when the host itself answers that semantic search is not
-// available — the same answer its MCP door gives an agent, whether because
-// nothing is wired (the engine's 400) or because it cannot embed right now
-// (the 501 a shipped host answers) — an empty text result says so too. "No
-// text matches." alone would tell the user they have nothing, on a machine
-// whose own door just told their agent the truth (issue #287).
-//
-// A path can appear in ALL THREE sections. Deliberately not de-duplicated: the
-// rows do different things (open at top vs. reveal a match), so collapsing them
-// would silently drop the reveal the user was aiming for. The section headings
-// are what disambiguates them.
+// "Search in" narrows to the open document's folder or widens to every workspace
+// (use-all-workspaces-search.ts). On a wide screen the selected document's
+// matching part is shown beside the list (search-preview.tsx).
 //
 // ---------------------------------------------------------------------------
 // Epic #406: the palette is now also where the chrome's demoted verbs land.
@@ -71,6 +57,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type JSX,
   type KeyboardEvent,
   type MouseEvent,
@@ -79,13 +66,20 @@ import type { DocListItem, SearchHit } from "@draftmesh/contracts";
 import type { DaemonRequest } from "../connection/connection-store";
 import type { Telemetry } from "../connection/telemetry";
 import {
+  MIN_TEXT_QUERY_CHARS,
   createSearchStore,
+  type SearchLanes,
   type SearchSemanticState,
   type SearchTextState,
 } from "../workspaces/search-store";
 import { useSearch } from "../workspaces/use-search";
 import type { ListFailure } from "../workspaces/list-failure";
 import { snippetPlainText } from "../inbox/snippet-text";
+import { fileNameOfPath } from "../workspaces/doc-tree";
+import { mergeDocumentHits, relatedHits, resultKey, type SearchResult } from "../workspaces/search-results";
+import { useAllWorkspacesSearch } from "../workspaces/use-all-workspaces-search";
+import { HighlightedText, queryWords } from "./highlighted-text";
+import { SearchPreview } from "./search-preview";
 
 /**
  * Issue #468: the text a Text/Semantic match row shows under its path.
@@ -123,37 +117,6 @@ export function paletteSnippetText(hit: SearchHit): string | null {
 /** Same selector share-panel.tsx's focus trap uses — kept byte-identical. */
 const FOCUSABLE_SELECTORS =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-/** One row in the flat keyboard-navigable list. */
-export interface PaletteEntry {
-  /** Which section the row is rendered in — and whether it can reveal. */
-  kind: "name" | "text" | "semantic";
-  hit: SearchHit;
-}
-
-/**
- * Flatten all three SEARCH sections into the ordered list the arrow keys walk.
- *
- * Exported and pure so the ordering the keyboard uses and the ordering the
- * sections render from cannot drift: each section renders a SLICE of this
- * array, never its own independently-built list. In particular the Related
- * section must NOT be rendered from `semanticState.hits` directly — that is
- * exactly how the flat nav index and the painted rows come apart.
- */
-export function buildPaletteEntries(
-  nameHits: readonly SearchHit[],
-  textState: SearchTextState,
-  semanticState: SearchSemanticState = { status: "idle" }
-): PaletteEntry[] {
-  const entries: PaletteEntry[] = nameHits.map((hit) => ({ kind: "name" as const, hit }));
-  if (textState.status === "loaded") {
-    for (const hit of textState.hits) entries.push({ kind: "text", hit });
-  }
-  if (semanticState.status === "loaded") {
-    for (const hit of semanticState.hits) entries.push({ kind: "semantic", hit });
-  }
-  return entries;
-}
 
 /** The small glyph vocabulary the rows draw from. 16px, stroke 1.5 — the
  *  boards' icon spec. Local to this file on purpose: `icons.tsx` carries the
@@ -309,7 +272,7 @@ export interface PaletteSection {
 
 /** A slot in the ONE flat list the keyboard walks. */
 type PaletteSlot =
-  | { kind: "entry"; entry: PaletteEntry }
+  | { kind: "entry"; entry: SearchResult }
   | { kind: "row"; row: PaletteRow };
 
 /** A rendered group: a heading plus a contiguous SLICE of the flat list. */
@@ -320,10 +283,25 @@ interface RenderBlock {
   rows: readonly PaletteRow[];
 }
 
-/** Split a workspace-relative path into its directory prefix and basename. */
-function splitPath(path: string): { dir: string; base: string } {
-  const cut = path.lastIndexOf("/");
-  return cut === -1 ? { dir: "", base: path } : { dir: path.slice(0, cut + 1), base: path.slice(cut + 1) };
+const slotKey = (slot: PaletteSlot): string =>
+  slot.kind === "entry" ? `doc:${resultKey(slot.entry)}` : `row:${slot.row.id}`;
+
+type SearchScope = "workspace" | "folder" | "all";
+
+/** Room for the preview beside the results (Tailwind's `md`). */
+const WIDE = "(min-width: 768px)";
+function useWide(): boolean {
+  const list = useMemo(() => (typeof window.matchMedia === "function" ? window.matchMedia(WIDE) : null), []);
+  return useSyncExternalStore(
+    useCallback(
+      (listener) => {
+        list?.addEventListener("change", listener);
+        return () => list?.removeEventListener("change", listener);
+      },
+      [list]
+    ),
+    () => list?.matches === true
+  );
 }
 
 /** Human copy for a failed text search — mirrors ListErrorView's vocabulary. */
@@ -391,13 +369,19 @@ export interface CommandPaletteProps {
   docsLoading?: boolean;
   request: DaemonRequest;
   telemetry?: Telemetry;
-  /** A row was chosen (Enter or click). The shell owns navigation + reveal. */
-  onActivate: (hit: SearchHit) => void;
+  /** The folder of the open document, to offer "This folder". Empty or absent: not offered. */
+  folder?: string;
+  /** Every workspace the caller can open, to offer "All workspaces" when there are several. */
+  workspaces?: readonly { ws: string; name: string }[];
+  /** A document was chosen (Enter or click). The shell owns navigation + reveal. */
+  onActivate: (hit: SearchHit, ws: string) => void;
   onClose: () => void;
 }
 
 /** Board caps for the two empty-query lanes. Issue #883 (AC 13) raised the
  *  recents cap from 5 to 8. */
+const optionId = (index: number): string => `dm-palette-opt-${index}`;
+
 const WAITING_MAX = 4;
 export const RECENTS_MAX = 8;
 
@@ -416,34 +400,41 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
   const state = useSearch(store);
 
   const [query, setQuery] = useState(props.initialQuery ?? "");
+  const [scope, setScope] = useState<SearchScope>("workspace");
+  const folder = props.folder ?? "";
+  const everywhere = scope === "all";
+  const workspaceNames = useMemo(
+    () => new Map((props.workspaces ?? []).map((w) => [w.ws, w.name] as const)),
+    [props.workspaces]
+  );
+  const allWorkspaces = useMemo(
+    () => (everywhere && ws !== null ? [ws, ...[...workspaceNames.keys()].filter((id) => id !== ws)] : null),
+    [everywhere, ws, workspaceNames]
+  );
+  const all = useAllWorkspacesSearch(request, allWorkspaces, query);
+  const scopedDocs = useMemo(
+    () => (scope === "folder" ? docs.filter((doc) => doc.path.startsWith(`${folder}/`)) : docs),
+    [docs, scope, folder]
+  );
+  const wide = useWide();
   /**
-   * The user's own selection, or null for "they haven't moved it".
+   * The row the user chose, or null for "they haven't moved it". By KEY, not by
+   * index: text matches land after name matches and can go above them, and the
+   * highlight must stay on the document the user is looking at.
    *
    * The null state is what makes the destructive-row rule expressible: the
-   * DEFAULT is recomputed from the current rows every render (so it can skip a
-   * destructive row, and so a late-landing text result cannot leave the
-   * highlight pointing at nothing), while a selection the user actually made
-   * is honoured verbatim — including onto a destructive row they arrowed to.
+   * DEFAULT is recomputed from the current rows every render, so it can skip a
+   * destructive row, while a choice the user made is honoured verbatim.
    */
-  const [selected, setSelected] = useState<number | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   // Read by the retry handler, which needs the CURRENT doc list without being
   // a dependency of anything.
-  const docsRef = useRef<readonly DocListItem[]>(docs);
-  docsRef.current = docs;
-  // #770: path → title for the Files lane, from the listing already in hand.
-  const docTitles = useMemo(() => {
-    const titles = new Map<string, string>();
-    for (const doc of docs) {
-      const title = doc.title?.trim();
-      if (title !== undefined && title !== "") titles.set(doc.path, title);
-    }
-    return titles;
-  }, [docs]);
-
+  const docsRef = useRef<readonly DocListItem[]>(scopedDocs);
+  docsRef.current = scopedDocs;
   // -------------------------------------------------------------------------
   // Drive the store.
   //
@@ -453,10 +444,15 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
   // leaves the debounce timer alone, so a long drain cannot starve the text
   // search. Do NOT narrow these deps to [query].
   // -------------------------------------------------------------------------
+  // "All workspaces" asks on its own; the lanes here stand down for it.
+  const lanes = useMemo<SearchLanes | undefined>(
+    () => (scope === "folder" ? { folder } : scope === "all" ? { text: false, semantic: false } : undefined),
+    [scope, folder]
+  );
   useEffect(() => {
     if (ws === null) return;
-    store.setQuery(ws, query, docs);
-  }, [store, ws, query, docs]);
+    store.setQuery(ws, query, scopedDocs, lanes);
+  }, [store, ws, query, scopedDocs, lanes]);
 
   useEffect(() => {
     return () => {
@@ -480,14 +476,34 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
   // Results the keyboard walks. `state.ws` (not the `ws` prop) gates rendering:
   // results computed for a workspace the user just left must never paint.
   const stale = state.ws !== null && state.ws !== ws;
-  const entries = useMemo(
-    () => (stale ? [] : buildPaletteEntries(state.nameHits, state.textState, state.semanticState)),
-    [stale, state.nameHits, state.textState, state.semanticState]
-  );
-  const nameCount = stale ? 0 : state.nameHits.length;
   const textState: SearchTextState = stale ? { status: "idle" } : state.textState;
   const semanticState: SearchSemanticState = stale ? { status: "idle" } : state.semanticState;
-  const textCount = textState.status === "loaded" ? textState.hits.length : 0;
+  const correctedQuery = everywhere
+    ? all.correctedQuery
+    : textState.status === "loaded"
+      ? textState.correctedQuery
+      : undefined;
+  const usedQuery = correctedQuery ?? query;
+  const words = useMemo(() => queryWords(usedQuery), [usedQuery]);
+  const documents = useMemo<readonly SearchResult[]>(() => {
+    if (everywhere) return all.results;
+    if (stale || ws === null) return [];
+    return mergeDocumentHits({
+      ws,
+      query: usedQuery,
+      docs: scopedDocs,
+      nameHits: state.nameHits,
+      textHits: textState.status === "loaded" ? textState.hits : [],
+    });
+  }, [everywhere, all.results, stale, ws, usedQuery, scopedDocs, state.nameHits, textState]);
+  const related = useMemo(
+    () =>
+      everywhere || ws === null || semanticState.status !== "loaded"
+        ? []
+        : relatedHits(ws, scopedDocs, semanticState.hits, documents),
+    [everywhere, ws, scopedDocs, semanticState, documents]
+  );
+  const entries = useMemo(() => [...documents, ...related], [documents, related]);
 
   const trimmedQuery = query.trim();
   const emptyQuery = trimmedQuery === "";
@@ -522,7 +538,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
     const recentsB =
       recentRows.length > 0 ? pushRows("recents", "Recent documents", recentRows) : null;
 
-    // 2. The search entries — Files, Text matches, Related, in that order.
+    // 2. The search results — Documents, then Related.
     const base = built.length;
     for (const entry of entries) built.push({ kind: "entry", entry });
 
@@ -579,12 +595,17 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
     return -1;
   }, [slots]);
 
-  // Clamp rather than reset-on-change: the text half lands ~200ms after the
-  // name half, and snapping the selection back to 0 when it does would move
-  // the highlight out from under a user who had already arrowed down.
-  const activeIndex =
-    total === 0 ? -1 : selected === null ? defaultIndex : Math.min(Math.max(selected, 0), total - 1);
+  const chosenIndex = selected === null ? -1 : slots.findIndex((slot) => slotKey(slot) === selected);
+  const activeIndex = chosenIndex === -1 ? defaultIndex : chosenIndex;
   const activeSlot = activeIndex >= 0 ? (slots[activeIndex] ?? null) : null;
+
+  const activeResult = activeSlot?.kind === "entry" ? activeSlot.entry : null;
+  const showPreview = wide && !emptyQuery && entries.length > 0;
+
+  // Arrowed past the edge of the list: bring the row back into it.
+  useEffect(() => {
+    if (selected !== null) document.getElementById(optionId(activeIndex))?.scrollIntoView?.({ block: "nearest" });
+  }, [selected, activeIndex]);
 
   const retry = useCallback(() => {
     if (ws === null) return;
@@ -593,12 +614,12 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
     // inside one event handler, so React commits a single render — the name
     // hits never flash empty.
     store.reset();
-    store.setQuery(ws, query, docsRef.current);
-  }, [store, ws, query]);
+    store.setQuery(ws, query, docsRef.current, lanes);
+  }, [store, ws, query, lanes]);
 
   const activateSlot = useCallback(
     (slot: PaletteSlot) => {
-      if (slot.kind === "entry") onActivate(slot.entry.hit);
+      if (slot.kind === "entry") onActivate(slot.entry.hit, slot.entry.ws);
       else slot.row.onActivate();
     },
     [onActivate]
@@ -613,15 +634,16 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
       }
       if (e.key === "ArrowDown") {
         e.preventDefault();
-        if (total > 0) setSelected((i) => Math.min((i ?? defaultIndex) + 1, total - 1));
+        if (total > 0) setSelected(slotKey(slots[Math.min(activeIndex + 1, total - 1)]!));
         return;
       }
       if (e.key === "ArrowUp") {
         e.preventDefault();
-        if (total > 0) setSelected((i) => Math.max((i ?? defaultIndex) - 1, 0));
+        if (total > 0) setSelected(slotKey(slots[Math.max(activeIndex - 1, 0)]!));
         return;
       }
-      if (e.key === "Enter") {
+      // Enter on a button of the dialog (a scope, "Try again") is that button's.
+      if (e.key === "Enter" && !(e.target instanceof HTMLButtonElement)) {
         e.preventDefault();
         if (activeSlot !== null) activateSlot(activeSlot);
         return;
@@ -649,50 +671,51 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
         first.focus();
       }
     },
-    [activateSlot, activeSlot, defaultIndex, total, onClose]
+    [activateSlot, activeIndex, activeSlot, slots, total, onClose]
   );
 
   function handleBackdropClick(e: MouseEvent<HTMLDivElement>): void {
     if (e.target === e.currentTarget) onClose();
   }
 
-  const optionId = (index: number): string => `dm-palette-opt-${index}`;
+  /** "engineering › architecture › overview.md", under the title. */
+  function crumbs(result: SearchResult): string {
+    const where = everywhere ? [workspaceNames.get(result.ws) ?? ""] : [];
+    return [...where, ...result.path.split("/")].filter((part) => part !== "").join(" › ");
+  }
 
-  function renderRow(entry: PaletteEntry, index: number): JSX.Element {
-    const { dir, base } = splitPath(entry.hit.path);
+  function renderRow(result: SearchResult, index: number): JSX.Element {
     const isActive = index === activeIndex;
-    const snippet = paletteSnippetText(entry.hit);
-    // #770: a name hit can be found by its title, so the title is printed under
-    // the path — otherwise a row matched on a title word shows no sign of it.
-    // Omitted when the title merely repeats the file name.
-    const knownTitle = entry.kind === "name" ? docTitles.get(entry.hit.path) : undefined;
-    const nameTitle = knownTitle !== undefined && knownTitle !== base ? knownTitle : null;
+    const name = result.title ?? fileNameOfPath(result.path);
+    // A match in the heading quotes the title that is already on the line above.
+    const quoted = paletteSnippetText(result.hit);
+    const snippet = quoted?.startsWith(`${name} `) === true ? quoted.slice(name.length + 1) : quoted;
     return (
       <li
-        key={`${entry.kind}:${entry.hit.path}`}
+        key={`${result.kind}:${resultKey(result)}`}
         id={optionId(index)}
         role="option"
         aria-selected={isActive}
-        data-dm-palette-row={entry.kind}
+        data-dm-palette-row={result.kind}
+        title={result.path}
         onMouseDown={(e) => {
           // Keep the input focused: a row is activated, not focused.
           e.preventDefault();
-          setSelected(index);
-          onActivate(entry.hit);
+          onActivate(result.hit, result.ws);
         }}
         className={
-          "cursor-pointer px-4 py-2 text-sm" + (isActive ? " bg-blue-50" : " hover:bg-zinc-50")
+          "mx-2 cursor-pointer rounded-lg px-2.5 py-2" + (isActive ? " bg-accent-100" : " hover:bg-zinc-50")
         }
       >
-        <span className="block truncate text-zinc-500">
-          {dir}
-          <span className="font-medium text-zinc-900">{base}</span>
+        <span className="block truncate text-[14px] font-semibold text-zinc-900" data-dm-palette-title="">
+          <HighlightedText text={name} words={words} />
+        </span>
+        <span className="block truncate text-[12px] text-zinc-500" data-dm-palette-path="">
+          <HighlightedText text={crumbs(result)} words={words} />
         </span>
         {snippet !== null ? (
-          <span className="mt-0.5 block truncate text-xs text-zinc-500">{snippet}</span>
-        ) : nameTitle !== null ? (
-          <span className="mt-0.5 block truncate text-xs text-zinc-500" data-dm-palette-title="">
-            {nameTitle}
+          <span className="mt-0.5 line-clamp-2 text-[13px] leading-[1.45] text-zinc-700">
+            <HighlightedText text={snippet} words={words} />
           </span>
         ) : null}
       </li>
@@ -714,7 +737,6 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
         data-dm-palette-destructive={row.destructive === true ? "true" : undefined}
         onMouseDown={(e) => {
           e.preventDefault();
-          setSelected(index);
           row.onActivate();
         }}
         className={
@@ -768,15 +790,10 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
   }
 
   // Every search section is a SLICE of the one flat array the keyboard walks.
-  const nameEntries = entries.slice(0, nameCount);
-  const textEntries = entries.slice(nameCount, nameCount + textCount);
-  const semanticEntries = entries.slice(nameCount + textCount);
-
-  // "No results" belongs ONLY to a completed search. textState "idle" means no
-  // search was attempted (query under 2 characters, or nothing typed) — it is
-  // not an empty result, and rendering "No results" there would be a lie.
-  const showTextSection =
-    ws !== null && (textState.status !== "idle" || textEntries.length > 0);
+  const searching = everywhere ? all.searching : textState.status === "loading";
+  const searched = everywhere
+    ? trimmedQuery.length >= MIN_TEXT_QUERY_CHARS && !all.searching
+    : textState.status === "loaded";
 
   // Related is shown while a semantic search is running, while the workspace's
   // index is still being built, or once it has produced something.
@@ -791,14 +808,15 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
   // reported before the cold build was moved off the query path.
   const showSemanticSection =
     ws !== null &&
+    !everywhere &&
     (semanticState.status === "loading" ||
       semanticState.status === "indexing" ||
-      semanticEntries.length > 0);
+      related.length > 0);
 
-  // The Files section's own empty state is the "type something" prompt. On an
+  // The Documents section's own empty state is the "type something" prompt. On an
   // opening screen that already HAS something to show (waiting / recents) that
   // prompt is noise, so the whole section stands down.
-  const showFilesSection =
+  const showDocuments =
     !(emptyQuery && (waitingBlock !== null || recentsBlock !== null));
 
   return (
@@ -814,7 +832,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
         aria-modal="true"
         aria-label="Search this workspace"
         data-dm-command-palette
-        className="flex w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xl"
+        className={`${wide ? "max-w-[940px]" : "max-w-xl"} flex w-full flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-xl`}
         onKeyDown={handleKeyDown}
         onClick={(e) => e.stopPropagation()}
       >
@@ -838,13 +856,13 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
             aria-controls="dm-palette-results"
             aria-autocomplete="list"
             aria-activedescendant={activeIndex >= 0 ? optionId(activeIndex) : undefined}
-            // Names all THREE search sections: a Related row need not contain a
+            // Names everything search looks at: a Related row need not contain a
             // word the user typed, so a screen-reader user arriving at one has
             // no announced explanation for it unless the combobox says the
             // search covers related passages. Deliberately NOT the dialog's own
             // "Search this workspace" — a duplicate accessible name would make
             // role+name queries ambiguous.
-            aria-label="Search file names, text, and related passages in this workspace"
+            aria-label="Search titles, file names, text, and related passages"
             placeholder={ws === null ? "Select a workspace to search" : "Search or jump to…"}
             // readOnly, NOT disabled: with no workspace there is nothing to
             // search, but a `disabled` input is unfocusable, and it is the only
@@ -866,11 +884,42 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
               // skip-destructive default against the NEW rows.
               setSelected(null);
             }}
-            className="w-full border-0 bg-transparent p-0 text-base text-zinc-900 placeholder:text-zinc-400 focus:outline-none read-only:cursor-not-allowed"
+            className="dm-bare-input w-full border-0 bg-transparent p-0 text-base text-zinc-900 placeholder:text-zinc-400 focus:outline-none read-only:cursor-not-allowed"
           />
         </div>
 
-        <div id="dm-palette-results" className="max-h-[60vh] overflow-y-auto">
+        {ws !== null && (folder !== "" || workspaceNames.size > 1) ? (
+          <div role="group" aria-label="Search in" className="flex flex-wrap gap-2 border-b border-zinc-200 px-4 py-2.5">
+            {(
+              [
+                ["workspace", "This workspace"],
+                ...(folder !== "" ? [["folder", `This folder: ${fileNameOfPath(folder)}`] as const] : []),
+                ...(workspaceNames.size > 1 ? [["all", "All workspaces"] as const] : []),
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={scope === id}
+                onClick={() => {
+                  setScope(id);
+                  setSelected(null);
+                  inputRef.current?.focus();
+                }}
+                className={`h-[30px] max-w-full truncate rounded-full border px-3 text-[12px] font-semibold focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 ${
+                  scope === id
+                    ? "border-accent bg-accent-100 text-accent-700"
+                    : "border-zinc-300 bg-white text-zinc-700 hover:bg-zinc-50"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
+        <div className={`flex min-h-0 ${showPreview ? "h-[60vh]" : "max-h-[60vh]"}`}>
+        <div id="dm-palette-results" className={`min-w-0 overflow-y-auto pb-1 ${showPreview ? "w-[55%]" : "w-full"}`}>
           {waitingBlock !== null ? renderBlock(waitingBlock) : null}
           {recentsBlock !== null ? renderBlock(recentsBlock) : null}
           {ws === null ? (
@@ -879,67 +928,51 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
             </p>
           ) : (
             <>
-              {/* ---------------------------------------------------------- */}
-              {/* Files — client-side path matches. No offset: opens at top.  */}
-              {/* ---------------------------------------------------------- */}
-              {showFilesSection ? (
-                <section aria-labelledby="dm-palette-files-heading">
-                  <h2
-                    id="dm-palette-files-heading"
-                    className="dm-section-label px-4 pt-3 pb-1"
-                  >
-                    Files
+              {showDocuments ? (
+                <section aria-labelledby="dm-palette-documents-heading">
+                  <h2 id="dm-palette-documents-heading" className="dm-section-label px-4 pt-3 pb-1">
+                    Documents
                   </h2>
-                  {nameEntries.length === 0 ? (
-                    <p className="px-4 pb-2 text-sm text-zinc-400">
-                      {emptyQuery
-                        ? "Type to search file names."
-                        : docsLoading
-                          ? // Opening the palette on a workspace whose Files
-                            // pane was never expanded starts the list load
-                            // right here; claiming "no matching file names"
-                            // mid-drain would be wrong about a query that is
-                            // about to match.
-                            "Loading this workspace's files…"
-                          : "No matching file names."}
-                    </p>
-                  ) : (
-                    <ul role="listbox" aria-label="Files" className="pb-1">
-                      {nameEntries.map((entry, i) => renderRow(entry, entryBase + i))}
-                    </ul>
-                  )}
-                </section>
-              ) : null}
-
-              {/* ---------------------------------------------------------- */}
-              {/* Text matches — server hits. Failure here is quiet and never */}
-              {/* removes the Files section above it.                         */}
-              {/* ---------------------------------------------------------- */}
-              {showTextSection ? (
-                <section
-                  aria-labelledby="dm-palette-text-heading"
-                  className="border-t border-zinc-100"
-                >
-                  <h2
-                    id="dm-palette-text-heading"
-                    className="dm-section-label px-4 pt-3 pb-1"
-                  >
-                    Text matches
-                  </h2>
-                  {textState.status === "loading" ? (
-                    <p
-                      role="status"
-                      aria-live="polite"
-                      className="px-4 pb-3 text-sm text-zinc-400"
-                    >
-                      Searching document text…
+                  {correctedQuery !== undefined ? (
+                    <p role="status" data-dm-palette-corrected="" className="px-4 pb-1.5 text-[13px] text-zinc-600">
+                      Nothing matches “{trimmedQuery}”. Showing results for{" "}
+                      <strong className="font-semibold text-zinc-900">{correctedQuery}</strong>.
                     </p>
                   ) : null}
-                  {textState.status === "failed" ? (
+                  {documents.length > 0 ? (
+                    <ul role="listbox" aria-label="Documents" className="pb-1">
+                      {documents.map((result, i) => renderRow(result, entryBase + i))}
+                    </ul>
+                  ) : emptyQuery ? (
+                    <p className="px-4 pb-2 text-sm text-zinc-500">Type to search titles, file names and text.</p>
+                  ) : docsLoading && !everywhere ? (
+                    // Opening the palette on a workspace whose Files pane was
+                    // never expanded starts the list load right here; "nothing
+                    // matches" would be wrong about a query about to match.
+                    <p className="px-4 pb-2 text-sm text-zinc-500">Loading this workspace's files…</p>
+                  ) : searched ? (
+                    // The host's own capability statement rides on the empty
+                    // result, the only moment it matters (issue #287). "right
+                    // now" is a host that has it but cannot embed at the moment.
+                    <p className="px-4 pb-3 text-sm text-zinc-500">
+                      {"No documents match." +
+                        (everywhere || semanticState.status !== "unavailable" || semanticState.reason === undefined
+                          ? ""
+                          : semanticState.reason === "not_wired"
+                            ? " Semantic search is not available on this DraftMesh."
+                            : " Semantic search is not available right now on this DraftMesh.")}
+                    </p>
+                  ) : trimmedQuery.length < MIN_TEXT_QUERY_CHARS ? (
+                    <p className="px-4 pb-3 text-sm text-zinc-500">Type one more letter to search document text.</p>
+                  ) : null}
+                  {searching ? (
+                    <p role="status" aria-live="polite" className="px-4 pb-3 text-sm text-zinc-500">
+                      {everywhere ? "Searching all workspaces…" : "Searching document text…"}
+                    </p>
+                  ) : null}
+                  {!everywhere && textState.status === "failed" ? (
                     <div className="flex items-center gap-3 px-4 pb-3" data-dm-palette-text-failed>
-                      <p className="text-sm text-zinc-500">
-                        {textFailureMessage(textState.failure)}
-                      </p>
+                      <p className="text-sm text-zinc-500">{textFailureMessage(textState.failure)}</p>
                       <button
                         type="button"
                         onClick={retry}
@@ -949,56 +982,26 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
                       </button>
                     </div>
                   ) : null}
-                  {textState.status === "loaded" ? (
-                    <>
-                      {textEntries.length === 0 ? (
-                        // The host's own capability statement, in its own
-                        // words, rides on the empty text result — the only
-                        // moment "No text matches." on its own would be a lie
-                        // of omission (issue #287). "right now" is the
-                        // difference between a host with nothing wired and
-                        // one that has it but cannot embed at the moment. A
-                        // transient semantic failure is NOT the host saying
-                        // so, and stays silent.
-                        <p className="px-4 pb-3 text-sm text-zinc-400">
-                          {semanticState.status === "unavailable" && semanticState.reason === "not_wired"
-                            ? "No text matches. Semantic search is not available on this DraftMesh."
-                            : semanticState.status === "unavailable" &&
-                                semanticState.reason === "model_unavailable"
-                              ? "No text matches. Semantic search is not available right now on this DraftMesh."
-                              : "No text matches."}
-                        </p>
-                      ) : (
-                        <>
-                          <ul role="listbox" aria-label="Text matches" className="pb-1">
-                            {textEntries.map((entry, i) => renderRow(entry, entryBase + nameCount + i))}
-                          </ul>
-                          {/*
-                            "Narrow your search" is shown ONLY for a complete
-                            sweep. On a partial one it is advice that cannot
-                            work — the missing documents were never read, so a
-                            narrower query would not reach them either — and
-                            the honest line below replaces it (issue #228).
-                          */}
-                          {textState.truncated && textState.partial !== true ? (
-                            <p className="px-4 pb-3 text-xs text-zinc-400">
-                              More documents matched — narrow your search to see them.
-                            </p>
-                          ) : null}
-                        </>
-                      )}
-                      {/*
-                        Rendered even when there are NO hits, which is the case
-                        it matters most in: an empty result after a truncated
-                        sweep is indistinguishable from "nothing matched", and
-                        that silence is what makes search look broken.
-                      */}
-                      {textState.partial === true ? (
-                        <p className="px-4 pb-3 text-xs text-amber-500" data-testid="text-partial">
-                          Some documents were not searched — try again.
-                        </p>
-                      ) : null}
-                    </>
+                  {/* "Narrow your search" only for a COMPLETE sweep: the
+                      documents a partial one missed were never read, so a
+                      narrower query would not reach them either (issue #228).
+                      The partial line shows with no hits too, where silence
+                      would read as "nothing matched". */}
+                  {!everywhere && textState.status === "loaded" && textState.partial === true ? (
+                    <p className="px-4 pb-3 text-xs text-amber-700" data-testid="text-partial">
+                      Some documents were not searched — try again.
+                    </p>
+                  ) : !everywhere && textState.status === "loaded" && textState.truncated ? (
+                    <p className="px-4 pb-3 text-xs text-zinc-500">
+                      More documents matched — narrow your search to see them.
+                    </p>
+                  ) : null}
+                  {everywhere && searched && all.incomplete > 0 ? (
+                    <p className="px-4 pb-3 text-xs text-amber-700" data-testid="workspaces-incomplete">
+                      {all.incomplete === 1
+                        ? "1 workspace was not fully searched."
+                        : `${all.incomplete} workspaces were not fully searched.`}
+                    </p>
                   ) : null}
                 </section>
               ) : null}
@@ -1046,9 +1049,7 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
                   ) : (
                     <>
                       <ul role="listbox" aria-label="Related" className="pb-1">
-                        {semanticEntries.map((entry, i) =>
-                          renderRow(entry, entryBase + nameCount + textCount + i)
-                        )}
+                        {related.map((result, i) => renderRow(result, entryBase + documents.length + i))}
                       </ul>
                       {semanticState.status === "loaded" && semanticState.truncated ? (
                         <p className="px-4 pb-3 text-xs text-zinc-400">
@@ -1076,6 +1077,19 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
           {sectionBlocks.map((block) => renderBlock(block))}
           {otherBlock !== null ? renderBlock(otherBlock) : null}
         </div>
+        {showPreview ? (
+          <div className="w-[45%] shrink-0 border-l border-zinc-200 bg-zinc-50">
+            {activeResult !== null ? (
+              <SearchPreview
+                request={request}
+                result={activeResult}
+                name={activeResult.title ?? fileNameOfPath(activeResult.path)}
+                words={words}
+              />
+            ) : null}
+          </div>
+        ) : null}
+        </div>
 
         <div className="flex items-center gap-3.5 border-t border-zinc-200 bg-zinc-50 px-4 py-2 text-[11px] text-zinc-500">
           <span>↑↓ move</span>
@@ -1083,6 +1097,11 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
           <span>↩ open</span>
           <span aria-hidden="true">·</span>
           <span>esc close</span>
+          {entries.length > 0 ? (
+            <span role="status" className="ml-auto tabular-nums">
+              {entries.length === 1 ? "1 result" : `${entries.length} results`}
+            </span>
+          ) : null}
         </div>
       </div>
     </div>
